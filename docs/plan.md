@@ -121,9 +121,9 @@ angles).
   from its own record, with a pad that mostly keeps its buttons. A step into a state the port does not have is counted
   apart, and so is a fuzzed step within 48 pixels of the act's top or bottom: there spa reads its plane's list far
   past its end (another part of its ROM; the MSVC build crashed on it in Cosmic Casino 2), and the port finds nothing
-  (half 0). zone1 (297 steps) and objects_1-1 to objects_5-1 as recorded: 0 differences in the ported states (a few
+  (half 0). zone1 (297 steps) and the 12 acts' objects_ recordings as played: 0 differences in the ported states (a few
   in the first runs: the water and the steps into states not ported, counted apart since). The fuzz of zone1 with
-  chains of 60 (1,779,237 steps) and of the acts 1-1 to 4-1 with chains of 40 (0.7 to 1.2 million steps each, Secret
+  chains of 60 (1,779,237 steps) and of the 12 acts with chains of 40 (0.2 to 1.4 million steps each, Secret
   Plant 2 in and out of the water): the only differences are Idle's look up or down, whose condition reads Action,
   which the balance's animation script sets in the same step (stage 4).
 - The ROM against the same: tools/make_test.py (a stretch of a reference) and tools/make_chain_test.py (the dual
