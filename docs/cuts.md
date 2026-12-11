@@ -73,7 +73,7 @@ column at a time as the camera moves.
 
 Kept: the whole game's play: every act at its own size and pixels, the collision, the objects, Sonic's sprites,
 the music. Cut or redone: what passes in front of Sonic (into the plane), the split-screen bands, some colours, the
-voices, the extras' art, and the cartridge's data packed. Rewritten: all the code, for the Z80. A much nearer
+SEGA voice (a PSG jingle), the extras' art (the endings stay), and the cartridge's data packed. Rewritten: all the code, for the Z80. A much nearer
 port than Spinball's: the screen, the sprites and the sound already match.
 
 ## First step
