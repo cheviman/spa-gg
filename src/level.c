@@ -2,10 +2,12 @@
    32x32 blocks of 4x4 cells; a cell is 2 bytes: bits 0-11 the act's tile, 12 H flip, 13 V flip, 14 line,
    15 priority. The screen shows a window of 21x19 cells of it (160x144 and a cell more each way while it scrolls by
    pixels), kept in the name table at the cells' places modulo 32x28, so that only the column and the row the camera
-   brings in are written. The act's tiles (99-627) do not all fit in VRAM's 384 (448, less the sprites' 64): the tile cache keeps those of the
-   window's cells, each in a slot with the count of the window's cells that show it, and frees the slot when the
-   count goes to 0; shown[] keeps the slot of each name table cell, so that a cell going out of the window is given
-   back without reading the act again.
+   brings in are written. The act's tiles (99-627) do not all fit in VRAM: the tile cache keeps those of the window's
+   cells, each in a slot with the count of the window's cells that show it, and frees the slot when the count goes
+   to 0; shown[] keeps the slot of each name table cell, so that a cell going out of the window is given back
+   without reading the act again. A slot is a byte, VRAM's tiles 0-254: the window's 25x23 cells show 172 different
+   tiles at most (tools/check_acts.py's most, the 13 acts), and the byte tables leave RAM to the objects (stage 5);
+   VRAM's tiles 256-447 are the sprites'.
 
    What is done for each cell is Z80 assembly (the C of 3ab5b6b took ~2,500 cycles a cell, SDCC's code for arrays
    of 16 bits): level_column_run and level_row_run bring the cells of one block, level_give_column and
@@ -21,8 +23,8 @@
 #include "level_data.h"
 #include <string.h>
 
-#define SLOTS 384                               /* tiles 384-447 are the sprites' (Sonic's frames, stage 4) */
-#define NONE 0xFFFF
+#define SLOTS 255                               /* VRAM's tiles 0-254; 256-447 are the sprites' */
+#define NONE 0xFF                               /* slot_of's: the tile is in no slot */
 /* the window: the screen's 21x19 cells and MARGIN more on each side, brought before the camera shows them, so that
    what a flush leaves for the next (TILE_CAP, CELL_CAP) is not seen; the assembly takes the sizes as numbers */
 #define MARGIN 2
@@ -43,13 +45,13 @@ unsigned int cache_resident, cache_most, cache_uploads, cache_full;
 unsigned int level_jumps;                       /* the window brought whole, the screen off */
 
 /* the cache and the queues (not static: the assembly names them) */
-unsigned int slot_of[LEVEL_TILES];              /* the act's tile -> its slot, or NONE */
+unsigned char slot_of[LEVEL_TILES];             /* the act's tile -> its slot, or NONE */
 unsigned int tile_in[SLOTS];                    /* a slot -> the act's tile it holds */
-unsigned int users[SLOTS];                      /* the window's cells that show the slot (up to 399: 16 bits) */
-unsigned int free_slots[SLOTS];
+unsigned int users[SLOTS];                      /* the window's cells that show the slot (up to 575: 16 bits) */
+unsigned char free_slots[SLOTS];
 unsigned int free_count;
-unsigned int shown[32 * 28];                    /* the slot each name table cell shows */
-unsigned char tile_queue[QUEUE_TILES * 4];      /* the tiles' queue: the act's tile, its slot (2 bytes each) */
+unsigned char shown[32 * 28];                   /* the slot each name table cell shows */
+unsigned char tile_queue[QUEUE_TILES * 4];      /* the tiles' queue: the act's tile, its slot (2 bytes each, the high 0) */
 unsigned char *tile_queue_head, *tile_queue_end;    /* the next to send, the end */
 unsigned char tiles_bank;                       /* LEVEL_TILES_BANK, for the assembly */
 unsigned char flush_cap;                        /* the tiles level_flush_tiles sends at most */
@@ -119,15 +121,13 @@ void level_column_run(const unsigned char *cells) __naked
 		ld	(_run_entry + 1), a
 		and	a, #0x0F
 		ld	h, a
-		add	hl, hl
 		ld	de, #_slot_of
 		add	hl, de
-		ld	e, (hl)
-		inc	hl
-		ld	d, (hl)
-		ld	a, d
-		inc	a
+		ld	a, (hl)
+		cp	a, #0xFF            ; NONE
 		jp	Z, 00220$
+		ld	e, a
+		ld	d, #0
 	00210$:
 		; DE the slot: one more cell shows it
 		ld	hl, #_users
@@ -139,16 +139,9 @@ void level_column_run(const unsigned char *cells) __naked
 		inc	(hl)
 	00211$:
 		; shown[place] = slot
-		ld	h, b
-		ld	l, c
-		add	hl, hl
-		push	de
-		ld	de, #_shown
-		add	hl, de
-		pop	de
+		ld	hl, #_shown
+		add	hl, bc
 		ld	(hl), e
-		inc	hl
-		ld	(hl), d
 		; the name table entry: the slot, and the act bits 12-15 as the VDP bits 9-12
 		ld	a, (_run_entry + 1)
 		rrca
@@ -171,17 +164,12 @@ void level_column_run(const unsigned char *cells) __naked
 		ret
 
 	00220$:
-		; not in VRAM: HL - 1 is slot_of[tile]
-		dec	hl
+		; not in VRAM: HL is slot_of[tile]
 		ld	(_run_slot_at), hl
-		push	bc
 		ld	de, #_slot_of
 		or	a, a
 		sbc	hl, de
-		srl	h
-		rr	l
 		ld	(_run_tile), hl
-		pop	bc
 		ld	hl, (_free_count)
 		ld	a, h
 		or	a, l
@@ -194,16 +182,12 @@ void level_column_run(const unsigned char *cells) __naked
 	00201$:
 		dec	hl
 		ld	(_free_count), hl
-		add	hl, hl
 		ld	de, #_free_slots
 		add	hl, de
 		ld	e, (hl)
-		inc	hl
-		ld	d, (hl)
+		ld	d, #0
 		ld	hl, (_run_slot_at)
 		ld	(hl), e
-		inc	hl
-		ld	(hl), d
 		push	bc
 		ld	bc, (_run_tile)
 		ld	hl, #_tile_in
@@ -307,14 +291,10 @@ void level_give_column(unsigned int place) __naked
 		ret
 
 	give_cell:
-		ld	h, b
-		ld	l, c
-		add	hl, hl
-		ld	de, #_shown
-		add	hl, de
+		ld	hl, #_shown
+		add	hl, bc
 		ld	e, (hl)
-		inc	hl
-		ld	d, (hl)
+		ld	d, #0
 		ld	hl, #_users
 		add	hl, de
 		add	hl, de
@@ -336,25 +316,19 @@ void level_give_column(unsigned int place) __naked
 		inc	hl
 		ld	h, (hl)
 		ld	l, a
-		add	hl, hl
 		push	de
 		ld	de, #_slot_of
 		add	hl, de
-		ld	(hl), #0xFF
-		inc	hl
-		ld	(hl), #0xFF
+		ld	(hl), #0xFF         ; NONE
 		ld	hl, (_free_count)
 		push	hl
 		inc	hl
 		ld	(_free_count), hl
 		pop	hl
-		add	hl, hl
 		ld	de, #_free_slots
 		add	hl, de
 		pop	de
 		ld	(hl), e
-		inc	hl
-		ld	(hl), d
 		ld	hl, (_cache_resident)
 		dec	hl
 		ld	(_cache_resident), hl

@@ -3,7 +3,7 @@
 
    The frames are in the ROM's banks as tools/convert_player.py wrote them, each flip apart (the Game Gear's sprites
    do not flip): a frame's tiles, then its pieces (two signed bytes each, from the point spa draws at). VRAM's tiles
-   384 to 447 are the sprites' (the level's cache stops at 383, level.c's SLOTS); the player has two buffers of 16
+   256 to 447 are the sprites' (the level's cache stops at 254, level.c's SLOTS); the player has two buffers of 16
    tiles there, 384 and 400 (sprite tiles 128 and 144: the sprites' tiles start at 256). The SAT shows one buffer;
    a new frame goes into the other.
 

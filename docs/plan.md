@@ -227,6 +227,19 @@ The object table (250 slots), its loading by camera range (LoadObjects, IsInObje
 enemies, lampposts, the signpost.
 
 - Check: the scenarios objects_1-1 ... objects_6-2 and posts_*: the objects' table per step is the reference's.
+- RAM first (Sebas, 11-12-2026: "anda con la A", shrink the level cache rather than the cartridge's RAM): spa's 31
+  object records are 0x4C bytes each, every byte used, and all 31 are in use at once in Secret Plant 1 (28 in 1-2
+  and 6-1; 15 the most common), about 2.6 KB with LvlObjFlags and the palettes, and the ROM had 1.6 KB left. The
+  cache's slot is now a byte (VRAM's tiles 0-254; the window shows 172 different tiles at most over the 13 acts):
+  shown, slot_of and free_slots are bytes, users and tile_in stay 16 bits. RAM 6,582 -> 4,197 bytes; the 13 acts'
+  screens the same, the step ~5% cheaper (byte tables: Neo South Island 1 32,485 -> 30,306 cycles median); the 12
+  camera paths: 5 screens a cell late after moves of 17 to 35 lines in a step, as before. VRAM's tiles 256-447
+  (192) are the sprites'.
+- spa's list (system.c's loop: each record's State in list order, from the root): the root, the game's mode, the
+  palette animation, the player (6708), the power-up (6754), the HUD, LoadObjects, then the act's objects as its
+  children. Neo South Island 1's 20 types each run their own program (ObjectPtrList's entries): spikes 01-02, path
+  swap 03, springs 04-0B, item 0C, puzzle piece 0D, lamppost 0E, signpost 0F, special stage ring 11, duel wall 13,
+  platform 18, breakable wall 1C, Coconuts 1D, Chopper 20, Buzzer 21, corkscrew 22.
 
 ## 6. The game's flow
 
