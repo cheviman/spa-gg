@@ -1,0 +1,27 @@
+Steps of 2 frames (204,970 cycles at 6.144 MHz): the share the game uses (median, 90th percentile,
+heaviest), the heaviest step's cycles, and the steps that took more than 2 frames.
+
+                             steps  median     p90     max   cycles  long
+zone1 (all)                   2626   20.8%   26.7%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 00          394   26.9%   29.2%   68.9%  141,251     0  (heaviest at frame 1951)
+  played, CurLevel 01         1145   21.1%   25.1%   65.0%  133,151     0  (heaviest at frame 3956)
+zone2 (all)                   2656   19.8%   30.4%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 02          394   18.9%   20.6%   49.6%  101,761     0  (heaviest at frame 787)
+  played, CurLevel 03         1145   20.8%   31.9%   49.5%  101,530     0  (heaviest at frame 2752)
+zone3 (all)                   2686   21.9%   25.5%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 04          409   22.9%   25.1%   62.5%  128,099     0  (heaviest at frame 2101)
+  played, CurLevel 05         1129   23.1%   25.8%   53.6%  109,895     0  (heaviest at frame 3866)
+zone4 (all)                   2716   19.6%   24.3%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 06          394   23.4%   24.7%   70.0%  143,483     0  (heaviest at frame 2131)
+  played, CurLevel 07          651   19.8%   24.9%   50.3%  103,040     0  (heaviest at frame 3926)
+zone5 (all)                   2746   19.5%   24.7%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 08          425   23.5%   26.2%   49.6%  101,761     0  (heaviest at frame 967)
+  played, CurLevel 09         1184   19.1%   23.0%   49.8%  102,006     0  (heaviest at frame 3986)
+zone6 (all)                   2776   21.9%   25.7%  341.7%  700,404     2  (heaviest at frame 458)
+  played, CurLevel 0A          240   22.8%   25.8%   51.4%  105,359     0  (heaviest at frame 2075)
+  played, CurLevel 0B         1051   22.8%   27.0%   52.6%  107,879     0  (heaviest at frame 4046)
+last_utopia (all)             1819   23.5%   26.7%  341.7%  700,404     1  (heaviest at frame 458)
+  played, CurLevel 0C         1160   24.6%   27.3%   49.6%  101,761     0  (heaviest at frame 877)
+chaotic_space (all)           1804   16.2%   21.2%  341.7%  700,404     1  (heaviest at frame 458)
+  played, CurLevel 0D         1480   17.0%   20.9%   38.7%   79,244     0  (heaviest at frame 847)
+special_stage (all)           1789   10.5%   18.6%  341.7%  700,404     1  (heaviest at frame 458)

@@ -1,0 +1,26 @@
+instructions: 36624 in 2 frames
+frame 1300: 17077 instructions
+frame 1301: 19547 instructions
+
+   25166  68.7% 20010D WaitSomeFrames
+    1702   4.6% 23C03D CopySprites
+    1328   3.6% 23C224 AddSpriteObject
+     588   1.6% 23E1E4 LoadPaletteLine
+     576   1.6% 398613 GetLevelTileXY
+     543   1.5% 23BFE2 CopySprToVDP
+     432   1.2% 39BFCE GetCollDataPtr
+     396   1.1% 291D43 GetLvlSizeY
+     356   1.0% 23E1BA RefreshPalettes
+     340   0.9% 39F092 LoadObjects
+     303   0.8% 39EFD9 GetHitBoxCoords
+     302   0.8% 23E17D ApplyPalettes
+     144   0.4% 39F45D IsInObjectRange
+     142   0.4% 39C0E5 BGCollChk3
+     142   0.4% 39C154 BGCollChk4
+     140   0.4% 398608 GetPosY_Invert
+     137   0.4% 23E4EC DoAnimScript
+     126   0.3% 23E683 as_AddSprFlgPos
+     125   0.3% 39EF86 CheckCollision
+     125   0.3% 39EFB1 ChkHitBoxList
+     120   0.3% 398657 GetCollValue
+     118   0.3% 23E6E0 as_AddSpriteFlg

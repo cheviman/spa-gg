@@ -1,0 +1,22 @@
+instructions: 75324 in 4 frames
+frame 1950: 17076 instructions
+frame 1951: 21256 instructions
+frame 1952: 17676 instructions
+frame 1953: 19316 instructions
+
+   38374  50.9% 20010D WaitSomeFrames
+   15322  20.3% 3F192E WriteZ80CmdWait
+    3358   4.5% 23C03D CopySprites
+    1816   2.4% 23C224 AddSpriteObject
+    1120   1.5% 23E1E4 LoadPaletteLine
+    1057   1.4% 3F19B6 LoadSoundGroup
+    1056   1.4% 398613 GetLevelTileXY
+    1030   1.4% 23C496 ClearScrollMap
+    1016   1.3% 23BFE2 CopySprToVDP
+     792   1.1% 39BFCE GetCollDataPtr
+     753   1.0% 3F1C19 CopyZ80Data
+     728   1.0% 291D43 GetLvlSizeY
+     712   0.9% 23E1BA RefreshPalettes
+     604   0.8% 23E17D ApplyPalettes
+     485   0.6% 3D59CE KeepGotPuzParts
+     458   0.6% 39F092 LoadObjects

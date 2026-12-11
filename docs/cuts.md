@@ -13,7 +13,7 @@ for the numbers; this page says what they mean. The hardware of the Pocket is co
 | Colours | 2 lines of 16, sprites only the second | 16 palettes of 3 per plane and for the sprites | 6-32 shown by an act's planes |
 | Sprites | 64, 8x8 or 8x16, 8 a line | 64 of 8x8 | Sonic 7 a frame (median), 13 at most, up to 8 on a line |
 | RAM | 8 KB | 12 KB, and 4 KB the Z80's | 11,084 bytes from 4000 to 6B4B |
-| CPU | Z80, 3.58 MHz | TLCS-900/H, 6.144 MHz, and a Z80 for the sound | not measured yet |
+| CPU | Z80, 3.58 MHz | TLCS-900/H, 6.144 MHz, and a Z80 for the sound | the game runs at 30; ~20-25% of the Pocket's CPU: 30 on the Z80 with work, not 60 |
 | Sound | PSG: 3 tones and noise, each to the left, right or both | T6W28 (the same PSG, a volume each side) and two DACs | PSG music, one DAC sample: the SEGA |
 | Cartridge | 4 MB (the Sega mapper's 8 bits, flash carts and emulators) | up to 4 MB | 2 MB |
 
@@ -73,11 +73,42 @@ font's table (454), the sprites' list (360). The Game Gear's cartridge RAM is pa
 be worked on there: without the copy the game is ~8.2 KB, and the Game Gear has 8 KB for the game, the stack, the
 sound driver's variables and the tile cache. A few hundred bytes more to find.
 
-**CPU: the open question.** The TLCS-900/H has 32-bit registers, multiplies and divides; the Z80 has 8-bit ones
-and half the clock, and on the Game Gear it also runs the sound driver that the Pocket gives a Z80 of its own. The
-logic is written again for the Z80 from the C either way; how far it has to be cut depends on how much of a frame
-the game uses on the Pocket, which is the first thing to measure (the reference's cycles until the game waits for
-VBLANK, per act).
+**CPU: 30 fps, as the Pocket.** The game steps once every 2 VBLANKs (Gbl_FrameLoop sets FrameWaitCnt to 2; GlobalTimer
+counts every 2 frames): spa runs at 30, the screen at 60. tools/cpu_load.py counts, in spa-decomp's reference at the
+console's pace (--timing console; frames runs it as the C does, with no cycles), the turns of the two waits of
+WaitSomeFrames (11 and 12 cycles each, MAME's table) in every frame of 9 scenarios; the rest of a frame's 515 x 199 =
+102,485 cycles is the game's (its code, interrupts, micro DMA). docs/cpu_load.txt has the table (the same with 8
+threads and with 1). The share of a step's 2 frames while an act is played:
+
+| Act | median | p90 | heaviest |
+| :--- | ---: | ---: | ---: |
+| Neo South Island 1 / 2 | 26.9% / 21.1% | 29.2% / 25.1% | 68.9% / 65.0% |
+| CurLevel 02 / 03 | 18.9% / 20.8% | 20.6% / 31.9% | 49.6% / 49.5% |
+| CurLevel 04 / 05 | 22.9% / 23.1% | 25.1% / 25.8% | 62.5% / 53.6% |
+| CurLevel 06 / 07 | 23.4% / 19.8% | 24.7% / 24.9% | 70.0% / 50.3% |
+| CurLevel 08 / 09 | 23.5% / 19.1% | 26.2% / 23.0% | 49.6% / 49.8% |
+| CurLevel 0A / 0B | 22.8% / 22.8% | 25.8% / 27.0% | 51.4% / 52.6% |
+| Last Utopia (0C) | 24.6% | 27.3% | 49.6% |
+| Chaotic Space (0D) | 17.0% | 20.9% | 38.7% |
+| Special stage (whole scenario) | 10.5% | 18.6% | - |
+
+(The zone scenarios play acts 1 and 2 of zones 1-6 in order; act 2 holds its boss. No played step takes more than 2
+frames; only the loads do, out of play: 342% at frame 458, the first load.) So a played step costs ~40,000-65,000
+TLCS-900/H cycles. The Game Gear gives 30 fps 2 x 59,736 = 119,472 Z80 T-states, from which the PSG driver and the
+VDP's copies come too: the Z80 has to do the step in ~2 to 2.5 times the cycles the TLCS-900/H takes, where the same
+C, 8-bit against 32-bit, typically needs 2 to 4 times. **30 fps is the target, with the code shaped for the Z80;
+60 (59,736 T-states for what takes the Pocket ~50,000 cycles) is out.**
+
+Where the time goes (tools/profile_frames.py on the reference's instruction log, instructions, not cycles:
+docs/profile_zone1_1300.txt, docs/profile_zone1_1950.txt): of the work of a usual step of Neo South Island 1, the
+sprites take ~35% (CopySprites, AddSpriteObject, CopySprToVDP, the animation scripts), the level's collision ~23%
+(GetLevelTileXY, GetCollDataPtr, GetLvlSizeY, BGCollChk3/4, the hit boxes), the palettes ~11% (LoadPaletteLine,
+RefreshPalettes, ApplyPalettes), the objects' loading ~4%. The heaviest played steps (~50-70%) are the act's start
+and a life lost: there 20% of all instructions are WriteZ80CmdWait, the main CPU waiting for the sound Z80 to take a
+sound group, which the Game Gear, with one CPU, has not. What the Z80 can save: the sprites and palettes are made
+again for the Game Gear's formats anyway (one sprite colour line, 16-colour lines), the collision's lookups and
+GetLvlSizeY's calls become tables in the 4 MB cartridge, 16-bit positions where the Pocket keeps 32, and the
+objects far from the camera are left asleep.
 
 **Sound: almost as it is.** The T6W28 is the Game Gear's PSG with a volume for each side: the music (72 pieces,
 already in assets/music as MIDI) plays on the same channels, the side volumes becoming on/off. The DAC has one sample only, the SEGA (sound/SegaSound.bin, 13,024 bytes, 1.63 s at
@@ -110,5 +141,6 @@ port than Spinball's: the screen, the sprites and the sound already match.
 
 ## First step
 
-Measure the CPU: how much of each frame the game takes on the Pocket, act by act, in spa-decomp's reference. If it
-is under half a frame, a Z80 rewrite keeps 60 fps within reach; over it, 30.
+Measured (CPU, above): spa runs at 30 and takes ~20-25% of the Pocket's CPU in an act; the Z80 aims at 30 fps. Next:
+the same profile in cycles (MAME's table over the instruction log) for the heaviest acts (CurLevel 03, 06), and a
+first piece in Z80 (Sonic's movement and collision against the level) to know the real ratio against the TLCS-900/H.
