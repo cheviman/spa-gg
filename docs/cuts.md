@@ -60,11 +60,12 @@ sets 0. A menu that sets it is all it takes. The puzzle goes with the menu (belo
 
 **The menu: one, reordered.** On the Pocket the title menu has Start, Continue (with a save) and Go to Room;
 Go to Room (rooms.c, GoRoom_Sel1-5 at 3CCB90, a room each) has the Time Trial (room 2), the Duel by cable (19),
-the Puzzle (29), the Options (27) and Exit. On the Game Gear: Start (then Sonic or Tails), Continue, Time Trial,
+the Puzzle (29), the Options (27) and Exit. On the Game Gear: Start (then Sonic or Tails), Continue and
 Options, on the title menu itself. Out: the Go to Room screen (rooms' art, 825 tiles, 26 KB at 4 bits), the duel
 (rooms 3, 19, 23-25, 35, 36, 44) and the puzzle (rooms 4, 29, 30, 32, 37; 3,990 tiles, 128 KB at 4 bits), with
-the puzzle's parts the acts give out. The time trial keeps its act select, best times and name entry (1,463
-tiles, 47 KB at 4 bits).
+the puzzle's parts the acts give out, and the time trial (rooms 2, 5-7, 12-18, 31, 33, 34, 40, 42, 43; its act
+select, best times and name entry: 1,463 tiles, 47 KB at 4 bits). 231 KB in all, and the save loses the best
+times and the puzzle's state (how much of SRAMWorkData's 2,918 bytes that is, to measure).
 
 **RAM: the save's copy goes.** The game's variables span 11,084 bytes. The widest tables: SRAMWorkData (5,09A,
 2,918 bytes, the save worked on in RAM), the objects from RootObj_Flags (4,025, 2,345 bytes), 5E06 (1,076), the
