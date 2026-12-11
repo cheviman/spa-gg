@@ -240,6 +240,28 @@ enemies, lampposts, the signpost.
   children. Neo South Island 1's 20 types each run their own program (ObjectPtrList's entries): spikes 01-02, path
   swap 03, springs 04-0B, item 0C, puzzle piece 0D, lamppost 0E, signpost 0F, special stage ring 11, duel wall 13,
   platform 18, breakable wall 1C, Coconuts 1D, Chopper 20, Buzzer 21, corkscrew 22.
+- The whole first, then the parts (Sebas, 11-12-2026: "hacé lo más abarcativo y después afinás", "de mucho a poco";
+  no optimizing before it is complete; the Game Gear first, not the PC). The scope (tools/object_routines.py, the
+  same with 1 thread and 12): the States the 12 objects_ recordings run after LoadObjects and every type's first
+  state and generic program, with all they call in spa's decompiled C, are 1,038 routines, 23,640 lines
+  (badniks.c 2,670, zone_gigantic_angel.c 2,055, objects_common.c 2,023, bosses.c 1,982, ...). By hand they would
+  be a thousand ports; instead spa's decompiled C is built as it is by SDCC, on the port's layer under it.
+- The layer (tools/object_interface.py, over the 967 routines that are in the C): spa's C reaches the console only
+  through a few names: ram_at and RAM8/16/32 (133 of spa's RAM variables), data_at, data8/16/32, TABLE8/16/32 and
+  ngp_read*/write* (spa's ROM, and 8 constant addresses of the bus), LINKED/IN_PAGE/AS/AT (macros), xiz, xiy,
+  memory_sp, call_code, ngp_object_end, ngp_frame_wait, ngp_invalid_jump, tl_lifted_div8/div16. The port gives its
+  own ngp/game.h under spa's program.h (read from spa-decomp as it is): ram_at maps spa's RAM addresses to the
+  port's (the records at their own addresses, objects.h), data_at maps spa's ROM bank to slot 2 (pack_spa_rom.py).
+  The objects draw into spa's RAM (the sprite list), which the port turns into the Game Gear's SAT.
+- First measure: SDCC 4.5 builds spa's objects.c (1,425 lines) with all of program.h (structs with unions,
+  _Static_assert; #pragma pack ignored, as the Z80 never pads) with warnings only: 18.4 KB of code, ~13 bytes a
+  line, so the 23,640 lines are ~300 KB. Code past 32 KB is devkitSMS's banked code (SDCC's __banked: a call
+  through a trampoline in bank 0 pages the callee's bank into slot 1 and back), each generated file in its own
+  BANKn segment; the data stays in slot 2. What never pages out must fit in bank 0 (16 KB), and the port's own
+  fixed code is 19 KB: some of it moves to banks too.
+- The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
+  next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
+  back pool records in the step, and the list closes into a loop).
 
 ## 6. The game's flow
 
