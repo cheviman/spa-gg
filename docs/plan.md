@@ -100,9 +100,12 @@ one emulator not read).
 
 - Check: true_ending as the reference; it plays on the flash cart.
 
-## The choice before stage 0
+## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget
 leaves 2 to 2.5 times the Pocket's cycles. Assembly fits the budget but is slower to write. Recommended: C for the
 flow (menus, act start and end, the special stage's control) and assembly for what runs every step (the tile
 cache, collision, sprites, objects), decided for each piece by stage 3's measure.
+
+Sebas chose it ("Dale"): SDCC with devkitSMS for the flow, assembly for each step's work, piece by piece as
+stage 3 measures.
