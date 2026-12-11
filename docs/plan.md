@@ -48,6 +48,13 @@ VRAM tile cache (448 tiles; an act needs 146-856, a screen 64-141), the palettes
 
 - Check: the runner's screens are the renderer's window at the same camera, along a path through each act; the
   cache's most used tiles and its misses per step are logged; cycles per step.
+- 11-12-2026, in C (src/level.c): Neo South Island 1's camera across the act and back (tests/camera_nsi1.txt) gives
+  52 of 52 screens the same as tools/check_screens.py's drawing; the cache holds at most 70 tiles of 448 (none
+  refused). But a step that brings a column costs ~56,600 cycles of the 119,472 (tools/profile_rom.py: level_take
+  11,000, level_bring 10,300, level_bring_column 9,000, level_give_back 6,700, level_flush 5,700, SDCC's division
+  4,200): ~2,500 cycles a cell, where assembly would take ~200. The window's cells are the first piece that goes to
+  assembly (the choice above). Still to do: the other 12 acts' paths, and the flush's length on hardware (VRAM
+  written outside VBLANK is lost there, not in HTMLGEAR).
 
 ## 3. Sonic: movement and collision (the first measure of the Z80)
 

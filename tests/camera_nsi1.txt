@@ -1,0 +1,14 @@
+# stage 2: the camera across Neo South Island 1 and back
+120 hold right
+1500 release right
+1500 hold down
+1600 release down
+1600 hold left
+2100 release left
+2100 hold up
+2400 release up
+2400 hold right
+2400 hold up
+2500 release right
+2500 release up
+2600 end
