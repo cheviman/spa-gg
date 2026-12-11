@@ -79,6 +79,31 @@ angles).
   first object Sonic touches. The Z80's cycles per step against the TLCS-900/H's (docs/cpu_load.txt) give the real
   ratio; if a step goes over the budget, what goes to assembly or to tables is decided here, measured.
 
+- 11-12-2026, the ground's data (tools/pack_collision.py, run by tools/build.py after pack.py): spa finds the ground
+  through its own level data, not the picture's, so the act's collision is packed as spa reads it: plane 1's and plane
+  2's block lists (Blocks1 is assets' plane1: the level header at 2A3590 points +1Ah to it), a byte for each of a
+  block's 16 cells (its collision record * 2 + the tile's bit 15, the mirrored half GetCollValue adds 0Ah for), and
+  one bank of the 27 records' 54 halves (Angle1, Angle2, the FloorMap and WallMap as offsets), the 82 maps of 64 bytes
+  and SineVals. All 13 acts pack (4-11 banks after the picture's); no block of their planes shows a tile whose record
+  is FFFFh. The level header's sizes are in blocks (NSI1: 200x31); the objects' Y is bottom-up (GetPosY_Invert).
+- The reference (tools/ref_trace.py, the local worker's, 2 slips fixed): spa-decomp's `ngpref --watch` logs the writes
+  to the player's record (6708-6753, names.txt's Object fields) and the pad (4D40-4D45); the tool makes a snapshot of
+  each frame. zone1.txt's act 1 (frames 840-1460, a step every 2 frames): Plr_WaitReady, Plr_Walking and
+  Plr_WalkState (178 frames), Plr_Jumping, Plr_JumpState, Plr_Floating (348 frames, the jumps every 40 frames),
+  Plr_Stop at the end.
+- The port to write (the routines of build/decompiled/player.c and player_collision.c, lines from the local worker's
+  maps in build/maps/): the walk (Plr_Walking 1126, Plr_WalkState 1136, Plr_SlopeSpeed 837, Plr_ApplySlope 857,
+  Plr_GroundAccel 96 with Plr_IgnoreFwd and Plr_ChkSkid, Plr_CheckRoll 1010, Plr_CalcXYSpeed 1061, Plr_GroundColl
+  2215, Plr_ChkStandObj (player_collision.c 16), Plr_CheckStop 897, Plr_CheckNoGrnd 1111 with Plr_ProbeGround 2563
+  and Plr_ChkSlowWall 1959, Plr_CheckPush 1028, Plr_CheckJump 427), the jump and the air (Plr_Jumping 1811,
+  Plr_SetInAir, Plr_JumpState 1860, Plr_Jump_Up 1941, Plr_Floating 1874, PlrAirDrag 2056, Plr_IsOnGround 2881,
+  Plr_RotateTo0 1981, Plr_LandSpeed 2003 with CalcAngle and AtanTable), the probes (player_collision.c's BGCollChk1
+  to 4, ChkFloorSens, GetCollDataPtr; level.c's GetCollValue and GetLevelTileXY; math.c's DoSineLookup), and what
+  DoPlrMainAction does to the record (Plr_LockScrX, Plr_FrameChecks' timers). In C of 16 bits, the arithmetic spa's.
+  The check runs in the ROM: a test build starts the player with the reference's record at a step and gives it the
+  reference's pad, step by step, from a table; the runner's --watch gives its record, compared with the reference's
+  for every step (X, Y, their fractions, the three speeds, the angle, the flags, the state).
+
 ## 4. Sprites and animation
 
 Sonic's (and Tails') frames as Game Gear sprites (one 16-colour line for all), the animation scripts, the 8 a line

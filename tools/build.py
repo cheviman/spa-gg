@@ -37,7 +37,11 @@ def main():
     build = HERE / "build" / "rom"
     build.mkdir(parents=True, exist_ok=True)
     generated = HERE / "build" / "gen"
+    shutil.rmtree(generated, ignore_errors=True)      # an act's banks are not another's: no file of the last one is left
     run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated])
+    last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
+    run([sys.executable, HERE / "tools" / "pack_collision.py", HERE / "build" / "levels" / args.act, "--out", generated,
+         "--first-bank", str(last + 1)])
     start_x, start_y = (int(value) for value in args.start.split(","))
     include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
                f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
@@ -48,13 +52,13 @@ def main():
         shutil.copytree(kit / "SMSlib" / "src", library.parent, dirs_exist_ok=True)
         run([args.make, "-C", library.parent, "SMSlib_GG.lib"], sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
-                     if not re.fullmatch(r"(level_)?bank\d+", path.stem))
+                     if not re.fullmatch(r"(\w+_)?bank\d+", path.stem))
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
     for path in sources:
         run([sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", *include, "-o", build / f"{path.stem}.rel", path])
-    banks = sorted((int(re.fullmatch(r"(?:level_)?bank(\d+)", path.stem).group(1)), path)
+    banks = sorted((int(re.fullmatch(r"(?:\w+_)?bank(\d+)", path.stem).group(1)), path)
                    for folder in (HERE / "src", generated) for path in folder.glob("*.c")
-                   if re.fullmatch(r"(?:level_)?bank\d+", path.stem))
+                   if re.fullmatch(r"(?:\w+_)?bank\d+", path.stem))
     for number, path in banks:
         run([sdcc / "sdcc", "-c", "-mz80", "--constseg", f"BANK{number}", *include, "-o", build / f"bank{number}.rel", path])
     run([sdcc / "sdcc", "-o", build / "spa-gg.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
