@@ -64,8 +64,9 @@ becomes a PSG jingle from a .mid like the music's: no DAC, and 13 KB less.
 **Cartridge: the hardest limit.** The data is 1.81 MB of the 2 MB: blocks 629 KB, art 471 KB, sprites 226 KB, the
 planes' maps 346 KB, the zones' tiles 59 KB, sound 42 KB, objects 25 KB, collision 8 KB. At 4 bits the tiles
 double (the zones' as tile and palette: 7,464 tiles, 239 KB; the sprites' 10,916: 349 KB), the blocks and maps stay
-the size they are. About 2.5 MB against 1 MB at most (SMS Power's Development/Mappers: the Sega mapper's bank registers keep 3, 5 or at most 6 bits in the chips known, 128 KB, 512 KB or 1 MB; the eighth bit would reach 4 MB, but no known chip has it, so a bigger cartridge is a flash cart's or an emulator's, to check): the art of the extras (puzzle, duel, link, rooms, endings)
-goes, and the blocks and maps are packed (most of a block is the same word, and a map row repeats) and opened a
+the size they are. About 2.5 MB against 1 MB at most (SMS Power's Development/Mappers: the Sega mapper's bank registers keep 3, 5 or at most 6 bits in the chips known, 128 KB, 512 KB or 1 MB; the eighth bit would reach 4 MB, but no known chip has it, so a bigger cartridge is a flash cart's or an emulator's, to check): the art of the extras (puzzle, duel, link, rooms) goes (the endings stay: they are the game's
+own end, the bad one's three pictures and fall, the good one's three, the credits and the all clear screen, 54 KB
+on the Pocket and ~95 KB at 4 bits), and the blocks and maps are packed (most of a block is the same word, and a map row repeats) and opened a
 column at a time as the camera moves.
 
 ## What it comes to
