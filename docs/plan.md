@@ -35,6 +35,11 @@ maps, collision and object layouts as they are, Sonic's and Tails' sprites as 8x
 
 - Check: a Python renderer draws every act from the converted data and from the Pocket's, and the two PNGs are the
   same pixel for pixel (13 acts); the threaded run is byte for byte the single-threaded one.
+- Done 10-12-2026: the 13 acts are the same pixel for pixel (with the colours made one), and 13 threads give the
+  same files as 1 (91 s against 688 s). An act takes 99-627 tiles (6 acts more than VRAM's 448: the cache of stage
+  2), 143-2,745 blocks once plane 1 is merged in, 6-30 colours; 4 acts have more than the 30 a level can have and
+  make 3-8 colours one (Neo South Island 1 and 2, Aquatic Relix 1 and 2), and 3 take all of line 1. The map's cell
+  keeps the act's tile in 12 bits (the Game Gear's entry has 9). Sonic's and Tails' sprites are converted in stage 4.
 
 ## 2. The level on screen
 
@@ -60,6 +65,9 @@ Sonic's (and Tails') frames as Game Gear sprites (one 16-colour line for all), t
 (the special stage's clear messages to the plane).
 
 - Check: the sprites' positions and frames per step are the reference's; the screens show them.
+- Decided here (Sebas, 10-12-2026): how many of line 1's 15 colours the sprites need, and so how many of the
+  level's colours tools/convert.py makes one (its --line1): stage 1 lets the level take all of line 1 (Neo South
+  Island 1 takes its 15).
 
 ## 5. Objects
 
