@@ -1,0 +1,286 @@
+// ggrun.mjs — Runs the HTMLGEAR Game Gear emulator headless for debugging/testing.
+// Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K]
+//        [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE]
+//        [--htmlgear PATH]
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+
+// ── Argument parsing ──────────────────────────────────────────────────────────
+const args = process.argv.slice(2);
+if (args.length === 0) {
+  console.error('Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K] [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE] [--htmlgear PATH]');
+  process.exit(1);
+}
+
+let romPath = null;
+let maxFrames = 600;
+let scriptFile = null;
+let pngEvery = 0;
+let pngDir = '.';
+let cyclesFile = null;
+let idleSet = new Set();
+let watchFirst = null, watchLast = null, watchFile = null;
+let htmlgearPath = 'D:/vs-cheviman/htmlgear/index.html';
+
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === '--frames') { maxFrames = parseInt(args[++i], 10); }
+  else if (a === '--script') { scriptFile = args[++i]; }
+  else if (a === '--png-every') { pngEvery = parseInt(args[++i], 10); }
+  else if (a === '--png-dir') { pngDir = args[++i]; }
+  else if (a === '--cycles') { cyclesFile = args[++i]; }
+  else if (a === '--idle') { idleSet = new Set(args[++i].split(',').map(s => parseInt(s.trim(), 16))); }
+  else if (a === '--watch') {
+    watchFirst = parseInt(args[++i], 16);
+    watchLast = parseInt(args[++i], 16);
+    watchFile = args[++i];
+  }
+  else if (a === '--htmlgear') { htmlgearPath = args[++i]; }
+  else if (!romPath) { romPath = a; }
+  else { console.error(`Unknown argument: ${a}`); process.exit(1); }
+}
+
+if (!romPath) { console.error('No ROM specified'); process.exit(1); }
+
+// ── Load emulator from HTMLGEAR ───────────────────────────────────────────────
+const htmlSrc = fs.readFileSync(htmlgearPath, 'utf-8');
+const scriptStart = htmlSrc.indexOf('<script>');
+if (scriptStart === -1) { console.error('No <script> tag found in htmlgear file'); process.exit(1); }
+let code = htmlSrc.slice(scriptStart + '<script>'.length);
+
+// Find the line containing ' *  6. UI - shell' and cut before it
+const marker = ' *  6. UI - shell';
+const markerIdx = code.indexOf(marker);
+if (markerIdx === -1) { console.error('Marker not found in htmlgear file'); process.exit(1); }
+
+// Cut at the last '/* ' before that marker line
+const beforeMarker = code.slice(0, markerIdx);
+const lastCommentStart = beforeMarker.lastIndexOf('/* ');
+if (lastCommentStart !== -1) {
+  code = beforeMarker.slice(0, lastCommentStart);
+} else {
+  code = beforeMarker;
+}
+
+const ctx = vm.createContext({
+  console,
+  Math,
+  performance: { now: () => 0 },
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => {},
+  window: {}
+});
+
+const result = vm.runInContext(code + '\n;({Cartridge, Emulator, CYCLES_PER_FRAME})', ctx);
+const { Cartridge, Emulator, CYCLES_PER_FRAME } = result;
+
+// ── Create emulator ───────────────────────────────────────────────────────────
+const rom = new Uint8Array(fs.readFileSync(romPath));
+const emu = new Emulator(new Cartridge(rom));
+
+// ── Wrap cpu.step for idle tracking ──────────────────────────────────────────
+let stepCycles = 0;
+let idleCycles = 0;
+const origStep = emu.cpu.step.bind(emu.cpu);
+emu.cpu.step = function() {
+  const pc = emu.cpu.PC;
+  const c = origStep();
+  stepCycles += c;
+  if (idleSet.has(pc)) idleCycles += c;
+  return c;
+};
+
+// ── Script parsing ────────────────────────────────────────────────────────────
+const inputMap = { up: 'up', down: 'down', left: 'left', right: 'right', a: 'b1', b: 'b2', option: 'start' };
+
+let scriptEvents = []; // { frame, action, args }
+let endFrame = Infinity;
+
+if (scriptFile) {
+  const lines = fs.readFileSync(scriptFile, 'utf-8').split('\n');
+  let prevFrame = -1;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    let frame;
+    const frameStr = parts[0];
+    if (frameStr.startsWith('+')) {
+      frame = prevFrame + parseInt(frameStr.slice(1), 10);
+    } else {
+      frame = parseInt(frameStr, 10);
+    }
+    prevFrame = frame;
+    const action = parts[1];
+    if (action === 'end') {
+      endFrame = frame;
+      scriptEvents.push({ frame, action: 'end' });
+    } else if (action === 'press') {
+      const input = parts[2];
+      const frames = parts[3] ? parseInt(parts[3], 10) : 4;
+      scriptEvents.push({ frame, action: 'press', input, frames });
+    } else if (action === 'hold') {
+      const input = parts[2];
+      scriptEvents.push({ frame, action: 'hold', input });
+    } else if (action === 'release') {
+      const input = parts[2];
+      scriptEvents.push({ frame, action: 'release', input });
+    } else if (action === 'poke') {
+      const addr = parseInt(parts[2], 16);
+      const val = parseInt(parts[3], 16);
+      if (addr < 0xC000 || addr > 0xDFFF) {
+        console.error(`Poke address out of range (C000-DFFF): ${line}`);
+        process.exit(1);
+      }
+      scriptEvents.push({ frame, action: 'poke', addr, val });
+    } else {
+      console.error(`Unknown script action: ${line}`);
+      process.exit(1);
+    }
+  }
+}
+
+// Build per-frame event queues
+// For press: apply at frame F, release at frame F+FRAMES
+const frameEvents = new Map(); // frame -> [events]
+
+for (const ev of scriptEvents) {
+  if (ev.action === 'end') continue;
+  if (!frameEvents.has(ev.frame)) frameEvents.set(ev.frame, []);
+  frameEvents.get(ev.frame).push(ev);
+  if (ev.action === 'press') {
+    const releaseFrame = ev.frame + ev.frames;
+    if (!frameEvents.has(releaseFrame)) frameEvents.set(releaseFrame, []);
+    frameEvents.get(releaseFrame).push({ frame: releaseFrame, action: 'release', input: ev.input });
+  }
+}
+
+// ── PNG encoder ───────────────────────────────────────────────────────────────
+function encodePNG(width, height, rgba) {
+  // Signature
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  // IHDR chunk
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;  // bit depth
+  ihdr[9] = 6;  // color type RGBA
+  ihdr[10] = 0; // compression
+  ihdr[11] = 0; // filter
+  ihdr[12] = 0; // interlace
+  const ihdrChunk = makeChunk('IHDR', ihdr);
+
+  // IDAT: raw data with filter byte 0 per row, then deflate
+  const rawData = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * (1 + width * 4);
+    rawData[rowOff] = 0; // filter none
+    for (let x = 0; x < width * 4; x++) {
+      rawData[rowOff + 1 + x] = rgba[y * width * 4 + x];
+    }
+  }
+  const compressed = zlib.deflateSync(rawData);
+  const idatChunk = makeChunk('IDAT', compressed);
+
+  // IEND
+  const iendChunk = makeChunk('IEND', Buffer.alloc(0));
+
+  return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+}
+
+function makeChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeAndData = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(zlib.crc32(typeAndData) >>> 0, 0);
+  return Buffer.concat([len, typeAndData, crc]);
+}
+
+// ── Main loop ─────────────────────────────────────────────────────────────────
+const startTime = performance.now();
+let frameCount = 0;
+
+// Output file streams
+let cyclesStream = null;
+let watchStream = null;
+if (cyclesFile) cyclesStream = fs.createWriteStream(cyclesFile);
+if (watchFile) watchStream = fs.createWriteStream(watchFile);
+
+const maxRunFrame = Math.min(maxFrames, endFrame);
+
+while (frameCount < maxRunFrame) {
+  const f = frameCount;
+
+  // Apply events for this frame
+  const evts = frameEvents.get(f);
+  if (evts) {
+    for (const ev of evts) {
+      if (ev.action === 'press' || ev.action === 'hold') {
+        const mapped = inputMap[ev.input];
+        if (mapped === 'power') continue; // ignored
+        if (mapped) emu.joypad.press(mapped);
+      } else if (ev.action === 'release') {
+        const mapped = inputMap[ev.input];
+        if (mapped === 'power') continue;
+        if (mapped) emu.joypad.release(mapped);
+      } else if (ev.action === 'poke') {
+        emu.bus.wb(ev.addr, ev.val);
+      }
+    }
+  }
+
+  // Record cycles before frame
+  const cyclesBefore = emu.cpu.cycles;
+  const stepBefore = stepCycles;
+  const idleBefore = idleCycles;
+
+  // Run one frame
+  emu.runFrame();
+
+  // Record cycles after frame
+  const total = emu.cpu.cycles - cyclesBefore;
+  const stepDelta = stepCycles - stepBefore;
+  const idleDelta = idleCycles - idleBefore;
+  const halted = total - stepDelta;
+  const idle = idleDelta + halted;
+  const busy = total - idle;
+
+  // Write cycles file
+  if (cyclesStream) {
+    cyclesStream.write(`${f} ${total} ${busy}\n`);
+  }
+
+  // Write watch file
+  if (watchStream) {
+    let hex = '';
+    for (let a = watchFirst; a <= watchLast; a++) {
+      hex += emu.bus.rb(a).toString(16).toUpperCase().padStart(2, '0');
+    }
+    watchStream.write(`${f} ${hex}\n`);
+  }
+
+  // PNG output
+  if (pngEvery > 0) {
+    // After running frame index f, the frame number F = f + 1
+    // If F % K == 0, write the PNG
+    const F = f + 1;
+    if (F % pngEvery === 0) {
+      const pngPath = path.join(pngDir, `frame_${String(F).padStart(6, '0')}.png`);
+      const pngBuf = encodePNG(160, 144, emu.vdp.frame);
+      fs.writeFileSync(pngPath, pngBuf);
+    }
+  }
+
+  frameCount++;
+}
+
+// ── End summary ───────────────────────────────────────────────────────────────
+const elapsed = (performance.now() - startTime) / 1000;
+console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}`);
+
+if (cyclesStream) cyclesStream.end();
+if (watchStream) watchStream.end();
