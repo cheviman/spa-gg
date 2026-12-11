@@ -1,0 +1,108 @@
+# Plan: Sonic Pocket Adventure on the Game Gear
+
+What the port is, from docs/cuts.md: spa's game, rewritten for the Z80 from spa-decomp's C (which the port reads and
+never changes), at 30 fps as on the Pocket, in a 4 MB ROM on the standard Sega mapper (EverDrive GG X7, Genesis Plus
+GX, Gearsystem, MAME, HTMLGEAR), with link, versus, puzzle and time trial cut (menu: Start with Sonic or Tails,
+Continue, Options), the special stage and endings kept, and the SEGA voice as a PSG jingle.
+
+How every stage is checked: **the reference against the port, step by step.** spa-decomp's reference (ngpref, at
+`--timing console`) plays a scenario of tests/controls and logs what the stage is about (`--watch`: Sonic's position,
+speed and state, the camera, the rings, the objects); the port runs the same inputs in HTMLGEAR headless and logs the
+same values per game step. Both step every 2 frames, so step n is step n. A stage is done when its values are the
+same for the scenarios it covers, and its Z80 cycles per step are logged (the budget: 119,472 T-states a step, less
+the sound and the VDP's copies).
+
+## 0. Tools and the empty ROM
+
+- **The headless runner** (`tools/ggrun.mjs`, Node 24): takes HTMLGEAR's classes out of its index.html as its own unit
+  tests do (PROJECT.md), runs a ROM N frames with an input script in spa-decomp's tests/controls format, and writes
+  the screen as PNG every K frames, a watch of RAM addresses per frame, and the Z80 cycles per frame outside the
+  port's VBLANK wait (as tools/cpu_load.py counts the Pocket's). HTMLGEAR in the browser stays for playing and its
+  debugger (breakpoints, memory, save states).
+- **The toolchain**: none is installed. The choice (below) is SDCC with devkitSMS (C, the Game Gear homebrew's
+  usual one) or WLA-DX (assembly); both write Sega-mapper ROMs. To check before choosing: that the tool banks a 4 MB
+  ROM (256 banks of 16 KB).
+- **The empty ROM**: the TMR SEGA header (Game Gear, 4 MB), the mapper's banks set, the VBLANK interrupt, and the
+  frame loop of spa's (a step every 2 VBLANKs: WaitSomeFrames).
+- Check: the runner shows Sonic 2 GG reaching play (what HTMLGEAR was proven with), and the empty ROM shows a colour
+  and steps at 30 in the runner, in HTMLGEAR in the browser and in Genesis Plus GX.
+
+## 1. The converter (Python, threads, `tools/convert.py`)
+
+From spa-decomp's assets to the Game Gear's: the tile and palette pairs as 4-bit tiles (tools/measure.py's pairs),
+plane 1's cells merged into plane 2's, the palettes (12-bit, as the Game Gear's) packed in 16-colour lines, blocks,
+maps, collision and object layouts as they are, Sonic's and Tails' sprites as 8x8 or 8x16 tiles, all banked in 16 KB.
+
+- Check: a Python renderer draws every act from the converted data and from the Pocket's, and the two PNGs are the
+  same pixel for pixel (13 acts); the threaded run is byte for byte the single-threaded one.
+
+## 2. The level on screen
+
+The camera over an act, moved with the pad (a debug mode): the name table filled a column and a row at a time, the
+VRAM tile cache (448 tiles; an act needs 146-856, a screen 64-141), the palettes.
+
+- Check: the runner's screens are the renderer's window at the same camera, along a path through each act; the
+  cache's most used tiles and its misses per step are logged; cycles per step.
+
+## 3. Sonic: movement and collision (the first measure of the Z80)
+
+spa-decomp's player code (movement, speeds, jumps, rolls, slopes, the level's collision: GetLevelTileXY,
+GetCollDataPtr, BGCollChk*) written for the Z80, with tables where the Pocket computes (GetLvlSizeY's calls, the
+angles).
+
+- Check: zone1's inputs give the same X, Y, speeds and state as the reference for every step of act 1 until the
+  first object Sonic touches. The Z80's cycles per step against the TLCS-900/H's (docs/cpu_load.txt) give the real
+  ratio; if a step goes over the budget, what goes to assembly or to tables is decided here, measured.
+
+## 4. Sprites and animation
+
+Sonic's (and Tails') frames as Game Gear sprites (one 16-colour line for all), the animation scripts, the 8 a line
+(the special stage's clear messages to the plane).
+
+- Check: the sprites' positions and frames per step are the reference's; the screens show them.
+
+## 5. Objects
+
+The object table (250 slots), its loading by camera range (LoadObjects, IsInObjectRange), rings, monitors, springs,
+enemies, lampposts, the signpost.
+
+- Check: the scenarios objects_1-1 ... objects_6-2 and posts_*: the objects' table per step is the reference's.
+
+## 6. The game's flow
+
+The HUD, an act's start and end (the tally), lives, the title and its menu (Start, then Sonic or Tails; Continue;
+Options), the save in the cartridge's RAM (SRAMWorkData, without the cut modes' data).
+
+- Check: zone1 from the title to act 2, the same steps as the reference; the save survives a reset.
+
+## 7. All the acts
+
+Zones 2 to 6, the bosses, Last Utopia, Chaotic Space.
+
+- Check: zone2 ... zone6, boss_*, last_utopia, chaotic_space as the reference; cycles per step for each act.
+
+## 8. The special stage
+
+The 78 tube pictures streamed into a double name table over 2 frames, the rings, the clear messages.
+
+- Check: special_stage, special_stage_1, special_stage_7 as the reference.
+
+## 9. Sound
+
+A PSG driver that plays the T6W28's music and effects (spa-decomp's sound data), the SEGA jingle.
+
+- Check: the channels' registers per frame against the reference's T6W28 writes for the same scenario; by ear.
+
+## 10. Endings and the cartridge
+
+The bad and good endings, the credits, the all clear screen; the ROM on the EverDrive GG X7 and in Emulicious (the
+one emulator not read).
+
+- Check: true_ending as the reference; it plays on the flash cart.
+
+## The choice before stage 0
+
+C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget
+leaves 2 to 2.5 times the Pocket's cycles. Assembly fits the budget but is slower to write. Recommended: C for the
+flow (menus, act start and end, the special stage's control) and assembly for what runs every step (the tile
+cache, collision, sprites, objects), decided for each piece by stage 3's measure.
