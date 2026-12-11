@@ -51,6 +51,14 @@ while the first is shown (the VDP's register 2 flips them). Sonic, the rings and
 three frames over 8 on a line are the messages (SSClrMsg1, SSClrMsg2: 11 and 17), which go into the plane as
 text. In the cartridge it is 144 KB on the Pocket and ~230 KB at 4 bits, the tubes' pictures to pack.
 
+**Link and versus: out; Sonic or Tails at the start.** The duel by cable goes (duel.c, link.c; its art is 943
+tiles of the duel's and 9 of the link's: 15 KB on the Pocket, 30 KB at 4 bits). Tails is the duel's second
+player, but the whole game already plays him: curPlayerChr (0 Sonic, else Tails) picks each player sprite's
+pair in the sprite lists (sprites.c), ShowTailsTails draws his tails, and the player's code, the HUD, the title
+cards and Cosmic Casino ask GetPlayerChr. Only the duel (link.c) and the debug menu call SetPlayerChr; the boot
+sets 0. A menu that sets it is all it takes. The other extras' art, for the cartridge: the puzzle's 3,990 tiles
+(64 KB, 128 KB at 4 bits) is the big one.
+
 **RAM: the save's copy goes.** The game's variables span 11,084 bytes. The widest tables: SRAMWorkData (5,09A,
 2,918 bytes, the save worked on in RAM), the objects from RootObj_Flags (4,025, 2,345 bytes), 5E06 (1,076), the
 font's table (454), the sprites' list (360). The Game Gear's cartridge RAM is paged into 8000-BFFF and the save can
