@@ -4,6 +4,7 @@
 #include "player.h"
 #include "collision.h"
 #include "camera.h"
+#include "anim.h"
 
 extern uint8_t player_timer;
 extern int16_t water_level;
@@ -22,11 +23,6 @@ void port_input(uint8_t hold, uint8_t press, uint8_t timer)
 	player_timer = timer;
 }
 
-static uint16_t word_at(const uint8_t *ram, unsigned address)
-{
-	return (uint16_t)(ram[address - 0x4000] | (ram[address - 0x4000 + 1] << 8));
-}
-
 /* the record and the camera from spa's work RAM (4000-6FFF) */
 void port_load(const uint8_t *ram, uint8_t hold, uint8_t press, uint8_t timer)
 {
@@ -37,18 +33,7 @@ void port_load(const uint8_t *ram, uint8_t hold, uint8_t press, uint8_t timer)
 		started = 1;
 	}
 	memcpy(&player, ram + 0x2708, sizeof player);
-	memcpy(&cam, ram + (0x506C - 0x4000), sizeof cam);
-	cam_limit_enable = ram[0x5088 - 0x4000];
-	plr_scr_x = (int16_t)word_at(ram, 0x67A4);
-	plr_scr_y = (int16_t)word_at(ram, 0x67A6);
-	cam_two_way_y = ram[0x67B4 - 0x4000];
-	cam_two_way_x = ram[0x67B5 - 0x4000];
-	plr_screen_x1 = (int16_t)word_at(ram, 0x67B8);
-	plr_screen_y1 = (int16_t)word_at(ram, 0x67BA);
-	plr_plane2_x = (int16_t)word_at(ram, 0x67BC);
-	plr_plane2_y = (int16_t)word_at(ram, 0x67BE);
-	cur_level = ram[0x67D2 - 0x4000];
-	death_mode = ram[0x67AE - 0x4000];
+	cam_load(ram + (0x506C - 0x4000), ram + (0x67A4 - 0x4000));
 	port_input(hold, press, timer);
 }
 
@@ -78,6 +63,19 @@ uint16_t port_camera(int which)
 	case 7: return (uint16_t)cam.pos_y;
 	default: return (uint16_t)plr_screen_x1;
 	}
+}
+
+/* the port's frames of the step (anim.c's anim_draws): the count, and the i-th's fid, flips and place */
+int port_draw(int i, int *fid, int *flip, int *x, int *y)
+{
+	if (i < anim_draw_count)
+	{
+		*fid = anim_draws[i].fid;
+		*flip = anim_draws[i].flip;
+		*x = anim_draws[i].x;
+		*y = anim_draws[i].y;
+	}
+	return anim_draw_count;
 }
 
 const uint8_t *port_record(void)

@@ -1,14 +1,24 @@
-/* spa-gg: stage 2's ROM. The act's camera moves with the pad, 8 pixels a step (a debug mode), and the game steps
-   every 2 VBLANKs as spa does (system.c's Gbl_FrameLoop and WaitSomeFrames): VRAM is sent at a step's VBLANK, then
-   the step runs, with 2 frames for it; the next flush waits for the second VBLANK since this one. A step that takes
-   longer waits for the next VBLANK (the game slows down; spa's WaitSomeFrames would go on at once, and the flush
-   would come in the middle of a screen, where the VDP loses writes). It also reads the last of the 256 banks, so that a 4 MB ROM is proven to bank. */
+/* spa-gg's main loop. The game steps every 2 VBLANKs as spa does (system.c's Gbl_FrameLoop and WaitSomeFrames):
+   VRAM is sent at a step's VBLANK, then the step runs, with 2 frames for it; the next flush waits for the second
+   VBLANK since this one. A step that takes longer waits for the next VBLANK (the game slows down; spa's
+   WaitSomeFrames would go on at once, and the flush would come in the middle of a screen, where the VDP loses
+   writes). The frame interrupt sends tiles in the other VBLANKs (count_vblank).
+
+   What a step does is the build's (tools/build.py):
+   - PLAY (the default): the player from spa's first dump of the act, on the pad; the camera follows him and the
+     sprites show his frame (stage 4).
+   - TEST: the player from tools/make_test.py's or make_chain_test.py's records, pads and cameras; tools/
+     compare_steps.py compares the records it leaves with spa's.
+   - CAMPATH: the camera along a recording's path (tools/check_campath.py), no player.
+   - none (--free-camera): the camera moves with the pad, 8 pixels a step (stage 2's debug mode).
+   It also reads the last of the 256 banks, so that a 4 MB ROM is proven to bank. */
 #define TARGET_GG
 #include "SMSlib.h"
 #include "level.h"
 #include "player.h"
 #include "collision.h"
 #include "camera.h"
+#include "sprites.h"
 
 volatile unsigned char steps;
 volatile unsigned char vblanks;             /* counted by the frame interrupt */
@@ -18,13 +28,14 @@ extern const unsigned char last_bank_mark[];
 
 #ifdef TEST
 /* tools/make_test.py's (a stretch of the reference) or tools/make_chain_test.py's (the dual check's fuzz chains):
-   the player's record at each chain's start, then each step's pad, spa's camera X and GlobalTimerLo;
+   the player's record and spa's camera at each chain's start (camera.c's cam_load), then each step's pad and
+   GlobalTimerLo; the camera goes on by itself (cam_refresh), as in the PC's check;
    tools/compare_steps.py compares test_shot_steps and test_shot with the reference's */
 extern const unsigned char test_chains;
 extern const unsigned int test_chain_start[];
 extern const unsigned char test_record[][76];
 extern const unsigned char test_pad[][2];
-extern const short test_camera_x[];
+extern const unsigned char test_camera[][CAM_PLANE2_BYTES + CAM_PLAYER_BYTES];
 extern const unsigned char test_timer[];
 extern const unsigned int test_steps;
 extern uint8_t player_timer;
@@ -46,43 +57,6 @@ extern uint8_t player_timer;
    the same X, the top line counted down, 4 lines under the Pocket's (the middle 144 of its 152 lines) */
 #define GG_CAMERA_Y(y) (LEVEL_HEIGHT * 32 - 0x94 - (y))
 
-/* The player as a box of 8x8 sprites of one tile (VRAM's 384, the sprites' 128: stage 4 brings Sonic's frames), its
-   RadiusY above and below its Y and 8 pixels each side of its X; the SAT is written in VBLANK */
-__sfr __at 0xBF vdp_control;
-__sfr __at 0xBE vdp_data;
-static unsigned char box_y[9], box_xn[16], box_count;
-
-static void player_box(void)
-{
-	int x = player.x - cam.pos_x, top = cam.pos_y + 0x97 - player.y - 4 - player.radius_y;
-	unsigned char rows = (unsigned char)((player.radius_y * 2 + 7) >> 3), r, c;
-	box_count = 0;
-	for (r = 0; r < rows && r < 4; r++)
-		for (c = 0; c < 2; c++)
-		{
-			int sx = x - 8 + c * 8, sy = top + r * 8;
-			if (sx < -7 || sx >= 160 || sy < -7 || sy >= 144)
-				continue;
-			box_y[box_count] = (unsigned char)(24 + sy - 1);
-			box_xn[box_count * 2] = (unsigned char)(48 + sx);
-			box_xn[box_count * 2 + 1] = 128;
-			box_count++;
-		}
-	box_y[box_count] = 0xD0;
-}
-
-static void sprites_flush(void)
-{
-	unsigned char i;
-	vdp_control = 0x00;
-	vdp_control = 0x3F | 0x40;
-	for (i = 0; i <= box_count; i++)
-		vdp_data = box_y[i];
-	vdp_control = 0x80;
-	vdp_control = 0x3F | 0x40;
-	for (i = 0; i < box_count * 2; i++)
-		vdp_data = box_xn[i];
-}
 #endif
 
 #ifdef CAMPATH
@@ -94,12 +68,18 @@ volatile unsigned char step_running;            /* the step has not ended */
 volatile unsigned char flushed;                 /* vblanks at the last flush */
 
 /* The frame interrupt sends tiles in every VBLANK but the one the main loop flushes in (the second since the last
-   flush, once the step has ended): the middle one, and those a step that overruns runs through */
+   flush, once the step has ended): the middle one, and those a step that overruns runs through; the player's new
+   frame first (PLAY), then the level's */
 static void count_vblank(void)
 {
 	vblanks++;
 	if (step_running || (unsigned char)(vblanks - flushed) < 2)
+	{
+#ifdef PLAY
+		sprites_flush_isr();
+#endif
 		level_flush_isr();
+	}
 }
 
 void main(void)
@@ -117,8 +97,7 @@ void main(void)
 #elif defined(PLAY)
 	play_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
-	SMS_VRAMmemset(384 * 32, 0xFF, 32);         /* the box's tile: colour 15 */
-	player_box();
+	sprites_prepare();                          /* nothing yet: the first step's frame comes with its VBLANK */
 #else
 	level_start(START_X, START_Y);              /* tools/build.py --start */
 #endif
@@ -144,13 +123,14 @@ void main(void)
 				unsigned char i;
 				for (i = 0; i < sizeof player; i++)
 					((unsigned char *)&player)[i] = test_record[test_chain][i];
+				cam_load(test_camera[test_chain], test_camera[test_chain] + CAM_PLANE2_BYTES);
 				test_chain++;
 			}
 			pad_hold = test_pad[test_step][0];
 			pad_press = test_pad[test_step][1];
-			cam.pos_x = test_camera_x[test_step];
 			player_timer = test_timer[test_step];
 			player_step();
+			cam_refresh();                      /* the camera goes on as spa's, as in the PC's check */
 			test_step++;
 			test_shot = player;
 			test_shot_steps = player_steps;
@@ -179,7 +159,7 @@ void main(void)
 		player_step();
 		cam_refresh();                          /* the global object's RefreshCameras, after the player */
 		level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
-		player_box();
+		sprites_prepare();
 #else
 		keys = SMS_getKeysStatus();
 		level_scroll((keys & PORT_A_KEY_RIGHT ? 8 : 0) - (keys & PORT_A_KEY_LEFT ? 8 : 0),

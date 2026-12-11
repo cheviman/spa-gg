@@ -67,6 +67,14 @@ def main():
     last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
     run([sys.executable, HERE / "tools" / "pack_collision.py", HERE / "build" / "levels" / args.act, "--out", generated,
          "--first-bank", str(last + 1)])
+    coll_last = int(re.search(r"#define COLL_LAST_BANK (\d+)", (generated / "collision_data.h").read_text()).group(1))
+    # the player's scripts, frame tables and frames (banks after the collision's); the files of an earlier build go
+    # first, their bank numbers may have changed
+    for path in generated.glob("player_*.c"):
+        path.unlink()
+    run([sys.executable, HERE / "tools" / "convert_player.py", "--out", generated, "--first-bank", str(coll_last + 1)])
+    player_last = int(re.search(r"#define PLAYER_LAST_BANK (\d+)",
+                                (generated / "player_sprites.h").read_text()).group(1))
     start_x, start_y = (int(value) for value in args.start.split(","))
     include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
                f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
@@ -81,9 +89,8 @@ def main():
              "-o", generated / "test_data.c", "--ref", build / "chains_ref.txt"])
         include.append("-DTEST")
     elif args.campath:
-        coll_last = int(re.search(r"#define COLL_LAST_BANK (\d+)", (generated / "collision_data.h").read_text()).group(1))
         run([sys.executable, HERE / "tools" / "make_campath.py", HERE / "build" / "ref" / "dumps" / args.campath,
-             HERE / "build" / "levels" / args.act, "-o", generated, "--first-bank", str(coll_last + 1)])
+             HERE / "build" / "levels" / args.act, "-o", generated, "--first-bank", str(player_last + 1)])
         include.append("-DCAMPATH")
     elif args.free_camera:
         (generated / "test_data.c").unlink(missing_ok=True)      # a test build's, left in the folder

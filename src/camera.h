@@ -30,8 +30,14 @@ extern uint8_t cam_two_way_x, cam_two_way_y;        /* CamTwoWayX, CamTwoWayY: 0
 extern uint8_t cur_level;                           /* CurLevel: 8 Sky Chase, 0C Last Utopia */
 extern uint8_t death_mode;                          /* DeathMode: the camera stays while the player dies */
 
-void cam_follow(int16_t screen_x, int16_t screen_y);
+void cam_follow(int16_t *screen_x, int16_t *screen_y);
 void cam_move_scr_y(int16_t delta);
 void cam_refresh(void);
+
+/* the camera as spa's RAM has it: plane 2's camera from 506Ch (CAM_PLANE2_BYTES, CamLimitEnable the last) and the
+   player's camera values from 67A4h (CAM_PLAYER_BYTES, to CurLevel at 67D2h); the PC's check and the chain test */
+#define CAM_PLANE2_BYTES 0x1D
+#define CAM_PLAYER_BYTES 0x30
+void cam_load(const uint8_t *plane2, const uint8_t *player_cam);
 
 #endif

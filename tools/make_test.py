@@ -1,7 +1,8 @@
 # tools/make_test.py — generate a C test file from a REF text file.
 # Usage: py tools/make_test.py REF --first F --steps N -o OUT [--dumps DIR]
-# With --dumps (ngpref --dump's work RAM, DIR/FRAME_main_ram.bin), each step also gets what the RAM held before it
-# (the dump of frame F + 2*k - 2): test_camera_x, spa's camera (Plane2_PosX, 506C), and test_timer (GlobalTimerLo, 4000).
+# With --dumps (ngpref --dump's work RAM, DIR/FRAME_main_ram.bin), from what the RAM held before each step (the dump
+# of frame F + 2*k - 2): test_camera, spa's camera before the first step (506C-5088 and 67A4-67D3, camera.c's
+# cam_load; the test ROM runs its own camera from there), and each step's test_timer (GlobalTimerLo, 4000).
 
 import sys
 import os
@@ -124,18 +125,19 @@ def main():
     lines.append("};")
 
     if dumps:
-        cameras, timers = [], []
+        camera, timers = None, []
         for k in range(1, steps + 1):
             path = os.path.join(dumps, f"{first_frame + 2 * k - 2}_main_ram.bin")
             if not os.path.exists(path):
                 print(f"no dump {path}", file=sys.stderr)
                 sys.exit(1)
             ram = open(path, "rb").read()
-            cameras.append(int.from_bytes(ram[0x106C:0x106E], "little", signed=True))
+            if camera is None:
+                camera = ram[0x106C:0x106C + 0x1D] + ram[0x27A4:0x27A4 + 0x30]
             timers.append(ram[0])
-        lines.append(f"const short test_camera_x[{steps}] = {{")
-        lines += ["\t" + ", ".join(str(v) for v in cameras[i:i + 16]) + "," for i in range(0, steps, 16)]
-        lines.append("};")
+        lines.append(f"const unsigned char test_camera[1][{len(camera)}] = {{ {{")
+        lines.append("\t" + ", ".join(f"0x{b:02X}" for b in camera))
+        lines.append("} };")
         lines.append(f"const unsigned char test_timer[{steps}] = {{")
         lines += ["\t" + ", ".join(str(v) for v in timers[i:i + 16]) + "," for i in range(0, steps, 16)]
         lines.append("};")

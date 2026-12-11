@@ -27,10 +27,16 @@ FIELDS = [
     ("GndSpeed",  0x18, 2),
     ("SpeedX",    0x1A, 2),
     ("SpeedY",    0x1C, 2),
+    ("AniScript", 0x1E, 4),
+    ("AniTimer",  0x22, 2),
+    ("AniSpeed",  0x24, 2),
+    ("SprPal",    0x26, 1),
     ("CollPlane", 0x29, 1),
     ("RadiusX",   0x36, 1),
     ("RadiusY",   0x37, 1),
     ("Action",    0x49, 1),
+    ("AniFrame",  0x4A, 1),
+    ("AniTmr",    0x4B, 1),
 ]
 
 FIELD_MAP = {name: (name, off, sz) for name, off, sz in FIELDS}

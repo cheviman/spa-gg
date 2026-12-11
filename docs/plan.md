@@ -169,8 +169,8 @@ angles).
   serpentine (8 pixels a step) gives every screen the same in the 13 acts.
 - The normal ROM plays: build.py starts the act from spa's player and camera in the act's first dump
   (tools/make_play.py; --play DUMP for another), the pad is spa's (the Game Gear's 1 and 2 are A and B), and each step
-  runs the player, RefreshCameras and level_move; Sonic is a box of sprites of RadiusY (stage 4 brings his frames:
-  VRAM's tiles 384-447 are kept for them, the cache has 384 slots). A run with a pad script (build/play) shows the
+  runs the player, RefreshCameras and level_move; Sonic was a box of sprites of RadiusY until stage 4 brought his
+  frames (VRAM's tiles 384-447 are kept for them, the cache has 384 slots). A run with a pad script (build/play) shows the
   camera following him through Neo South Island 1, every screen the act's but the box, no VDP write in the display,
   ~74,000 busy cycles a step of 119,472 (the frame interrupt's tiles included). --free-camera builds stage 2's ROM
   (tools/check_acts.py).
@@ -184,9 +184,42 @@ Sonic's (and Tails') frames as Game Gear sprites (one 16-colour line for all), t
 (the special stage's clear messages to the plane).
 
 - Check: the sprites' positions and frames per step are the reference's; the screens show them.
-- Decided here (Sebas, 10-12-2026): how many of line 1's 15 colours the sprites need, and so how many of the
-  level's colours tools/convert.py makes one (its --line1): stage 1 lets the level take all of line 1 (Neo South
-  Island 1 takes its 15).
+- Decided (Sebas, 11-12-2026: "Compartir"): line 1's entries 10-15 are Sonic's 6 colours (PalSlot 0's white FFF,
+  blue F55 and black 000; PalSlot 1's skin 2CF, red 00F and green 080), and the level's tiles use them too; the
+  level has entries 1-9 for its other colours. tools/convert.py (SPRITE_COLOURS) merges the colours that do not fit
+  into the nearest: Neo South Island 1 3 -> 8 colours merged, 2 8 -> 10, Aquatic Relix 1 6 -> 8, 2 8 -> 13, the
+  other acts none, and every act's pixels are otherwise its own (0 differ).
+- tools/convert_player.py: each of the 133 fids of Player_SprList (Sonic's words, 3D35F4) is drawn as spa draws it
+  (layer 1 over layer 0, a layer's earlier pieces over its later ones, the column pieces) and cut into 8x8 tiles,
+  once per flip (the Game Gear's sprites do not flip): 532 frames, 5,590 tiles, 15 at most in a frame. The first bank
+  (PLAYER_DATA_BANK) holds spa's bytes 398726-39939E (the player's animation scripts, the walk's, run's and roll's
+  frame tables and Plr_AngledAni) and player_frames; 12 banks after it hold the frames. tools/test_convert_player.py
+  decodes the C again and compares every frame with spa's drawing rules: 0 differ.
+- src/anim.c: DoAnimScript's commands 00-07, 0A (the 10 conditions), 0C and 0E, at spa's addresses (AniScript holds
+  spa's), and Plr_AngledSpr; the objects' sprites (01, 04, 0E) wait for stage 5, and 08, 09, 0B and 0D are in none
+  of the ported states' scripts. src/player.c: SetupObjAni, DoPlrMainAction (CamFollowPlrX and Y add the camera's
+  move to the screen place the script works on, camera.c's cam_follow) and DoPlrMainActSpr, the scripts each state
+  sets (skid, push, look up, crouch, spin dash, idle, jump) and the balance (Plr_ChkBalance). An endless wait writes
+  spa's xwa0 into AniTimer: after a frame that went into the sprite list it is the list's link, which the port takes
+  as the list's end (FFFFh); with an object's sprite of a lower key in the list (stage 5) spa's differs.
+- src/sprites.c: two buffers of 16 tiles (VRAM 384 and 400). A new frame's tiles (480 bytes at most) do not fit
+  after the level's flush in the step's VBLANK (sent there, 2,473 writes fell in the display, to line 26), so the
+  frame interrupt sends them in the VBLANK in the middle of the step, to the buffer the SAT does not show, and the
+  next step turns the SAT to it: the frame shows one step after spa's (its place is the step's). The step's VBLANK
+  writes the SAT; a piece off the Game Gear's screen is left out. Pocket (x, y) is Game Gear (48 + x, 20 + y).
+- The checks: dual.c compares AniScript, AniTimer, AniSpeed, SprPal, Action, AniFrame and AniTmr and the frames
+  drawn (spa's sprite list against anim_draws). zone1's 297 steps: 0 differ; the fuzz of the 12 acts (chains of
+  40, 8.99 million steps): 0 port differences; zone1's chains of 60 (1,779,308 steps): 0 differ. The test ROMs:
+  zone1 297 of 297 and 30 chains 1,800 of 1,800 steps with the animation's fields. The chain test now takes spa's
+  camera at each chain's start (dual.c's trace, camera.c's cam_load) and runs its own (cam_refresh), as the PC's
+  check: it used to set only the camera's X, spa's after the step, which the screen place's Y now shows. tools/
+  check_acts.py (3 acts) and check_campath.py (4-2, 6-2, 1-1) as in stage 3 (6-2's 2 screens a cell late come after
+  moves of 34 and 35 lines in a step).
+- The ROM plays with Sonic's frames (build/play's pad script: stand, run, jump, roll, crouch, spin dash, behind the
+  waterfalls' plane), his feet on the ground; no VDP write in the display; 78,756 busy cycles a step (median), 95%
+  under 119,562, 62 of 1,220 steps over the 119,472 of a 30 fps step (122,407 at most), against stage 3's 74,082 and
+  122,281. The fixed ROM's code is 18,979 bytes of 32 KB (the player's data went to its bank: in bank 1 the chain
+  test's data overflowed it).
 
 ## 5. Objects
 

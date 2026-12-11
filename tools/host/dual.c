@@ -5,8 +5,9 @@
    --chain: each fuzzed case goes on for up to L steps in all, the port and spa each from its own record, with a
    pad that keeps its last buttons three times in four (so that a crouch lasts until the spin dash's press)
    --trace FILE N: the first N chains that go all their L steps with the port the same as spa are written to FILE,
-   a line a step: CHAIN STEP HOLD PRESS TIMER CAMERA BEFORE AFTER (spa's record before and after the step, in hex),
-   for tools/make_chain_test.py: the test ROM runs them again (SDCC's C against MSVC's)
+   a line a step: CHAIN STEP HOLD PRESS TIMER CAMERA BEFORE AFTER (spa's record before and after the step, in hex;
+   CAMERA its Plane2_PosX after it), the first step's line then the camera before it (spa's 506C-5088 and
+   67A4-67D3, in hex), for tools/make_chain_test.py: the test ROM runs them again (SDCC's C against MSVC's)
 
    Each FRAME is a step of the reference: DUMPS/FRAME_main_ram.bin is the work RAM at the end of the frame before
    (FRAME - 2), DUMPS/(FRAME)_main_ram.bin the RAM after the step (its pad is the step's, ReadJoypad's before the
@@ -30,20 +31,22 @@ void port_input(uint8_t hold, uint8_t press, uint8_t timer);
 void port_refresh(void);
 uint16_t port_camera(int which);
 const uint8_t *port_record(void);
+int port_draw(int i, int *fid, int *flip, int *x, int *y);
 int port_has_state(uint32_t state);
 
 #define RECORD 0x6708u
 #define SIZE 0x4C
 
-/* the fields compared: everything but the object list's links and the animation's and palette's bytes */
+/* the fields compared: everything but the object list's links and PalSlot. AniTimer after an endless wait that
+   follows a frame is xwa0 as the sprite list left it (src/anim.c): those steps differ there */
 static const struct { const char *name; int offset, size; } fields[] = {
 	{"State", 0x00, 4}, {"Flags", 0x0B, 1}, {"Angle", 0x10, 1}, {"XFrac", 0x11, 1}, {"X", 0x12, 2},
 	{"SprFlags", 0x14, 1}, {"YFrac", 0x15, 1}, {"Y", 0x16, 2}, {"GndSpeed", 0x18, 2}, {"SpeedX", 0x1A, 2},
-	{"SpeedY", 0x1C, 2}, {"CollPlane", 0x29, 1}, {"BodyBox", 0x2E, 4}, {"AtkBox", 0x32, 4},
+	{"SpeedY", 0x1C, 2}, {"AniScript", 0x1E, 4}, {"AniTimer", 0x22, 2}, {"AniSpeed", 0x24, 2}, {"SprPal", 0x26, 1},
+	{"CollPlane", 0x29, 1}, {"BodyBox", 0x2E, 4}, {"AtkBox", 0x32, 4},
 	{"RadiusX", 0x36, 1}, {"RadiusY", 0x37, 1}, {"PrevX", 0x38, 2}, {"PrevY", 0x3A, 2}, {"SpdshChrg", 0x3C, 2},
 	{"InvincTmr", 0x3E, 2}, {"StandObj", 0x40, 2}, {"SpeedUpTmr", 0x46, 1}, {"BlinkTmr", 0x47, 1},
-	{"CtrlLock", 0x48, 1},
-	/* AniScrLow (+1E) and Action (+49) are the animation scripts' (stage 4): not compared yet */
+	{"CtrlLock", 0x48, 1}, {"Action", 0x49, 1}, {"AniFrame", 0x4A, 1}, {"AniTmr", 0x4B, 1},
 };
 
 static uint8_t ram_before[0x3000];
@@ -99,6 +102,7 @@ static int run_spa(uint32_t state)
 {
 	__try
 	{
+		ClearSprObjects();
 		SavePlrPos();
 		xiz = RECORD;
 		call_code(state);
@@ -107,6 +111,59 @@ static int run_spa(uint32_t state)
 	{
 		return 0;
 	}
+	return 1;
+}
+
+/* 1 if the frames differ: spa's player's frames are the pairs of entries of its sprite list (emptied before the
+   step) that AddPlayerSprObj adds, a frame's layer 1 then its layer 0 (Player_SprList, Sonic's: two frames can share
+   a layer, and some frames both: 0 and 1); their flips are the attribute's bits 6 and 7, their place the entry's.
+   The port's are anim_draws, in the same order, a frame the same as spa's when its two layouts are. */
+static int same_frame(int a, int b)
+{
+	return ngp_read32(0x3D35F4u + a * 8u) == ngp_read32(0x3D35F4u + b * 8u);
+}
+
+static int compare_draws(int frame, int number)
+{
+	int spa_fid[8], spa_flip[8], spa_x[8], spa_y[8], count = 0, port_count, differ = 0;
+
+	for (uint16_t layer1 = RAM16(0x49FAu), entry; layer1 != 0xFFFFu && count < 8; layer1 = entry)
+	{
+		entry = RAM16(layer1);
+		if (entry == 0xFFFFu)
+			break;
+		uint16_t layout = RAM16(entry + 8u);
+		for (int fid = 0; fid <= 0x84; fid++)
+			if (layout == ngp_read16(0x3D35F4u + fid * 8u) && RAM16(layer1 + 8u) == ngp_read16(0x3D35F6u + fid * 8u))
+			{
+				spa_fid[count] = fid;
+				spa_flip[count] = RAM8(entry + 10u) & 0xC0;
+				spa_x[count] = (int16_t)RAM16(entry + 4u);
+				spa_y[count] = (int16_t)RAM16(entry + 6u);
+				count++;
+				break;
+			}
+	}
+	int fid, flip, x, y;
+	port_count = port_draw(0, &fid, &flip, &x, &y);
+	differ = port_count != count;
+	for (int i = 0; !differ && i < count; i++)
+	{
+		port_draw(i, &fid, &flip, &x, &y);
+		differ = !same_frame(fid, spa_fid[i]) || flip != spa_flip[i] || x != spa_x[i] || y != spa_y[i];
+	}
+	if (!differ)
+		return 0;
+	printf("frame %d case %d frames: port", frame, number);
+	for (int i = 0; i < port_count; i++)
+	{
+		port_draw(i, &fid, &flip, &x, &y);
+		printf(" %02X/%02X@%d,%d", fid, flip, x, y);
+	}
+	printf(" spa");
+	for (int i = 0; i < count; i++)
+		printf(" %02X/%02X@%d,%d", spa_fid[i], spa_flip[i], spa_x[i], spa_y[i]);
+	printf("\n");
 	return 1;
 }
 
@@ -132,6 +189,7 @@ static FILE *trace;
 static int trace_left, traced;
 static char *chain_lines;
 static size_t chain_used;
+static uint8_t chain_camera[0x1D + 0x30];      /* the case's camera before its step: 506C-5088, 67A4-67D3 */
 
 static void trace_step(int step, uint8_t hold, uint8_t press, uint8_t timer, int16_t camera, const uint8_t *before,
                        const uint8_t *after)
@@ -146,6 +204,12 @@ static void trace_step(int step, uint8_t hold, uint8_t press, uint8_t timer, int
 	chain_lines[chain_used++] = ' ';
 	for (int i = 0; i < SIZE; i++)
 		chain_used += sprintf(chain_lines + chain_used, "%02X", after[i]);
+	if (step == 0)
+	{
+		chain_lines[chain_used++] = ' ';
+		for (int i = 0; i < (int)sizeof chain_camera; i++)
+			chain_used += sprintf(chain_lines + chain_used, "%02X", chain_camera[i]);
+	}
 	chain_lines[chain_used++] = '\n';
 }
 
@@ -328,6 +392,8 @@ int main(int argc, char **argv)
 			cases++;
 			count_state(value_of(record, 0, 4));
 			port_load(ram_at(0x4000), hold, press, timer);
+			memcpy(chain_camera, ram_at(0x506C), 0x1D);
+			memcpy(chain_camera + 0x1D, ram_at(0x67A4), 0x30);
 			port_water((int16_t)RAM16(0x67CEu));                /* curWaterLevel */
 			port_step();
 			if (!run_spa(value_of(record, 0, 4)))
@@ -345,6 +411,7 @@ int main(int argc, char **argv)
 				continue;
 			}
 			if (compare("port", frame, number, port_record(), ram_at(RECORD), "port", "spa")
+			    | compare_draws(frame, number)
 			    || compare_camera("camera", frame, number, 0, 5, NULL, "port", "spa"))
 			{
 				differing++;
@@ -392,6 +459,7 @@ int main(int argc, char **argv)
 					break;
 				}
 				if (compare("port", frame, number * 1000 + link, port_record(), ram_at(RECORD), "port", "spa")
+				    | compare_draws(frame, number * 1000 + link)
 				    || compare_camera("camera", frame, number * 1000 + link, 0, 5, NULL, "port", "spa"))
 				{
 					differing++;

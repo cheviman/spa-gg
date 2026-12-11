@@ -2,6 +2,7 @@
    player.c's Plr_MoveScrPosY and camera.c's RefreshPlaneCam do it for plane 2 (the Game Gear shows plane 1 in the
    same tiles, so its own camera is not kept). The player's step asks a move (cam.speed_x, cam.speed_y) and the
    global object's RefreshCameras makes it once a step, in its limits. */
+#include <string.h>
 #include "camera.h"
 
 PlaneCam cam;
@@ -31,8 +32,10 @@ static int16_t follow_y(int16_t screen_y)
 	return move;
 }
 
-/* CamFollowPlrX: screen_x and screen_y are the player's place on the screen (Plr_LockScrX's) */
-void cam_follow(int16_t screen_x, int16_t screen_y)
+/* CamFollowPlrX: screen_x and screen_y are the player's place on the screen (Plr_LockScrX's, which spa keeps in the
+   record's X and Y); they move with the camera's move asked here, as spa's record does, so that the frame is drawn
+   where the player will be once the camera has moved */
+void cam_follow(int16_t *screen_x, int16_t *screen_y)
 {
 	int16_t target, step, move_x, move_y, at;
 
@@ -40,7 +43,8 @@ void cam_follow(int16_t screen_x, int16_t screen_y)
 		return;
 	if (cur_level == 8)                     /* Sky Chase: the camera goes on a pixel a step */
 	{
-		move_y = follow_y(screen_y);
+		move_y = follow_y(*screen_y);
+		*screen_y += move_y;
 		plr_plane2_x = (int16_t)(cam.pos_x + 1);
 		plr_plane2_y = (int16_t)(cam.pos_y + move_y);
 		cam.speed_x = 0x100;
@@ -59,7 +63,7 @@ void cam_follow(int16_t screen_x, int16_t screen_y)
 			step = -2;
 		plr_scr_x += step;
 	}
-	step = (int16_t)(plr_scr_x - screen_x);
+	step = (int16_t)(plr_scr_x - *screen_x);
 	at = (int16_t)(cam.pos_x - step);
 	if (at < cam.min_x)
 		step = (int16_t)(cam.pos_x - cam.min_x);
@@ -67,8 +71,10 @@ void cam_follow(int16_t screen_x, int16_t screen_y)
 		step = (int16_t)(cam.pos_x - cam.max_x);
 	if (!cam_two_way_x && step >= 0)
 		step = 0;
+	*screen_x += step;
 	move_x = (int16_t)-step;
-	move_y = follow_y(screen_y);
+	move_y = follow_y(*screen_y);
+	*screen_y += move_y;
 	plr_plane2_x = (int16_t)(cam.pos_x + move_x);
 	plr_plane2_y = (int16_t)(cam.pos_y + move_y);
 	cam.speed_x = (int16_t)((uint16_t)move_x << 8);
@@ -140,4 +146,28 @@ void cam_refresh(void)
 		}
 	}
 	cam.pos_y = to;
+}
+
+/* ---- the camera from spa's RAM ---- */
+
+static int16_t word_at(const uint8_t *bytes, uint8_t offset)
+{
+	return (int16_t)(bytes[offset] | bytes[offset + 1] << 8);
+}
+
+/* plane2: spa's bytes from 506Ch (Plane2_PosX), player_cam: from 67A4h (PlrScrPosX) */
+void cam_load(const uint8_t *plane2, const uint8_t *player_cam)
+{
+	memcpy(&cam, plane2, sizeof cam);
+	cam_limit_enable = plane2[0x5088 - 0x506C];
+	plr_scr_x = word_at(player_cam, 0x67A4 - 0x67A4);
+	plr_scr_y = word_at(player_cam, 0x67A6 - 0x67A4);
+	cam_two_way_y = player_cam[0x67B4 - 0x67A4];
+	cam_two_way_x = player_cam[0x67B5 - 0x67A4];
+	plr_screen_x1 = word_at(player_cam, 0x67B8 - 0x67A4);
+	plr_screen_y1 = word_at(player_cam, 0x67BA - 0x67A4);
+	plr_plane2_x = word_at(player_cam, 0x67BC - 0x67A4);
+	plr_plane2_y = word_at(player_cam, 0x67BE - 0x67A4);
+	death_mode = player_cam[0x67AE - 0x67A4];
+	cur_level = player_cam[0x67D2 - 0x67A4];
 }

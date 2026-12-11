@@ -2,9 +2,10 @@
 # Usage: py tools/make_chain_test.py TRACE --chains N -o OUT_C --ref OUT_REF
 """Generate C test arrays and a reference file from a chain trace.
 
-Reads a trace file of chain steps and writes a C source file with the chain
-starts, records, pad values, camera positions and timers, plus a reference
-text file with per-frame record and pad data.
+Reads a trace file of chain steps (tools/host/dual.c's --trace) and writes a C source file with the chain
+starts, their records and cameras (spa's RAM before each chain's first step: 506C-5088 and 67A4-67D3, which
+camera.c's cam_load takes), each step's pad and timer, plus a reference text file with per-frame record and
+pad data. The test ROM runs its own camera from there, as the PC's check does.
 """
 import argparse
 import os
@@ -34,7 +35,8 @@ def main():
         camera = int(parts[5])
         before = parts[6]
         after = parts[7]
-        parsed.append((c, k, hold, press, timer, camera, before, after))
+        start_camera = parts[8] if len(parts) > 8 else None
+        parsed.append((c, k, hold, press, timer, camera, before, after, start_camera))
 
     # Find first N distinct chain values in file order
     chain_ids = []
@@ -74,13 +76,20 @@ def main():
                 records.append(rec)
                 break
 
-    # test_pad[i], test_camera_x[i], test_timer[i]
-    pads = []
+    # test_camera[j]: the camera before chain j's first step
     cameras = []
+    for j, cid in enumerate(chain_ids):
+        start = next(p for p in kept if p[0] == cid and p[1] == 0)
+        if not start[8] or len(start[8]) != 2 * (0x1D + 0x30):
+            print(f"chain {cid}: no camera on its first step (a trace from an older dual.c)", file=sys.stderr)
+            sys.exit(1)
+        cameras.append([f"0x{start[8][b * 2:b * 2 + 2]}" for b in range(0x1D + 0x30)])
+
+    # test_pad[i], test_timer[i]
+    pads = []
     timers = []
     for p in kept:
         pads.append((p[2], p[3]))
-        cameras.append(p[5])
         timers.append(int(p[4], 16))
 
     # Write OUT_C
@@ -118,11 +127,10 @@ def main():
         out_lines.append("    " + ", ".join(parts) + ",")
     out_lines.append("};")
 
-    # test_camera_x
-    out_lines.append(f"const short test_camera_x[{S}] = {{")
-    for i in range(0, S, 16):
-        chunk = cameras[i:i+16]
-        out_lines.append("    " + ", ".join(str(v) for v in chunk) + ",")
+    # test_camera
+    out_lines.append(f"const unsigned char test_camera[{N}][{0x1D + 0x30}] = {{")
+    for j in range(N):
+        out_lines.append("    {" + ", ".join(cameras[j]) + "},")
     out_lines.append("};")
 
     # test_timer

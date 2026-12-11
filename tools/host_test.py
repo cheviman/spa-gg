@@ -27,9 +27,14 @@ def build(act, out):
     lines += [f"extern const unsigned char coll_bank{n}[];" for n in banks]
     lines += ["const uint8_t *const coll_banks[256] = {", *[f"\t[{n}] = coll_bank{n}," for n in banks], "};", ""]
     (gen / "host_banks.c").write_text("\n".join(lines))
+    # the player's scripts, frame tables and frames (the PC's build reads only the first two, player_sprites_bank0.c)
+    player = out / "player"
+    for path in player.glob("*.c"):             # an earlier build's, whose files may have other names
+        path.unlink()
+    subprocess.run([sys.executable, HERE / "tools" / "convert_player.py", "--out", player, "--first-bank", "0"], check=True)
     spa_include = f"/I{SPA}/build/decompiled /I{SPA}/build/decompiled_sound /I{SPA}/tools/console/ngp/runtime/include"
     port_sources = " ".join(str(p) for p in [HERE / "tools/host/port.c", HERE / "src/player.c", HERE / "src/collision.c", HERE / "src/camera.c",
-                                             *sorted(gen.glob("*.c"))])
+                                             HERE / "src/anim.c", *sorted(player.glob("*.c")), *sorted(gen.glob("*.c"))])
     flags = "/nologo /O2 /W3 /utf-8 /std:c11 /MD /D_CRT_SECURE_NO_WARNINGS"
     libs = " ".join(["spa_decompiled.lib", "spa_decompiled_sound.lib", "ngp_game.lib", "ngp_runtime.lib", "spa_frame_waits.lib"])
     script = out / "build.bat"
@@ -38,7 +43,7 @@ def build(act, out):
         f'call "{VCVARS}" >nul 2>nul',
         f'cd /d "{out}"',
         f"cl {flags} /c {spa_include} {HERE / 'tools/host/dual.c'} || exit /b 1",
-        f"cl {flags} /c /I{HERE / 'src'} /I{gen} {port_sources} || exit /b 1",
+        f"cl {flags} /c /I{HERE / 'src'} /I{gen} /I{player} {port_sources} || exit /b 1",
         f"link /nologo /MAP:dual.map /OUT:dual.exe *.obj /LIBPATH:{SPA}/build/msvc/Release {libs} || exit /b 1",
         ""]))
     for old in out.glob("*.obj"):

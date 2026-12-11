@@ -3,12 +3,12 @@
    that tools/host_test.py runs spa's routine and this one on the same state and compares them byte for byte.
 
    Not ported yet: the solid objects (ChkPushHb*, Plr_ChkStandObj finds none, Plr_MoveWithObj has none), water
-   (IsPlayerInWater says dry), the animation scripts (SetAniScriptObj, DoAnimScript), palettes, sounds, dust,
-   the camera (CamFollowPlrX), the screen lock of the bosses (Plr_LockScrX with Signal), rings in the tiles,
-   death and the debug free movement. */
+   (IsPlayerInWater says dry), palettes, sounds, dust, rings in the tiles, Tails (his scripts are chosen, his frames
+   and tails are not drawn), death and the debug free movement. The animation is anim.c's. */
 #include "player.h"
 #include "collision.h"
 #include "camera.h"
+#include "anim.h"
 
 #define ST_WALKING 0x399EE5UL
 #define ST_WALK_STATE 0x399EF2UL
@@ -161,14 +161,15 @@ void slope_speed(int16_t factor)
 		player.gnd_speed = -0xF00;
 }
 
-/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid (its dust, sound and
-   animation are not ported) */
+/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid and its animation (its dust and
+   sound are not ported) */
 uint8_t chk_skid(int16_t speed)
 {
 	if ((player.flags & 4) || (speed < 0x400 && speed > -0x300))
 		return 0;
 	if ((uint8_t)(player.angle + 0x20) > 0x40)
 		return 0;
+	set_ani_script(ANI_SKID);
 	hbox_unroll();
 	return 1;
 }
@@ -801,7 +802,7 @@ void check_no_ground(void)   /* Plr_CheckNoGrnd, Plr_ChkSlowWall */
 		player.state = ST_LEAVE_GROUND;
 }
 
-void check_push(void)        /* Plr_CheckPush (the push animation is not ported) */
+void check_push(void)        /* Plr_CheckPush */
 {
 	if (!(player.flags & 0x10))
 	{
@@ -814,6 +815,8 @@ void check_push(void)        /* Plr_CheckPush (the push animation is not ported)
 	player.flags &= ~0x10;
 	hbox_unroll();
 	player.gnd_speed = 0x100;
+	if (player.action != 4)
+		set_ani_script(ANI_PUSH);
 }
 
 void check_jump(void)        /* Plr_CheckJump, SwitchPlrMove (no death yet) */
@@ -833,12 +836,14 @@ uint8_t cam_player_rolled(void)
 	return player.flags & 4;
 }
 
+static int16_t screen_x, screen_y;  /* the player's place on the Pocket's screen (y down), Plr_LockScrX's */
+
 /* DoPlrMainAction's start: Plr_LockScrX (with Signal set, in the acts, the player stays 12 to 148 pixels from the
-   screen's left edge), then CamFollowPlrX with the player's place on the screen (DoAnimScript: stage 4) */
+   screen's left edge), then CamFollowPlrX with the player's place on the screen */
 void lock_scr_x(void)
 {
-	int16_t screen_x = (int16_t)(player.x - cam.pos_x);
-	int16_t screen_y = (int16_t)(cam.pos_y + 0x97 - player.y);
+	screen_x = (int16_t)(player.x - cam.pos_x);
+	screen_y = (int16_t)(cam.pos_y + 0x97 - player.y);
 
 	if (player.signal)
 	{
@@ -857,7 +862,7 @@ void lock_scr_x(void)
 			screen_x = 0x94;
 		}
 	}
-	cam_follow(screen_x, screen_y);
+	cam_follow(&screen_x, &screen_y);
 }
 
 /* CheckWater: crossing the surface (the sign of water - (Y + 8) against that of water - (PrevY + 8)) halves the
@@ -896,11 +901,9 @@ void check_water(void)
 		player.speed_x = -0xF00;
 }
 
-/* SetupObjAni's end, Plr_FrameChecks: the timers (the animation, the camera, death, water and the rings in the
-   tiles are not ported) */
+/* Plr_FrameChecks: the timers (the camera's, death, water's and the rings in the tiles are not ported) */
 void frame_checks(void)
 {
-	lock_scr_x();
 	player.flags &= ~8;
 	plr_screen_x1 = 0;
 	if (player.invinc_tmr)                  /* CheckInvinc */
@@ -927,6 +930,109 @@ void frame_checks(void)
 	check_water();                          /* after CheckBGDeath and CheckDeathPit, not ported */
 }
 
+/* DoPlrMainAction: the camera follows the player, its script runs at its place on the screen (anim.c reads the
+   record's X and Y as that place), then the frame checks; a script that moved the record's place moves the
+   player by as much (Y the other way: the screen's goes down). 1 when the script has ended. */
+uint8_t main_action(void)
+{
+	int16_t x, y, moved_x, moved_y;
+	uint8_t ended;
+
+	lock_scr_x();
+	x = player.x;
+	y = player.y;
+	player.x = screen_x;
+	player.y = screen_y;
+	ended = do_anim_script();
+	moved_x = screen_x - player.x;
+	moved_y = screen_y - player.y;
+	player.x = x - moved_x;
+	player.y = y + moved_y;
+	frame_checks();
+	return ended;
+}
+
+/* DoPlrMainActSpr: as DoPlrMainAction, the given frame word shown instead of a script */
+void main_act_spr(uint16_t sprite)
+{
+	int16_t x, y;
+	uint8_t spr_flags;
+
+	lock_scr_x();
+	spr_flags = player.spr_flags;
+	x = player.x;
+	y = player.y;
+	player.x = screen_x;
+	player.y = screen_y;
+	show_player_sprite(sprite, spr_flags);
+	player.x = x;
+	player.y = y;
+	player.spr_flags = spr_flags;
+	frame_checks();
+}
+
+/* SetupObjAni: the player's script, dropped once it has ended (AniScript's low word FFFFh); with none, the frame of
+   its walk, run or roll for its speed */
+void setup_obj_ani(void)
+{
+	if ((uint16_t)player.ani_script == 0xFFFF)
+	{
+		main_act_spr(angled_sprite());
+		return;
+	}
+	if (main_action())
+		player.ani_script |= 0xFFFF;
+}
+
+/* GetPlayerChr: Sonic's script or Tails' */
+static uint32_t for_chr(uint32_t sonic, uint32_t tails)
+{
+	return cur_player_chr ? tails : sonic;
+}
+
+/* the waiting animation, unless it runs already (Action 1, which its script writes) */
+static void idle_ani(void)
+{
+	if (player.action != 1)
+		set_ani_script(for_chr(ANI_IDLE, ANI_IDLE_TAILS));
+}
+
+/* Plr_ChkBalance: standing still on flat ground, the waiting animation, or a balancing one when the ground under the
+   player's middle (23 pixels up, 16 down) ends: facing the edge, with ground behind (BalFront, Action 2), or with
+   its back to it (BalBack, Action 3); a running animation is not set again */
+void chk_balance(void)
+{
+	uint16_t y = (uint16_t)(player.y - 0x17);
+	int16_t side = (player.spr_flags & 0x80) ? -7 : 7;
+
+	if (player.angle || (pad_hold & (PAD_LEFT | PAD_RIGHT)))
+	{
+		idle_ani();
+		return;
+	}
+	coll_chk4((uint16_t)player.x, y, player.coll_plane, 0x10);
+	if (coll_push)
+	{
+		idle_ani();
+		return;
+	}
+	coll_chk4((uint16_t)(player.x + side), y, player.coll_plane, 0x10);
+	if (!coll_push)
+	{
+		if (player.action != 2)
+			set_ani_script(for_chr(ANI_BAL_FRONT, ANI_BAL_FRONT_TAILS));
+		return;
+	}
+	coll_chk4((uint16_t)(player.x - side), y, player.coll_plane, 0x10);
+	if (coll_push)
+	{
+		idle_ani();
+		return;
+	}
+	if (player.action != 3)
+		set_ani_script(for_chr(ANI_BAL_BACK, ANI_BAL_BACK_TAILS));
+}
+
 /* ---- the states ---- */
 
 void chk_fall_off(void)      /* Plr_ChkFallOff */
@@ -948,13 +1054,14 @@ void look_pan(int16_t delta)
 		cam_move_scr_y(delta);
 }
 
-void idle_state(void)        /* Plr_IdleState (Plr_ChkBalance: the animation's) */
+void idle_state(void)        /* Plr_IdleState */
 {
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
 		player.state = ST_WALKING;
 	stand_coll();
+	chk_balance();
 	chk_fall_off();
-	frame_checks();
+	setup_obj_ani();
 	if ((pad_hold & PAD_DOWN) && player.action != 2 && player.action != 3)
 		player.state = ST_LOOK_DOWN;
 	if ((pad_hold & PAD_UP) && player.action != 2 && player.action != 3)
@@ -967,7 +1074,7 @@ void look_up_hold(void)      /* Plr_LookUpHold */
 	look_pan(6);
 	stand_coll();
 	chk_fall_off();
-	frame_checks();
+	setup_obj_ani();
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
 		player.state = ST_WALKING;
 	if (!(pad_hold & PAD_UP))
@@ -975,8 +1082,9 @@ void look_up_hold(void)      /* Plr_LookUpHold */
 	check_jump();
 }
 
-void look_up(void)           /* Plr_LookUp (SetAniScriptObj: the animation's) */
+void look_up(void)           /* Plr_LookUp */
 {
+	set_ani_script(for_chr(ANI_LOOK_UP, ANI_LOOK_UP_TAILS));
 	player.spdsh_charge &= 0xFF00;
 	player.state = ST_LOOK_UP_HOLD;
 	look_up_hold();
@@ -987,7 +1095,7 @@ void crouch_state(void)      /* Plr_CrouchState */
 	look_pan(-6);
 	stand_coll();
 	chk_fall_off();
-	frame_checks();
+	setup_obj_ani();
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
 		player.state = ST_WALKING;
 	if (!(pad_hold & PAD_DOWN))
@@ -999,6 +1107,7 @@ void crouch_state(void)      /* Plr_CrouchState */
 void look_down(void)         /* Plr_LookDown */
 {
 	hbox_small(BOX_CROUCH, 0);
+	set_ani_script(for_chr(ANI_CROUCH, ANI_CROUCH_TAILS));
 	player.spdsh_charge &= 0xFF00;
 	player.state = ST_CROUCH_STATE;
 	crouch_state();
@@ -1026,7 +1135,7 @@ void spdsh_state(void)       /* Plr_SpdshState */
 	spdsh_charge();
 	stand_coll();
 	chk_fall_off();
-	frame_checks();
+	setup_obj_ani();
 	if (pad_hold & PAD_DOWN)
 		return;
 	player.gnd_speed = spindash_speed[player.spdsh_charge >> 8];
@@ -1038,8 +1147,9 @@ void spdsh_state(void)       /* Plr_SpdshState */
 	}
 }
 
-void spindash(void)          /* Plr_Spindash (the sound and the animation are not ported) */
+void spindash(void)          /* Plr_Spindash (the sound is not ported) */
 {
+	set_ani_script(ANI_SPINDASH);
 	player.spdsh_charge = 0;
 	hbox_small(BOX_SPDASH, BOX_SPDASH_ATK);
 	player.state = ST_SPDSH_STATE;
@@ -1059,7 +1169,7 @@ void roll_state(void)        /* Plr_RollState */
 		player.state = ST_STOP;
 	check_no_ground();
 	check_jump();
-	frame_checks();
+	setup_obj_ani();
 }
 
 void rolling(void)           /* Plr_Rolling */
@@ -1077,6 +1187,7 @@ void stop(void)              /* Plr_Stop */
 	player.gnd_speed = 0;
 	player.flags &= ~2;
 	hbox_unroll();
+	set_ani_script(for_chr(ANI_IDLE, ANI_IDLE_TAILS));
 	player.state = ST_IDLE_STATE;
 	idle_state();
 }
@@ -1110,7 +1221,7 @@ void floating(void)          /* Plr_Floating, Plr_Rebound */
 		player.state = (pad_hold & PAD_DOWN) && player.speed_x ? ST_ROLLING : ST_WALKING;
 	}
 	rotate_to_0();
-	frame_checks();
+	setup_obj_ani();
 }
 
 void jump_state(void)        /* Plr_JumpState, Plr_Jump_Up */
@@ -1132,6 +1243,7 @@ void jumping(void)           /* Plr_Jumping */
 	coll_sine(player.angle + 0x40, in_water() ? 0x490 : 0x900, &cosine, &sine);
 	player.speed_x += cosine;
 	player.speed_y += sine;
+	set_ani_script(ANI_JUMP);
 	hbox_roll();
 	set_in_air();
 	player.state = ST_JUMP_STATE;
@@ -1167,7 +1279,7 @@ void walk_state(void)        /* Plr_WalkState */
 	check_no_ground();
 	check_push();
 	check_jump();
-	frame_checks();
+	setup_obj_ani();
 }
 
 void walking(void)           /* Plr_Walking */
@@ -1181,6 +1293,7 @@ void walking(void)           /* Plr_Walking */
 /* A step: the game object's SavePlrPos, then the player's state */
 void player_step(void)
 {
+	anim_draw_count = 0;                    /* the sprite list is made again each step */
 	player.prev_x = player.x;
 	player.prev_y = player.y;
 	switch ((uint16_t)player.state)

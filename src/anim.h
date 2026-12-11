@@ -1,0 +1,45 @@
+/* spa-gg: the player's animation (anim.c): spa's animation scripts (animation_scripts.c) run on the player's record,
+   and the frame of its walk, run and roll (Plr_AngledSpr). What they show is kept in anim_draws, for sprites.c and
+   for the checks against spa (tools/host/dual.c). */
+#ifndef ANIM_H
+#define ANIM_H
+
+#include <stdint.h>
+
+/* spa's addresses of the player's scripts the ported states set (symbols.txt); AniScript holds them as spa's does */
+#define ANI_STAND 0x398737UL
+#define ANI_IDLE 0x3987F1UL
+#define ANI_IDLE_TAILS 0x39884CUL
+#define ANI_SKID 0x3988DDUL
+#define ANI_BAL_FRONT 0x3989B3UL
+#define ANI_BAL_FRONT_TAILS 0x3989D2UL
+#define ANI_BAL_BACK 0x3989EBUL
+#define ANI_BAL_BACK_TAILS 0x398A04UL
+#define ANI_PUSH 0x398A1DUL
+#define ANI_JUMP 0x398B20UL
+#define ANI_CROUCH 0x398B88UL
+#define ANI_CROUCH_TAILS 0x398B8EUL
+#define ANI_SPINDASH 0x398BAAUL
+#define ANI_LOOK_UP 0x398BC6UL
+#define ANI_LOOK_UP_TAILS 0x398BCCUL
+
+/* A player's frame on the screen, as spa's AddSpriteObject puts it in the sprite list: the frame (fid, 0 to 84h),
+   its flips (40h upside down, 80h mirrored) and the point it is drawn from, on the Pocket's screen (y down) */
+typedef struct
+{
+	uint8_t fid;
+	uint8_t flip;
+	int16_t x, y;
+} AnimDraw;
+
+#define ANIM_DRAWS 4
+extern AnimDraw anim_draws[ANIM_DRAWS];
+extern uint8_t anim_draw_count;
+extern uint8_t cur_player_chr;      /* curPlayerChr (67B1): 0 Sonic; Tails is not ported yet */
+
+void set_ani_script(uint32_t script);
+uint8_t do_anim_script(void);
+uint16_t angled_sprite(void);
+void show_player_sprite(uint16_t sprite, uint8_t spr_flags);
+
+#endif

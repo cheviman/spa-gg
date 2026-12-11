@@ -7,8 +7,9 @@ drawn over Sonic, plane 2 under him: ScrollPlane2 clears PF's bit 7), and that c
 colour-0 pixels are the only ones a sprite shows through (a mixed cell's plane 2 pixels go over Sonic too: what the
 one plane loses). Each cell is a 4-bit tile of its colours, kept once with its flips (the Game Gear's tile flips).
 The colours (12-bit on both consoles) go in the two 16-colour lines, each cell's in one (pack): line 1 as small as
-it can be, as it is the sprites' line too (--line1 caps what the level takes of it); when an act's colours do not
-fit, the two closest are made one until they do (info.json lists them, and the check draws the Pocket's picture with
+it can be, as it is the sprites' line too: its last entries are the sprites' colours (SPRITE_COLOURS, at entries
+16 - len), which the level shares, and the level's other colours of line 1 take the entries before them; when an
+act's colours do not fit, the two closest are made one until they do (info.json lists them, and the check draws the Pocket's picture with
 them); colour 0 of both lines is
 the backdrop (VDPBGColor on the Pocket; a stand-in, BACKDROP, until the act's own is read).
 
@@ -38,6 +39,9 @@ import gg_format  # noqa: E402
 from measure import LEVELS, in_zone, read_tiles, read_words  # noqa: E402
 
 BACKDROP = 0x0F0F
+# the sprites' colours, line 1's last entries (10 to 15): Sonic's two palettes on the Pocket (PalSlot 4 and 5, read
+# from a K2GE dump), white, blue, black over skin, red, green; tools/convert_player.py's --map puts them there
+SPRITE_COLOURS = (0xFFF, 0xF55, 0x000, 0x2CF, 0x00F, 0x080)
 HERE = Path(__file__).resolve().parents[1]
 
 
@@ -69,9 +73,9 @@ def distance(a, b):
     return sum(((a >> k & 15) - (b >> k & 15)) ** 2 for k in (0, 4, 8))
 
 
-def pack(sets, line1_cap, tries=3000):
-    """Two lines of colours that every cell's colours fit in one of: line 0 at most 15, line 1 at most line1_cap,
-    line 1 as small as it can be found. Only the sets no other set holds are placed; each, in a shuffled order
+def pack(sets, shared, tries=3000):
+    """Two lines of colours that every cell's colours fit in one of: line 0 at most 15, line 1 at most 15 with the
+    shared colours (the sprites') always in it, line 1's others as few as can be found. Only the sets no other set holds are placed; each, in a shuffled order
     (a fixed seed), goes where it adds the fewest colours. None when no try fits."""
     maximal = sorted((s for s in sets if not any(s < t for t in sets)), key=lambda s: (-len(s), sorted(s)))
     shuffle = random.Random(1).shuffle
@@ -80,22 +84,21 @@ def pack(sets, line1_cap, tries=3000):
         order = list(maximal)
         if attempt:
             shuffle(order)
-        lines = [set(), set()]
+        lines = [set(), set(shared)]
         for s in order:
-            options = [(len(s - lines[n]), n) for n in (0, 1)
-                       if len(lines[n] | s) <= (15 if n == 0 else line1_cap)]
+            options = [(len(s - lines[n]), n) for n in (0, 1) if len(lines[n] | s) <= 15]
             if not options:
                 break
             lines[min(options)[1]] |= s
         else:
             if best is None or len(lines[1]) < len(best[1]):
-                best = (sorted(lines[0]), sorted(lines[1]))
-                if not best[1]:
+                best = (sorted(lines[0]), sorted(lines[1] - set(shared)))
+                if len(lines[1]) == len(shared):
                     break
     return best
 
 
-def convert(decomp, collection, level, out, line1_cap=15):
+def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     took = time.perf_counter()
     level_dir = os.path.join(decomp, "assets", "levels", *level.split("/"))
     block_words, _ = read_words(in_zone(level_dir, "blocks.txt"))
@@ -125,7 +128,7 @@ def convert(decomp, collection, level, out, line1_cap=15):
     same = {c: c for c in use}
     while True:
         sets = [frozenset(same[c] for c in cell if c != BACKDROP) for cell in merged]
-        packed = pack(set(sets), line1_cap)
+        packed = pack(set(sets), shared)
         if packed:
             break
         kept = sorted(set(same.values()))
@@ -137,9 +140,10 @@ def convert(decomp, collection, level, out, line1_cap=15):
     line0, line1 = packed
     held = set(line0)
     merged = [[same.get(c, c) for c in cell] for cell in merged]
-    palette = [BACKDROP] + line0 + [0] * (15 - len(line0)) + [BACKDROP] + line1 + [0] * (15 - len(line1))
+    line1 = line1 + [0] * (15 - len(shared) - len(line1)) + list(shared)
+    palette = [BACKDROP] + line0 + [0] * (15 - len(line0)) + [BACKDROP] + line1
     index = [{c: i + 1 for i, c in enumerate(line0)} | {BACKDROP: 0},
-             {c: i + 1 for i, c in enumerate(line1)} | {BACKDROP: 0}]
+             {c: i + 1 for i, c in reversed(list(enumerate(line1)))} | {BACKDROP: 0}]
 
     # tiles kept once with their flips; cells as the act's entries; blocks kept once
     tile_ids, tile_data, entries = {}, [], []
@@ -193,7 +197,8 @@ def convert(decomp, collection, level, out, line1_cap=15):
         pocket.save(folder / "pocket.png")
         gg.save(folder / "gg.png")
     info = {"act": level, "size": [columns * 8, rows * 8], "blocks wide": columns // 4, "tiles": len(tile_data),
-            "blocks": len(block_list), "line 0": len(line0), "line 1": len(line1),
+            "blocks": len(block_list), "line 0": len(line0), "line 1": len(set(line1) - {0} - set(shared)),
+            "line 1 shared": sorted(f"{c:03X}" for c in shared if any(c in cell for cell in merged)),
             "priority cells": sum(shows), "pixels that differ": differ,
             "colours made one": {f"{c:03X}": f"{into:03X}" for c, into in sorted(same.items()) if c != into}}
     (folder / "info.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -206,14 +211,13 @@ def main():
     parser.add_argument("--decomp", default="D:/vs-cheviman/spa-decomp")
     parser.add_argument("--threads", type=int, default=13)
     parser.add_argument("--out", default=str(HERE / "build" / "levels"))
-    parser.add_argument("--line1", type=int, default=15, help="the most colours the level may take of line 1")
     parser.add_argument("acts", nargs="*", default=LEVELS)
     args = parser.parse_args()
     words, _ = read_words(os.path.join(args.decomp, "assets", "palettes", "PalCollection.txt"))
     collection = [tuple(words[i:i + 3]) for i in range(0, len(words), 3)]
     took = time.perf_counter()
     with ThreadPoolExecutor(args.threads) as pool:
-        infos = list(pool.map(lambda act: convert(args.decomp, collection, act, args.out, args.line1), args.acts))
+        infos = list(pool.map(lambda act: convert(args.decomp, collection, act, args.out), args.acts))
     print(f"{'act':<24} {'size':>11} {'tiles':>5} {'blocks':>6} {'line0':>5} {'line1':>5} {'prio':>5} {'differ':>6}"
           " merged")
     for i in infos:
