@@ -95,16 +95,17 @@ and 32 KB of save (the sellers' and the press's figures; the older EverDrive GG,
 the whole byte: Genesis Plus GX `data % slot.pages` (core/cart_hw/sms_cart.c, mapper_16k_w), Gearsystem
 `value & (GetROMBankCount() - 1)` with a power-of-two count (SegaMemoryRule.cpp), MAME `data % m_rom_page_count`
 (bus/sega8/rom.cpp), HTMLGEAR `bank % this.romBanks`. Emulicious is not open: to try with the first ROM. So the
-ROM is 2 MB or 4 MB, a power of two (Gearsystem masks), and the save at most 32 KB. To fit 2 MB: the art of the extras (puzzle, duel, link, rooms) goes (the endings stay: they are the game's
+ROM is 4 MB (chosen on 10-12-2026; a power of two, as Gearsystem masks) and the save at most 32 KB. With the
+extras out for the menu's sake (puzzle, duel, link, rooms, time trial; the endings stay: they are the game's
 own end, the bad one's three pictures and fall, the good one's three, the credits and the all clear screen, 54 KB
-on the Pocket and ~95 KB at 4 bits), and the blocks and maps are packed (most of a block is the same word, and a map row repeats) and opened a
-column at a time as the camera moves.
+on the Pocket and ~95 KB at 4 bits) the game is ~2.3 MB: it fits as it is, the blocks and maps unpacked and read
+straight from the cartridge as the camera moves, with no Z80 time spent opening them.
 
 ## What it comes to
 
 Kept: the whole game's play: every act at its own size and pixels, the collision, the objects, Sonic's sprites,
 the music. Cut or redone: what passes in front of Sonic (into the plane), the split-screen bands, some colours, the
-SEGA voice (a PSG jingle), the extras' art (the endings stay), and the cartridge's data packed. Rewritten: all the code, for the Z80. A much nearer
+SEGA voice (a PSG jingle), the extras (link, versus, puzzle, time trial; the endings stay). Rewritten: all the code, for the Z80. A much nearer
 port than Spinball's: the screen, the sprites and the sound already match.
 
 ## First step
