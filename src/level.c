@@ -2,7 +2,7 @@
    32x32 blocks of 4x4 cells; a cell is 2 bytes: bits 0-11 the act's tile, 12 H flip, 13 V flip, 14 line,
    15 priority. The screen shows a window of 21x19 cells of it (160x144 and a cell more each way while it scrolls by
    pixels), kept in the name table at the cells' places modulo 32x28, so that only the column and the row the camera
-   brings in are written. The act's tiles (99-627) do not all fit in VRAM's 448: the tile cache keeps those of the
+   brings in are written. The act's tiles (99-627) do not all fit in VRAM's 384 (448, less the sprites' 64): the tile cache keeps those of the
    window's cells, each in a slot with the count of the window's cells that show it, and frees the slot when the
    count goes to 0; shown[] keeps the slot of each name table cell, so that a cell going out of the window is given
    back without reading the act again.
@@ -19,18 +19,28 @@
 #include "SMSlib.h"
 #include "level.h"
 #include "level_data.h"
+#include <string.h>
 
-#define SLOTS 448
+#define SLOTS 384                               /* tiles 384-447 are the sprites' (Sonic's frames, stage 4) */
 #define NONE 0xFFFF
-#define WINDOW_W 21
-#define WINDOW_H 19
-#define QUEUE_CELLS (WINDOW_W + WINDOW_H)
+/* the window: the screen's 21x19 cells and MARGIN more on each side, brought before the camera shows them, so that
+   what a flush leaves for the next (TILE_CAP, CELL_CAP) is not seen; the assembly takes the sizes as numbers */
+#define MARGIN 2
+#define WINDOW_W 25                             /* 21 + 2 * MARGIN, at most the name table's 32 */
+#define WINDOW_H 23                             /* 19 + 2 * MARGIN, at most its 28 */
+#define TILE_CAP 4                              /* the tiles the step's flush sends at most (~1,000 cycles each) */
+#define ISR_TILE_CAP 12                         /* the tiles the VBLANK in the middle of the step sends */
+#define CELL_CAP 64                             /* the name table entries the step's flush sends (~150 cycles each) */
+#define QUEUE_CELLS 128                         /* the name table's queue: 2 columns and 2 rows, and what waits */
+#define QUEUE_TILES 96                          /* the tiles' (a step brings ~6, 33 at most in spa's recordings) */
+#define JUMP 4                                  /* a move of more cells than that brings the whole window again */
 #define ROW_BYTES (LEVEL_WIDTH * 2)
 #define BANK ((const unsigned char *)0x8000)
 
 unsigned int camera_x, camera_y;
 unsigned int shown_x, shown_y;                 /* the camera the scroll registers show, set in VBLANK */
 unsigned int cache_resident, cache_most, cache_uploads, cache_full;
+unsigned int level_jumps;                       /* the window brought whole, the screen off */
 
 /* the cache and the queues (not static: the assembly names them) */
 unsigned int slot_of[LEVEL_TILES];              /* the act's tile -> its slot, or NONE */
@@ -39,12 +49,13 @@ unsigned int users[SLOTS];                      /* the window's cells that show 
 unsigned int free_slots[SLOTS];
 unsigned int free_count;
 unsigned int shown[32 * 28];                    /* the slot each name table cell shows */
-unsigned char tile_queue[QUEUE_CELLS * 4];      /* the tiles' queue: the act's tile, its slot (2 bytes each) */
-unsigned char *tile_queue_end;
+unsigned char tile_queue[QUEUE_TILES * 4];      /* the tiles' queue: the act's tile, its slot (2 bytes each) */
+unsigned char *tile_queue_head, *tile_queue_end;    /* the next to send, the end */
 unsigned char tiles_bank;                       /* LEVEL_TILES_BANK, for the assembly */
+unsigned char flush_cap;                        /* the tiles level_flush_tiles sends at most */
 static unsigned char scroll_x, scroll_y;        /* the scroll registers for the camera, set in the step */
 unsigned char queue_cells[QUEUE_CELLS * 4];      /* the name table's queue: place, entry (2 bytes each) */
-unsigned char *queue_end;
+unsigned char *queue_head, *queue_end;
 unsigned char run_count;                        /* the cells of a run (level_column_run, level_row_run) */
 unsigned int run_place;                         /* the name table place of the run's next cell */
 unsigned int run_entry, run_tile, run_slot_at;  /* the assembly's own */
@@ -270,7 +281,7 @@ void level_give_column(unsigned int place) __naked
 	__asm
 		ld	b, h
 		ld	c, l
-		ld	a, #19
+		ld	a, #23              ; WINDOW_H
 	00701$:
 		push	af
 		call	give_cell
@@ -357,7 +368,7 @@ void level_give_row(unsigned int place) __naked
 	__asm
 		ld	b, h
 		ld	c, l
-		ld	a, #21
+		ld	a, #25              ; WINDOW_W
 	01001$:
 		push	af
 		call	give_cell
@@ -381,14 +392,23 @@ void level_flush_cells(void) __naked
 {
 	__asm
 		ld	hl, (_queue_end)
-		ld	de, #_queue_cells
+		ld	de, (_queue_head)
 		or	a, a
 		sbc	hl, de
 		ret	Z
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		ld	a, h                ; at most CELL_CAP
+		or	a, a
+		jr	NZ, 01302$
 		ld	a, l
-		rrca
-		rrca
-		and	a, #0x3F
+		cp	a, #64              ; CELL_CAP
+		jr	C, 01303$
+	01302$:
+		ld	a, #64
+	01303$:
 		ld	b, a
 		ex	de, hl
 	01301$:
@@ -411,6 +431,7 @@ void level_flush_cells(void) __naked
 		inc	hl
 		out	(0xBE), a
 		djnz	01301$
+		ld	(_queue_head), hl
 		ret
 	__endasm;
 }
@@ -421,14 +442,22 @@ void level_flush_tiles(void) __naked
 {
 	__asm
 		ld	hl, (_tile_queue_end)
-		ld	de, #_tile_queue
+		ld	de, (_tile_queue_head)
 		or	a, a
 		sbc	hl, de
 		ret	Z
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		ld	a, (_flush_cap)     ; at most flush_cap
+		inc	h
+		dec	h
+		jr	NZ, 01603$
+		cp	a, l
+		jr	C, 01603$
 		ld	a, l
-		rrca
-		rrca
-		and	a, #0x3F
+	01603$:
 		ld	b, a
 		ex	de, hl
 	01601$:
@@ -482,6 +511,7 @@ void level_flush_tiles(void) __naked
 		pop	bc
 		dec	b
 		jp	NZ, 01601$
+		ld	(_tile_queue_head), hl
 		ret
 	__endasm;
 }
@@ -553,22 +583,127 @@ static void set_scroll(void)
 	scroll_y = (unsigned char)y;
 }
 
+/* In the VBLANK after the step: the scroll registers first (the screen's new cells came in the margin before),
+   then CELL_CAP entries and TILE_CAP tiles at most; the rest waits for the next flush, in the margin */
 void level_flush(void)
 {
-	level_flush_tiles();
-	level_flush_cells();
-	tile_queue_end = tile_queue;
-	queue_end = queue_cells;
 	SMS_setBGScrollX(scroll_x);
 	SMS_setBGScrollY(scroll_y);
 	shown_x = camera_x;
 	shown_y = camera_y;
+	level_flush_cells();
+	flush_cap = TILE_CAP;
+	level_flush_tiles();
 }
 
-void level_start(unsigned int x, unsigned int y)
+/* In the VBLANK in the middle of the step (the frame interrupt, while the step runs): ISR_TILE_CAP tiles. A tile
+   can go to its slot at any time: no cell the screen shows has that slot yet. The step's mapped bank is kept */
+void level_flush_isr(void)
+{
+	SMS_saveROMBank();
+	flush_cap = ISR_TILE_CAP;
+	level_flush_tiles();
+	SMS_restoreROMBank();
+}
+
+/* What the flushes left goes to the queues' start (in the step, not in VBLANK; the frame interrupt, which sends
+   tiles from the queue, is held off) */
+static void compact_queues(void) __critical
+{
+	unsigned int left;
+	if (tile_queue_head != tile_queue)
+	{
+		left = tile_queue_end - tile_queue_head;
+		if (left)
+			memmove(tile_queue, tile_queue_head, left);
+		tile_queue_head = tile_queue;
+		tile_queue_end = tile_queue + left;
+	}
+	if (queue_head != queue_cells)
+	{
+		left = queue_end - queue_head;
+		if (left)
+			memmove(queue_cells, queue_head, left);
+		queue_head = queue_cells;
+		queue_end = queue_cells + left;
+	}
+}
+
+/* Room in both queues for one more column or row (WINDOW_W cells at most) */
+static unsigned char room(void)
+{
+	return (unsigned int)(queue_end - queue_cells) <= (QUEUE_CELLS - WINDOW_W) * 4
+	       && (unsigned int)(tile_queue_end - tile_queue) <= (QUEUE_TILES - WINDOW_W) * 4;
+}
+
+/* The window's first cell for the camera's first cell c: MARGIN before it, kept in the act (the window then holds
+   more on the other side) */
+static unsigned int window_at(unsigned int c, unsigned int cells, unsigned int size)
+{
+	if (c < MARGIN)
+		return 0;
+	c -= MARGIN;
+	return c > cells - size ? cells - size : c;
+}
+
+/* The whole window brought at once, the screen off (a camera jump past the margin). It takes several frames: the
+   frame interrupt is held off, since its read of the VDP's status between the two bytes of an address sent to the
+   control port would make the VDP take the next byte as the address's first (the tiles then go elsewhere) */
+static void level_bring_all(void)
 {
 	unsigned int i;
-	unsigned char bank = LEVEL_MAP_BANK, k;
+	unsigned char k;
+	__asm
+		di
+	__endasm;
+	for (i = 0; i < LEVEL_TILES; i++)
+		slot_of[i] = NONE;
+	for (i = 0; i < SLOTS; i++)
+	{
+		users[i] = 0;
+		free_slots[i] = SLOTS - 1 - i;
+	}
+	free_count = SLOTS;
+	cache_resident = 0;
+	tile_queue_head = tile_queue_end = tile_queue;
+	queue_head = queue_end = queue_cells;
+	window_x = window_at(camera_x >> 3, LEVEL_WIDTH * 4, WINDOW_W);
+	window_y = window_at(camera_y >> 3, LEVEL_HEIGHT * 4, WINDOW_H);
+	window_place_y = (window_y % 28) * 32;
+	set_scroll();
+	for (k = 0; k < WINDOW_H; k++)
+	{
+		level_bring_row(window_y + k, row_place(k));
+		flush_cap = 255;
+		while (tile_queue_head != tile_queue_end || queue_head != queue_end)
+		{
+			level_flush_tiles();
+			level_flush_cells();
+		}
+		tile_queue_head = tile_queue_end = tile_queue;
+		queue_head = queue_end = queue_cells;
+	}
+	SMS_setBGScrollX(scroll_x);
+	SMS_setBGScrollY(scroll_y);
+	shown_x = camera_x;
+	shown_y = camera_y;
+	__asm
+		ei
+	__endasm;
+}
+
+/* The camera kept in the act: a cell short of its edge, so that the screen's 21st column and 19th row stay in it */
+static void set_camera(int x, int y)
+{
+	int most_x = LEVEL_WIDTH * 32 - 168, most_y = LEVEL_HEIGHT * 32 - 152;
+	camera_x = x < 0 ? 0 : x > most_x ? most_x : x;
+	camera_y = y < 0 ? 0 : y > most_y ? most_y : y;
+}
+
+void level_start(int x, int y)
+{
+	unsigned int i;
+	unsigned char bank = LEVEL_MAP_BANK;
 	const unsigned char *at = BANK;
 	for (i = 0; i < LEVEL_HEIGHT; i++)
 	{
@@ -581,77 +716,69 @@ void level_start(unsigned int x, unsigned int y)
 			at = BANK;
 		}
 	}
-	for (i = 0; i < LEVEL_TILES; i++)
-		slot_of[i] = NONE;
-	for (i = 0; i < SLOTS; i++)
-	{
-		users[i] = 0;
-		free_slots[i] = SLOTS - 1 - i;
-	}
-	free_count = SLOTS;
-	cache_resident = cache_most = cache_uploads = cache_full = 0;
+	cache_most = cache_uploads = cache_full = 0;
 	tiles_bank = LEVEL_TILES_BANK;
-	tile_queue_end = tile_queue;
-	queue_end = queue_cells;
 	GG_loadBGPalette(level_palette);
 	GG_loadSpritePalette(level_palette + 32);
-	camera_x = x;
-	camera_y = y;
-	window_x = x >> 3;
-	window_y = y >> 3;
-	window_place_y = (window_y % 28) * 32;
+	set_camera(x, y);
+	level_bring_all();
+}
+
+/* The camera to (x, y), clamped to the act: the window follows a column and a row at a time; a move of more than
+   JUMP cells, or one the queues have no room for, brings it again with the screen off (a frame black) */
+void level_move(int x, int y)
+{
+	unsigned int to_x, to_y;
+	set_camera(x, y);
 	set_scroll();
-	for (k = 0; k < WINDOW_H; k++)
+	to_x = window_at(camera_x >> 3, LEVEL_WIDTH * 4, WINDOW_W);
+	to_y = window_at(camera_y >> 3, LEVEL_HEIGHT * 4, WINDOW_H);
+	if (to_x + JUMP < window_x || window_x + JUMP < to_x || to_y + JUMP < window_y || window_y + JUMP < to_y)
+		goto jump;
+	compact_queues();
+	while (window_x < to_x)
 	{
-		level_bring_row(window_y + k, row_place(k));
-		level_flush();
+		if (!room())
+			goto jump;
+		level_give_column(window_place_y + (window_x & 31));
+		window_x++;
+		level_bring_column(window_x + WINDOW_W - 1);
 	}
+	while (window_x > to_x)
+	{
+		if (!room())
+			goto jump;
+		level_give_column(window_place_y + ((window_x + WINDOW_W - 1) & 31));
+		window_x--;
+		level_bring_column(window_x);
+	}
+	while (window_y < to_y)
+	{
+		if (!room())
+			goto jump;
+		level_give_row(window_place_y + (window_x & 31));
+		window_y++;
+		window_place_y = row_place(1);
+		level_bring_row(window_y + WINDOW_H - 1, row_place(WINDOW_H - 1));
+	}
+	while (window_y > to_y)
+	{
+		if (!room())
+			goto jump;
+		level_give_row(row_place(WINDOW_H - 1) + (window_x & 31));
+		window_y--;
+		window_place_y = window_place_y ? window_place_y - 32 : 32 * 27;
+		level_bring_row(window_y, window_place_y);
+	}
+	return;
+jump:
+	level_jumps++;
+	SMS_displayOff();
+	level_bring_all();
+	SMS_displayOn();
 }
 
 void level_scroll(int dx, int dy)
 {
-	unsigned int x, y;
-	/* a cell short of the act's edge: the window's 21st column and 19th row stay in the act */
-	int most_x = LEVEL_WIDTH * 32 - 168, most_y = LEVEL_HEIGHT * 32 - 152;
-	int to_x = (int)camera_x + dx, to_y = (int)camera_y + dy;
-	to_x = to_x < 0 ? 0 : to_x > most_x ? most_x : to_x;
-	to_y = to_y < 0 ? 0 : to_y > most_y ? most_y : to_y;
-	camera_x = to_x;
-	camera_y = to_y;
-	set_scroll();
-	x = camera_x >> 3;
-	y = camera_y >> 3;
-	/* the camera moves 8 pixels a step at most: a column and a row at most come in */
-	if (x != window_x)
-	{
-		if (x > window_x)
-		{
-			level_give_column(window_place_y + (window_x & 31));
-			window_x = x;
-			level_bring_column(x + WINDOW_W - 1);
-		}
-		else
-		{
-			level_give_column(window_place_y + ((window_x + WINDOW_W - 1) & 31));
-			window_x = x;
-			level_bring_column(x);
-		}
-	}
-	if (y != window_y)
-	{
-		if (y > window_y)
-		{
-			level_give_row(window_place_y + (window_x & 31));
-			window_y = y;
-			window_place_y = row_place(1);
-			level_bring_row(y + WINDOW_H - 1, row_place(WINDOW_H - 1));
-		}
-		else
-		{
-			level_give_row(row_place(WINDOW_H - 1) + (window_x & 31));
-			window_y = y;
-			window_place_y = window_place_y ? window_place_y - 32 : 32 * 27;
-			level_bring_row(y, window_place_y);
-		}
-	}
+	level_move((int)camera_x + dx, (int)camera_y + dy);
 }

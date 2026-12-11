@@ -141,8 +141,42 @@ angles).
   probes scan a pixel at a time) and Z80 assembly bring it to 9,400. The probes' loops (coll_chk1-4, ~8,300) are the
   next part to measure for assembly when the objects come. The Pocket's profile counts instructions, not cycles: the
   ratio between the two CPUs is left for the whole step, with the objects.
-- Left for this stage: the camera following Sonic in the ROM, with stage 2's cap on the tiles a flush uploads and a
-  margin column (Sonic goes up to 15 pixels a step).
+- spa's camera (src/camera.c, c4ae39d): CamFollowPlrX and CamFollowPlrY (the player's place on the screen eases 2
+  pixels a step in X and 4 in Y, the move asked kept in the limits, one way unless CamTwoWayX/Y, Sky Chase's pixel a
+  step, nothing while DeathMode), Plr_MoveScrPosY (the look's pan) and RefreshPlaneCam for plane 2. The dual check
+  loads the camera from spa's RAM and compares it after the player's step and after RefreshCameras (spa's against the
+  dump too: the camera moves after the player, in the same step): 0 differences over the 12 acts' recordings and their
+  chained fuzz. The harness gives the runtime a quiet interrupt controller (spa's EI asked a NULL one) and runs spa
+  under __try.
+- The Game Gear's camera: spa's X, and Y counted down from the act's top, 4 lines under the Pocket's: the Game Gear
+  shows the middle 144 of the Pocket's 152 lines (H - 0x94 - Plane2_PosY, tools/make_campath.py and main.c's
+  GG_CAMERA_Y). spa's look pan and screen places stay the Pocket's.
+- The level by any step (src/level.c): the window is the screen's 21x19 cells and 2 more on each side (25x23, in
+  the 32x28 name table), kept in the act; level_move brings as many columns and rows as the camera crossed; a move of
+  more than 4 cells, or one the queues have no room for, brings the whole window with the screen off (spa's camera
+  jumps: the act's start, a death, the dumps' gaps). tools/scroll_budget.py (the local worker's draft, two slips fixed)
+  simulated the cache along the 12 recordings' cameras: a step brings ~6 new tiles at the 99th percentile, 33 at
+  most; with a margin of 2 and 12 tiles a step, 0 to 5 steps an act show a cell late. The flushes: the VBLANK after
+  the step sends the scroll registers first, then 64 name table entries and 4 tiles at most; every other VBLANK (the
+  one in the middle of the step, and those of a step that overruns) sends 12 tiles from the frame interrupt, which
+  keeps the step's mapped bank. What a flush leaves waits for the next, in the margin. The frame interrupt is held
+  off while the whole window is brought: its read of the VDP's status between the two bytes of an address made the
+  tiles go elsewhere (the screens wrong after every jump until the cells came again).
+- tools/check_campath.py moves each act along its recording's camera in the ROM (build.py --campath, main.c's
+  CAMPATH) and compares every step's screen with the act drawn in Python: over the 12 recordings (118,630 steps),
+  4 screens show a cell late (camera moves of 3 cells or more in a step), the jumps' frames are counted apart (14 to
+  72 jumps a recording), and no VDP write falls in the display (the runner's --vdp). tools/check_acts.py's
+  serpentine (8 pixels a step) gives every screen the same in the 13 acts.
+- The normal ROM plays: build.py starts the act from spa's player and camera in the act's first dump
+  (tools/make_play.py; --play DUMP for another), the pad is spa's (the Game Gear's 1 and 2 are A and B), and each step
+  runs the player, RefreshCameras and level_move; Sonic is a box of sprites of RadiusY (stage 4 brings his frames:
+  VRAM's tiles 384-447 are kept for them, the cache has 384 slots). A run with a pad script (build/play) shows the
+  camera following him through Neo South Island 1, every screen the act's but the box, no VDP write in the display,
+  ~74,000 busy cycles a step of 119,472 (the frame interrupt's tiles included). --free-camera builds stage 2's ROM
+  (tools/check_acts.py).
+- RAM: the cache and the queues take ~6,200 of the 8,192 bytes (shown 1,792, slot_of up to 1,254, users, tile_in and
+  free_slots 768 each at 384 slots, the queues 896); the objects of stage 5 will need some of it back (shown[] with
+  9-bit slots, or the slots' tables in fewer bytes).
 
 ## 4. Sprites and animation
 

@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parents[1]
 
 def build(act):
     took = time.perf_counter()
-    subprocess.run([sys.executable, HERE / "tools" / "build.py", "--act", act, "--start", "0,0"],
+    subprocess.run([sys.executable, HERE / "tools" / "build.py", "--act", act, "--start", "0,0", "--free-camera"],
                    check=True, capture_output=True)
     dest = HERE / "build" / "acts" / act
     dest.mkdir(parents=True, exist_ok=True)
@@ -52,6 +52,14 @@ def parse_noi(folder):
             for line in (folder / "spa-gg.noi").read_text().splitlines() if line.startswith("DEF _")}
 
 
+MARGIN, WINDOW_W, WINDOW_H = 2, 25, 23           # level.c's window: the screen's 21x19 cells and MARGIN on each side
+
+
+def window_at(c, cells, size):
+    """level.c's window_at: the window's first cell for the camera's first cell c, kept in the act"""
+    return 0 if c < MARGIN else min(c - MARGIN, cells - size)
+
+
 def check_cache(act, noi, frames):
     info = json.loads((HERE / "build" / "levels" / act / "info.json").read_text())
     blocks_wide = info["blocks wide"]
@@ -70,20 +78,22 @@ def check_cache(act, noi, frames):
     def value(frame, addr):
         row = watch[frame]
         data = bytes.fromhex(row[1])
-        off = addr - 0xC000
+        off = addr - noi["camera_x"]
         return int.from_bytes(data[off:off + 2], "little")
 
     bad = 0
     n = 0
     max_most = 0
-    for i in range(10, frames):
+    for i in range(20, frames):           # after level_start (the window brought row by row, the screen off)
         cx, cy = value(i, noi["camera_x"]), value(i, noi["camera_y"])
         if (cx, cy) != (value(i - 1, noi["camera_x"]), value(i - 1, noi["camera_y"])):
             continue
         n += 1
         tiles = set()
-        for bx in range(cx >> 3, (cx >> 3) + 21):
-            for by in range(cy >> 3, (cy >> 3) + 19):
+        left = window_at(cx >> 3, info["size"][0] // 8, WINDOW_W)
+        top = window_at(cy >> 3, info["size"][1] // 8, WINDOW_H)
+        for bx in range(left, left + WINDOW_W):
+            for by in range(top, top + WINDOW_H):
                 tiles.add(cell(bx, by) & 0xFFF)
         resident = value(i, cache_a)
         if len(tiles) != resident:
@@ -103,7 +113,7 @@ def check_vdp(act, frames):
         frame = int(parts[0])
         data = int(parts[1])
         regs = int(parts[2])
-        if frame > 11 and (data > 0 or regs > 0):
+        if frame > 20 and (data > 0 or regs > 0):
             count += 1
     return f"{count} frames write in the display", count
 
@@ -127,17 +137,18 @@ def run_act(act, png_every):
     info = json.loads((HERE / "build" / "levels" / act / "info.json").read_text())
     width, height = info["size"]
     text, frames = serpentine(width, height)
+    first = noi["camera_x"]                         # level.c's camera_x to cache_full, one after another
     (folder / "script.txt").write_text(text)
     subprocess.run(["node", HERE / "tools" / "ggrun.mjs", str(folder / "spa-gg.gg"),
                     "--frames", str(frames), "--script", str(folder / "script.txt"),
                     "--png-every", str(png_every), "--png-dir", str(folder),
-                    "--watch", "C000", "C011", str(folder / "watch.txt"),
+                    "--watch", f"{first:X}", f"{noi['cache_full'] + 1:X}", str(folder / "watch.txt"),
                     "--cycles", str(folder / "cycles.txt"),
                     "--idle", idle, "--vdp", str(folder / "vdp.txt")],
                    check=True, capture_output=True)
     result = subprocess.run([sys.executable, HERE / "tools" / "check_screens.py",
                              str(HERE / "build" / "levels" / act), str(folder),
-                             "--shown", hex(noi["shown_x"])],
+                             "--shown", hex(noi["shown_x"]), "--watch-first", f"{noi['camera_x']:X}"],
                             capture_output=True, text=True)
     screens_line = result.stdout.strip().splitlines()[-1]
     cache_msg, cache_bad, cache_refused = check_cache(act, noi, frames)

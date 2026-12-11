@@ -25,6 +25,19 @@ def run(command, sdcc=None):
         sys.exit(1)
 
 
+FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
+               "secret_plant_act1": "objects_2-1", "secret_plant_act2": "objects_2-2",
+               "cosmic_casino_act1": "objects_3-1", "cosmic_casino_act2": "objects_3-2",
+               "aquatic_relix_act1": "objects_4-1", "aquatic_relix_act2": "objects_4-2", "sky_chase": "objects_5-1",
+               "aerobase": "objects_5-2", "gigantic_angel_act1": "objects_6-1", "gigantic_angel_act2": "objects_6-2"}
+
+
+def first_dump(act):
+    """the first RAM dump of the act's recording (build/ref/dumps): spa's player and camera as the act starts"""
+    folder = HERE / "build" / "ref" / "dumps" / FIRST_DUMPS[act]
+    return min(folder.glob("*_main_ram.bin"), key=lambda path: int(path.name.split("_")[0]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sdcc", default="D:/vs-cheviman/tools/sdcc")
@@ -37,6 +50,12 @@ def main():
     parser.add_argument("--test-ref", default="build/ref/zone1_steps.txt", help="the reference's steps (ref_trace.py)")
     parser.add_argument("--test-chains", metavar="TRACE:N", help="a test ROM that runs the first N chains of the dual "
                         "check's TRACE (tools/make_chain_test.py; its reference goes to build/rom/chains_ref.txt)")
+    parser.add_argument("--campath", metavar="RECORDING", help="a ROM that moves the level along the camera of one of "
+                        "spa's recordings (build/ref/dumps/RECORDING; tools/make_campath.py; main.c's CAMPATH)")
+    parser.add_argument("--free-camera", action="store_true", help="stage 2's ROM: the camera moved by the pad, 8 "
+                        "pixels a step, from --start (tools/check_acts.py)")
+    parser.add_argument("--play", metavar="DUMP", help="the RAM dump (ngpref --dump) the normal ROM starts from: "
+                        "spa's player and camera there (tools/make_play.py); default the act's first dump")
     parser.add_argument("--test-dumps", default="build/ref/dumps/zone1", help="ngpref --dump's RAM of those frames")
     args = parser.parse_args()
     sdcc, kit = Path(args.sdcc) / "bin", Path(args.devkitsms)
@@ -61,8 +80,18 @@ def main():
         run([sys.executable, HERE / "tools" / "make_chain_test.py", HERE / trace, "--chains", count,
              "-o", generated / "test_data.c", "--ref", build / "chains_ref.txt"])
         include.append("-DTEST")
-    else:
+    elif args.campath:
+        coll_last = int(re.search(r"#define COLL_LAST_BANK (\d+)", (generated / "collision_data.h").read_text()).group(1))
+        run([sys.executable, HERE / "tools" / "make_campath.py", HERE / "build" / "ref" / "dumps" / args.campath,
+             HERE / "build" / "levels" / args.act, "-o", generated, "--first-bank", str(coll_last + 1)])
+        include.append("-DCAMPATH")
+    elif args.free_camera:
         (generated / "test_data.c").unlink(missing_ok=True)      # a test build's, left in the folder
+    else:
+        (generated / "test_data.c").unlink(missing_ok=True)
+        dump = Path(args.play) if args.play else first_dump(args.act)
+        run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c"])
+        include.append("-DPLAY")
     # devkitSMS's SMSlib_GG.lib is built with SDCC's old calling convention, which the linker refuses with 4.5's:
     # it is built again here, from a copy of its sources, with its own Makefile
     library = HERE / "build" / "smslib" / "SMSlib_GG.lib"
