@@ -15,7 +15,7 @@ for the numbers; this page says what they mean. The hardware of the Pocket is co
 | RAM | 8 KB | 12 KB, and 4 KB the Z80's | 11,084 bytes from 4000 to 6B4B |
 | CPU | Z80, 3.58 MHz | TLCS-900/H, 6.144 MHz, and a Z80 for the sound | not measured yet |
 | Sound | PSG: 3 tones and noise, each to the left, right or both | T6W28 (the same PSG, a volume each side) and two DACs | PSG music, one DAC sample: the SEGA |
-| Cartridge | 512 KB or 1 MB | up to 4 MB | 2 MB |
+| Cartridge | 4 MB (the Sega mapper's 8 bits, flash carts and emulators) | up to 4 MB | 2 MB |
 
 ## Verdict per resource
 
@@ -84,11 +84,18 @@ already in assets/music as MIDI) plays on the same channels, the side volumes be
 8 kHz, assets/voices/sega.wav), and one place plays it: SegaScr_PlaySnd, as the Sega screen fades in. It
 becomes a PSG jingle from a .mid like the music's: no DAC, and 13 KB less.
 
-**Cartridge: the hardest limit.** The data is 1.81 MB of the 2 MB: blocks 629 KB, art 471 KB, sprites 226 KB, the
+**Cartridge: 4 MB, the Sega mapper's eight bits.** The data is 1.81 MB of the 2 MB: blocks 629 KB, art 471 KB, sprites 226 KB, the
 planes' maps 346 KB, the zones' tiles 59 KB, sound 42 KB, objects 25 KB, collision 8 KB. At 4 bits the tiles
 double (the zones' as tile and palette: 7,464 tiles, 239 KB; the sprites' 10,916: 349 KB), the blocks and maps stay
-the size they are. About 2.5 MB against 1 MB at most (SMS Power's Development/Mappers: the Sega mapper's bank registers keep 3, 5 or at most 6 bits in the chips known, 128 KB, 512 KB or 1 MB; the eighth bit would reach 4 MB, but no known chip has it, so a bigger cartridge is a flash cart's or an emulator's, to check; the biggest Master System cartridge, Tec Toy's Street Fighter II' of 1997,
-sold as 8 megabits, is 800 KB by Sega Retro's dump: under the same limit): the art of the extras (puzzle, duel, link, rooms) goes (the endings stay: they are the game's
+the size they are. About 2.5 MB. The port has to run on the flash carts sold today and the emulators in use, so it keeps the
+standard Sega mapper and invents none, but uses its registers' eight bits: 256 banks of 16 KB, 4 MB. Sega's own
+mapper chips keep 3, 5 or 6 of them (128 KB, 512 KB, 1 MB: SMS Power's Development/Mappers; the biggest
+Master System cartridge, Tec Toy's Street Fighter II' of 1997, is 800 KB), but the EverDrive GG X7 takes 4 MB
+and 32 KB of save (the sellers' and the press's figures; the older EverDrive GG, 1 MB), and the emulators read
+the whole byte: Genesis Plus GX `data % slot.pages` (core/cart_hw/sms_cart.c, mapper_16k_w), Gearsystem
+`value & (GetROMBankCount() - 1)` with a power-of-two count (SegaMemoryRule.cpp), MAME `data % m_rom_page_count`
+(bus/sega8/rom.cpp), HTMLGEAR `bank % this.romBanks`. Emulicious is not open: to try with the first ROM. So the
+ROM is 2 MB or 4 MB, a power of two (Gearsystem masks), and the save at most 32 KB. To fit 2 MB: the art of the extras (puzzle, duel, link, rooms) goes (the endings stay: they are the game's
 own end, the bad one's three pictures and fall, the good one's three, the credits and the all clear screen, 54 KB
 on the Pocket and ~95 KB at 4 bits), and the blocks and maps are packed (most of a block is the same word, and a map row repeats) and opened a
 column at a time as the camera moves.
