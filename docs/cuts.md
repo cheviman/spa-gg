@@ -42,7 +42,14 @@ one line of 15 (not measured: which sprites share a screen).
 (median, 13 at most) and 3 on a line (8 at most: the whole line of the Game Gear). The objects of the zones take
 4-6, with 7-9 on a line at most; a frame over 8 on a line is rare (Gigantic Angel's 14, the special stage's 17,
 the options' 19, the title's 14). Where Sonic and an object share lines, the Game Gear drops or flickers the ninth.
-The special stage is the one part made of big sprites.
+
+**Special stage: it stays.** Sonic 2's half-pipe, drawn as on the Mega Drive: 78 pictures of the tube, each a
+screen's map (764 bytes) and its own tiles (70 a picture, median; 23-166), sent to the plane as the tube turns.
+At 4 bits a picture is ~3 KB (6 KB the biggest) against ~1 KB a VBLANK, ~1.7 KB with the lines the Game Gear
+does not show: a picture in 2 Game Gear frames (4 the biggest), drawn into a second name table and tile area
+while the first is shown (the VDP's register 2 flips them). Sonic, the rings and the bombs fit as sprites; the
+three frames over 8 on a line are the messages (SSClrMsg1, SSClrMsg2: 11 and 17), which go into the plane as
+text. In the cartridge it is 144 KB on the Pocket and ~230 KB at 4 bits, the tubes' pictures to pack.
 
 **RAM: the save's copy goes.** The game's variables span 11,084 bytes. The widest tables: SRAMWorkData (5,09A,
 2,918 bytes, the save worked on in RAM), the objects from RootObj_Flags (4,025, 2,345 bytes), 5E06 (1,076), the
