@@ -23,10 +23,12 @@
 #include "program.h"
 
 /* the port (src/player.c), through tools/host/port.c */
-void port_load(const uint8_t *record, uint8_t hold, uint8_t press, uint8_t timer, int16_t camera_x);
+void port_load(const uint8_t *ram, uint8_t hold, uint8_t press, uint8_t timer);
 void port_step(void);
 void port_water(int16_t level);
-void port_input(uint8_t hold, uint8_t press, uint8_t timer, int16_t camera_x);
+void port_input(uint8_t hold, uint8_t press, uint8_t timer);
+void port_refresh(void);
+uint16_t port_camera(int which);
 const uint8_t *port_record(void);
 int port_has_state(uint32_t state);
 
@@ -45,6 +47,77 @@ static const struct { const char *name; int offset, size; } fields[] = {
 };
 
 static uint8_t ram_before[0x3000];
+
+/* a crash names its place: the offset in dual.exe, for dual.map (Windows' own declarations, without windows.h,
+   whose names meet program.h's) */
+typedef struct { unsigned long code, flags; void *record, *address; } dual_exception;
+typedef struct { dual_exception *record; void *context; } dual_exception_pointers;
+__declspec(dllimport) void *__stdcall SetUnhandledExceptionFilter(long (__stdcall *)(dual_exception_pointers *));
+__declspec(dllimport) void *__stdcall GetModuleHandleA(const char *);
+
+static long __stdcall crashed(dual_exception_pointers *info)
+{
+	fprintf(stderr, "dual: exception %08lX at %08llX (dual.exe's base 140000000 in dual.map: %08llX)\n",
+	        info->record->code,
+	        (unsigned long long)((char *)info->record->address - (char *)GetModuleHandleA(NULL)),
+	        (unsigned long long)((char *)info->record->address - (char *)GetModuleHandleA(NULL)) + 0x140000000ull);
+	return 1;                                   /* EXCEPTION_EXECUTE_HANDLER: the process ends */
+}
+
+/* the camera's values after the player's step (CamFollowPlrX's), then after RefreshCameras: port_camera's order */
+static const struct { const char *name; uint32_t address; } camera_fields[] = {
+	{"PlrScrPosX", 0x67A4u}, {"PlrScrPosY", 0x67A6u}, {"CamSpeedX", 0x5072u}, {"CamSpeedY", 0x5074u},
+	{"PlrPlane2PosX", 0x67BCu}, {"PlrPlane2PosY", 0x67BEu}, {"Plane2_PosX", 0x506Cu}, {"Plane2_PosY", 0x506Eu},
+};
+
+/* compares camera_fields[first..last] of the port with spa's RAM (or a dump's, ram not NULL); 1 when they differ */
+static int compare_camera(const char *what, int frame, int number, int first, int last, const uint8_t *ram,
+                          const char *left, const char *right)
+{
+	int differ = 0;
+	for (int i = first; i <= last; i++)
+	{
+		uint32_t at = camera_fields[i].address;
+		uint16_t mine = ram ? RAM16(at) : port_camera(i);
+		uint16_t theirs = ram ? (uint16_t)(ram[at - 0x4000] | (ram[at - 0x3FFF] << 8)) : RAM16(at);
+		if (mine != theirs)
+		{
+			if (!differ)
+				printf("frame %d case %d %s:", frame, number, what);
+			printf(" %s %s=%04X %s=%04X", camera_fields[i].name, left, mine, right, theirs);
+			differ = 1;
+		}
+	}
+	if (differ)
+		printf("\n");
+	return differ;
+}
+
+/* spa's state for a step, 0 when it crashed: a fuzzed step can take spa where the harness's board is not set up
+   (a crushed player's death calls into the sound CPU's interrupts: ngp_tmp95c061_pending) */
+static int run_spa(uint32_t state)
+{
+	__try
+	{
+		SavePlrPos();
+		xiz = RECORD;
+		call_code(state);
+	}
+	__except (1)
+	{
+		return 0;
+	}
+	return 1;
+}
+
+/* both cameras make the step's move (spa's RefreshCameras runs once a step, NeedCamRefresh clear) */
+static void refresh_both(void)
+{
+	uint32_t xde = 0, xix_saved = 0;
+	RAM8(0x5087u) = 0;
+	RefreshCameras(&xde, &xix_saved);
+	port_refresh();
+}
 
 /* a fuzzed step that starts within 48 pixels of the act's top or bottom (LevelSizeY, 5098) is not run: there spa
    reads its collision far past its plane's list (the port finds nothing), and may crash */
@@ -153,7 +226,7 @@ static uint32_t next_random(void)
 int main(int argc, char **argv)
 {
 	int fuzz = 0, chain = 1, frame_count = 0, cases = 0, differing = 0, not_ported = 0, leaving = 0, harness_wrong = 0,
-	    edge = 0;
+	    edge = 0, spa_crashed = 0;
 	static uint8_t ram_after[0x3000];
 	static int frames[16384];
 
@@ -192,7 +265,8 @@ int main(int argc, char **argv)
 		else if (frame_count < 16384)
 			frames[frame_count++] = atoi(argv[i]);
 	}
-	setvbuf(stdout, NULL, _IONBF, 0);           /* a crash keeps all that was printed before it */
+	setvbuf(stdout, NULL, _IONBF, 0);
+	SetUnhandledExceptionFilter(crashed);           /* a crash keeps all that was printed before it */
 	if (trace)
 		chain_lines = malloc((size_t)chain * 400);
 	const char *problem = ngp_game_load_data(argv[1]);
@@ -206,6 +280,8 @@ int main(int argc, char **argv)
 	ngp_board.bios = NULL;
 	ngp_insert(NULL, 0x200000u, 0x1F8000u);
 	ngp_power_on();
+	static ngp_tmp95c061 quiet_chip;            /* the interrupts' controller: none pending (spa's EI asks it) */
+	ngp_game.chip = &quiet_chip;
 
 	for (int f = 0; f < frame_count; f++)
 	{
@@ -251,12 +327,14 @@ int main(int argc, char **argv)
 			}
 			cases++;
 			count_state(value_of(record, 0, 4));
-			port_load(record, hold, press, timer, (int16_t)RAM16(0x506Cu));
+			port_load(ram_at(0x4000), hold, press, timer);
 			port_water((int16_t)RAM16(0x67CEu));                /* curWaterLevel */
 			port_step();
-			SavePlrPos();
-			xiz = RECORD;
-			call_code(value_of(record, 0, 4));
+			if (!run_spa(value_of(record, 0, 4)))
+			{
+				spa_crashed++;
+				continue;
+			}
 			if (number == 0)
 				harness_wrong += compare("harness", frame, number, ram_at(RECORD), ram_after + 0x2708, "spa", "dump");
 			/* a step where spa goes into a state the port does not have yet (LookUp, the death, ...) is counted
@@ -266,7 +344,16 @@ int main(int argc, char **argv)
 				leaving++;
 				continue;
 			}
-			if (compare("port", frame, number, port_record(), ram_at(RECORD), "port", "spa"))
+			if (compare("port", frame, number, port_record(), ram_at(RECORD), "port", "spa")
+			    || compare_camera("camera", frame, number, 0, 5, NULL, "port", "spa"))
+			{
+				differing++;
+				continue;
+			}
+			refresh_both();
+			if (number == 0)
+				harness_wrong += compare_camera("harness camera", frame, number, 6, 7, ram_after, "spa", "dump");
+			if (compare_camera("camera", frame, number, 6, 7, NULL, "port", "spa"))
 			{
 				differing++;
 				continue;
@@ -291,18 +378,27 @@ int main(int argc, char **argv)
 				RAM8(0x4000) = timer;
 				cases++;
 				count_state(value_of(ram_at(RECORD), 0, 4));
-				port_input(hold, press, timer, (int16_t)RAM16(0x506Cu));
+				port_input(hold, press, timer);
 				port_step();
 				memcpy(before, ram_at(RECORD), SIZE);
-				SavePlrPos();
-				xiz = RECORD;
-				call_code(value_of(ram_at(RECORD), 0, 4));
+				if (!run_spa(value_of(ram_at(RECORD), 0, 4)))
+				{
+					spa_crashed++;
+					break;
+				}
 				if (!port_has_state(value_of(ram_at(RECORD), 0, 4)))
 				{
 					leaving++;
 					break;
 				}
-				if (compare("port", frame, number * 1000 + link, port_record(), ram_at(RECORD), "port", "spa"))
+				if (compare("port", frame, number * 1000 + link, port_record(), ram_at(RECORD), "port", "spa")
+				    || compare_camera("camera", frame, number * 1000 + link, 0, 5, NULL, "port", "spa"))
+				{
+					differing++;
+					break;
+				}
+				refresh_both();
+				if (compare_camera("camera", frame, number * 1000 + link, 6, 7, NULL, "port", "spa"))
 				{
 					differing++;
 					break;
@@ -322,7 +418,8 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 64 && by_state[i].steps; i++)
 		printf(" %06X %d", by_state[i].state, by_state[i].steps);
 	printf("\n");
-	printf("%d cases, %d differ; %d into states not ported, %d in them; %d fuzzed by the act's edge; harness: %d of "
-	       "the reference's steps not the dump's\n", cases, differing, leaving, not_ported, edge, harness_wrong);
+	printf("%d cases, %d differ; %d into states not ported, %d in them; %d fuzzed by the act's edge; %d where spa "
+	       "crashed; harness: %d of the reference's steps not the dump's\n", cases, differing, leaving, not_ported, edge,
+	       spa_crashed, harness_wrong);
 	return differing || harness_wrong ? 1 : 0;
 }

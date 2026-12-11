@@ -28,7 +28,7 @@ def build(act, out):
     lines += ["const uint8_t *const coll_banks[256] = {", *[f"\t[{n}] = coll_bank{n}," for n in banks], "};", ""]
     (gen / "host_banks.c").write_text("\n".join(lines))
     spa_include = f"/I{SPA}/build/decompiled /I{SPA}/build/decompiled_sound /I{SPA}/tools/console/ngp/runtime/include"
-    port_sources = " ".join(str(p) for p in [HERE / "tools/host/port.c", HERE / "src/player.c", HERE / "src/collision.c",
+    port_sources = " ".join(str(p) for p in [HERE / "tools/host/port.c", HERE / "src/player.c", HERE / "src/collision.c", HERE / "src/camera.c",
                                              *sorted(gen.glob("*.c"))])
     flags = "/nologo /O2 /W3 /utf-8 /std:c11 /MD /D_CRT_SECURE_NO_WARNINGS"
     libs = " ".join(["spa_decompiled.lib", "spa_decompiled_sound.lib", "ngp_game.lib", "ngp_runtime.lib", "spa_frame_waits.lib"])
@@ -39,7 +39,7 @@ def build(act, out):
         f'cd /d "{out}"',
         f"cl {flags} /c {spa_include} {HERE / 'tools/host/dual.c'} || exit /b 1",
         f"cl {flags} /c /I{HERE / 'src'} /I{gen} {port_sources} || exit /b 1",
-        f"link /nologo /OUT:dual.exe *.obj /LIBPATH:{SPA}/build/msvc/Release {libs} || exit /b 1",
+        f"link /nologo /MAP:dual.map /OUT:dual.exe *.obj /LIBPATH:{SPA}/build/msvc/Release {libs} || exit /b 1",
         ""]))
     for old in out.glob("*.obj"):
         old.unlink()

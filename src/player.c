@@ -8,6 +8,7 @@
    death and the debug free movement. */
 #include "player.h"
 #include "collision.h"
+#include "camera.h"
 
 #define ST_WALKING 0x399EE5UL
 #define ST_WALK_STATE 0x399EF2UL
@@ -37,7 +38,6 @@ uint8_t player_steps;
 Player player;
 uint8_t pad_hold, pad_press;
 uint8_t player_timer;               /* GlobalTimerLo */
-int16_t spa_camera_x;               /* Plane2_PosX: spa's camera, the screen's left edge in the act */
 
 static int16_t ground_sns_ofs;      /* GroundSnsOfs, CollSensorOfs */
 
@@ -822,21 +822,42 @@ void check_jump(void)        /* Plr_CheckJump, SwitchPlrMove (no death yet) */
 		player.state = ST_JUMPING;
 }
 
-/* Plr_LockScrX: with Signal set (in the acts), the player stays 12 to 148 pixels from the screen's left edge */
+/* the player's facing and its rolled-up shape, for camera.c */
+uint8_t cam_player_facing_left(void)
+{
+	return player.spr_flags & 0x80;
+}
+
+uint8_t cam_player_rolled(void)
+{
+	return player.flags & 4;
+}
+
+/* DoPlrMainAction's start: Plr_LockScrX (with Signal set, in the acts, the player stays 12 to 148 pixels from the
+   screen's left edge), then CamFollowPlrX with the player's place on the screen (DoAnimScript: stage 4) */
 void lock_scr_x(void)
 {
-	int16_t screen_x = (int16_t)(player.x - spa_camera_x);
+	int16_t screen_x = (int16_t)(player.x - cam.pos_x);
+	int16_t screen_y = (int16_t)(cam.pos_y + 0x97 - player.y);
 
-	if (!player.signal)
-		return;
-	if (screen_x < 0x0C)
-		player.x = (int16_t)(spa_camera_x + 0x0C);
-	else if (screen_x > 0x94)
-		player.x = (int16_t)(spa_camera_x + 0x94);
-	else
-		return;
-	player.gnd_speed = 0;
-	player.speed_x = 0;
+	if (player.signal)
+	{
+		if (screen_x < 0x0C)
+		{
+			player.x = (int16_t)(cam.pos_x + 0x0C);
+			player.gnd_speed = 0;
+			player.speed_x = 0;
+			screen_x = 0x0C;
+		}
+		else if (screen_x > 0x94)
+		{
+			player.x = (int16_t)(cam.pos_x + 0x94);
+			player.gnd_speed = 0;
+			player.speed_x = 0;
+			screen_x = 0x94;
+		}
+	}
+	cam_follow(screen_x, screen_y);
 }
 
 /* CheckWater: crossing the surface (the sign of water - (Y + 8) against that of water - (PrevY + 8)) halves the
@@ -881,6 +902,7 @@ void frame_checks(void)
 {
 	lock_scr_x();
 	player.flags &= ~8;
+	plr_screen_x1 = 0;
 	if (player.invinc_tmr)                  /* CheckInvinc */
 	{
 		if (--player.invinc_tmr)
@@ -915,14 +937,15 @@ void chk_fall_off(void)      /* Plr_ChkFallOff */
 	player.state = ST_LEAVE_GROUND;
 }
 
-/* Plr_LookPan: counts 30 steps of looking in SpdshCharge's low byte; then spa moves the camera's view 6 pixels a
-   step (Plr_MoveScrPosY: the camera's, not ported) */
-void look_pan(void)
+/* Plr_LookPan: counts 30 steps of looking in SpdshCharge's low byte; then the view moves 6 pixels a step */
+void look_pan(int16_t delta)
 {
 	uint8_t count = (uint8_t)player.spdsh_charge;
 
 	if (count != 0x1E)
-		player.spdsh_charge = (player.spdsh_charge & 0xFF00) | (uint8_t)(count + 1);
+		player.spdsh_charge = (player.spdsh_charge & 0xFF00) | (uint8_t)(++count);
+	if (count == 0x1E)
+		cam_move_scr_y(delta);
 }
 
 void idle_state(void)        /* Plr_IdleState (Plr_ChkBalance: the animation's) */
@@ -941,7 +964,7 @@ void idle_state(void)        /* Plr_IdleState (Plr_ChkBalance: the animation's) 
 
 void look_up_hold(void)      /* Plr_LookUpHold */
 {
-	look_pan();
+	look_pan(6);
 	stand_coll();
 	chk_fall_off();
 	frame_checks();
@@ -961,7 +984,7 @@ void look_up(void)           /* Plr_LookUp (SetAniScriptObj: the animation's) */
 
 void crouch_state(void)      /* Plr_CrouchState */
 {
-	look_pan();
+	look_pan(-6);
 	stand_coll();
 	chk_fall_off();
 	frame_checks();

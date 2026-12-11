@@ -8,6 +8,7 @@
 #include "level.h"
 #include "player.h"
 #include "collision.h"
+#include "camera.h"
 
 volatile unsigned char steps;
 volatile unsigned char vblanks;             /* counted by the frame interrupt */
@@ -26,7 +27,6 @@ extern const unsigned char test_pad[][2];
 extern const short test_camera_x[];
 extern const unsigned char test_timer[];
 extern const unsigned int test_steps;
-extern int16_t spa_camera_x;
 extern uint8_t player_timer;
 static unsigned int test_step;
 static unsigned char test_chain;
@@ -72,7 +72,7 @@ void main(void)
 			}
 			pad_hold = test_pad[test_step][0];
 			pad_press = test_pad[test_step][1];
-			spa_camera_x = test_camera_x[test_step];
+			cam.pos_x = test_camera_x[test_step];
 			player_timer = test_timer[test_step];
 			player_step();
 			test_step++;
