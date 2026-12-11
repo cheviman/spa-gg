@@ -104,6 +104,46 @@ angles).
   reference's pad, step by step, from a table; the runner's --watch gives its record, compared with the reference's
   for every step (X, Y, their fractions, the three speeds, the angle, the flags, the state).
 
+- 11-12-2026, the port (src/player.c, src/collision.c): the walk, Plr_Stop and idle, the jump, the fall and the
+  landing, looking up, the crouch, the spin dash and the roll; the probes BGCollChk1-4 and GetCollDataPtr; CalcAngle
+  with AtanTable (packed after SineVals); Plr_LockScrX (spa's camera X kept by the caller: spa_camera_x); CheckWater
+  (the water level: water_level, 0 in the ROM until the converter writes each act's level entry's Water). Not ported
+  yet: the objects (Plr_ChkStandObj, the Hb lists), the animation scripts (Action, AniScript, Plr_ChkBalance), the
+  palettes, the sounds, the camera's Plr_MoveScrPosY (the look's pan), death (CheckBGDeath, CheckDeathPit), the rings
+  in the tiles, free movement.
+- The dual check (tools/host_test.py, tools/host/dual.c): spa-decomp's MSVC build of spa's routines and the port's C
+  run side by side on the PC (Visual Studio Build Tools' cl, /std:c11 /MD). For each step of a control script it loads
+  ngpref's dump of the frame before (made once, in build/ref/dumps), takes the pad and GlobalTimerLo from the frame's
+  own dump, runs spa's state (call_code, after SavePlrPos) and the port's, and compares the records (all but the links,
+  the animation's and the palettes' bytes); spa against the dump is the harness's own check (it differs where spa
+  touched an object, which the check leaves out: PushHbCount 0, StandObj 0). --fuzz N changes the pad, the ground
+  speed, the facing, X, Y and the angle N times a step; --chain L goes on L steps from there, the port and spa each
+  from its own record, with a pad that mostly keeps its buttons. A step into a state the port does not have is counted
+  apart, and so is a fuzzed step within 48 pixels of the act's top or bottom: there spa reads its plane's list far
+  past its end (another part of its ROM; the MSVC build crashed on it in Cosmic Casino 2), and the port finds nothing
+  (half 0). zone1 (297 steps) and objects_1-1 to objects_5-1 as recorded: 0 differences in the ported states (a few
+  in the first runs: the water and the steps into states not ported, counted apart since). The fuzz of zone1 with
+  chains of 60 (1,779,237 steps) and of the acts 1-1 to 4-1 with chains of 40 (0.7 to 1.2 million steps each, Secret
+  Plant 2 in and out of the water): the only differences are Idle's look up or down, whose condition reads Action,
+  which the balance's animation script sets in the same step (stage 4).
+- The ROM against the same: tools/make_test.py (a stretch of a reference) and tools/make_chain_test.py (the dual
+  check's chains, --trace; the local worker's, right at the first try) write the test data, build.py --test or
+  --test-chains builds a ROM that runs them (main.c's TEST: each chain's record, then a step for each pad, the record
+  copied to test_shot), and tools/compare_steps.py compares the runner's watch with the reference. zone1's 297 steps
+  and 30 chains of 60 steps (rolls, spin dashes, crouches, looks, stops) match spa in every step.
+- SDCC 4.5.0 #15242's z80.lib has a bug: ___mulsint2slong ((int32_t)a * b of two int16_t) takes the operands' signs
+  from bit 7 of their low bytes; 62 * 0x90 came out negative and a roll on a slope ran off at full speed (found by the
+  chain test ROM). src/sdcc_fix.c gives both of that module's symbols with the high bytes tested, and the linker takes
+  them before the library's.
+- The cost (tools/profile_rom.py on the test ROM, frames 20-600 of zone1's walk and jumps): ~36,000 busy cycles a
+  step of 119,472, the camera's and the level's flush included. GetCollDataPtr (tile_at) is the biggest part: in SDCC's
+  C it took 32,850 cycles a step with the row's division; tables for the rows, a cache of the last 8x8 cell (the
+  probes scan a pixel at a time) and Z80 assembly bring it to 9,400. The probes' loops (coll_chk1-4, ~8,300) are the
+  next part to measure for assembly when the objects come. The Pocket's profile counts instructions, not cycles: the
+  ratio between the two CPUs is left for the whole step, with the objects.
+- Left for this stage: the camera following Sonic in the ROM, with stage 2's cap on the tiles a flush uploads and a
+  margin column (Sonic goes up to 15 pixels a step).
+
 ## 4. Sprites and animation
 
 Sonic's (and Tails') frames as Game Gear sprites (one 16-colour line for all), the animation scripts, the 8 a line

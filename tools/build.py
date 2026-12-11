@@ -32,6 +32,12 @@ def main():
     parser.add_argument("--make", default="C:/devkitPro/msys2/usr/bin/make")
     parser.add_argument("--act", default="neo_south_island_act1", help="the act of build/levels (tools/convert.py)")
     parser.add_argument("--start", default="0,648", help="the camera's first place, X,Y (main.c's START_X, START_Y)")
+    parser.add_argument("--test", help="FIRST:STEPS: a test ROM that runs the player from the reference's frame FIRST "
+                        "with its pad for STEPS steps (tools/make_test.py; main.c's TEST)")
+    parser.add_argument("--test-ref", default="build/ref/zone1_steps.txt", help="the reference's steps (ref_trace.py)")
+    parser.add_argument("--test-chains", metavar="TRACE:N", help="a test ROM that runs the first N chains of the dual "
+                        "check's TRACE (tools/make_chain_test.py; its reference goes to build/rom/chains_ref.txt)")
+    parser.add_argument("--test-dumps", default="build/ref/dumps/zone1", help="ngpref --dump's RAM of those frames")
     args = parser.parse_args()
     sdcc, kit = Path(args.sdcc) / "bin", Path(args.devkitsms)
     build = HERE / "build" / "rom"
@@ -45,6 +51,18 @@ def main():
     start_x, start_y = (int(value) for value in args.start.split(","))
     include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
                f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
+    if args.test:
+        first, steps = args.test.split(":")
+        run([sys.executable, HERE / "tools" / "make_test.py", HERE / args.test_ref, "--first", first, "--steps", steps,
+             "-o", generated / "test_data.c", "--dumps", HERE / args.test_dumps])
+        include.append("-DTEST")
+    elif args.test_chains:
+        trace, count = args.test_chains.rsplit(":", 1)
+        run([sys.executable, HERE / "tools" / "make_chain_test.py", HERE / trace, "--chains", count,
+             "-o", generated / "test_data.c", "--ref", build / "chains_ref.txt"])
+        include.append("-DTEST")
+    else:
+        (generated / "test_data.c").unlink(missing_ok=True)      # a test build's, left in the folder
     # devkitSMS's SMSlib_GG.lib is built with SDCC's old calling convention, which the linker refuses with 4.5's:
     # it is built again here, from a copy of its sources, with its own Makefile
     library = HERE / "build" / "smslib" / "SMSlib_GG.lib"

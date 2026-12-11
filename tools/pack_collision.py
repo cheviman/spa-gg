@@ -10,7 +10,7 @@ The Game Gear keeps the same steps, with what it does not need computed here:
   - the block lists as they are (rows of the act's width in blocks, little-endian words), plane 1's and plane 2's
   - each block's 16 cells as a byte each: the collision record's half, record * 2 + the tile's bit 15
   - the records' halves (6 bytes each: Angle1, Angle2, FloorMap and WallMap as offsets in this bank), the 82 maps
-    (64 bytes each) and SineVals (320 words), in one bank
+    (64 bytes each), SineVals (320 words) and AtanTable (257 bytes), in one bank
 
 Each area starts on a new bank, from --first-bank. Writes coll_bankN.c (an array coll_bankN each) and
 collision_data.h into OUT. The data comes from spa-decomp's assets (the act's planes, its zone's blocks and
@@ -32,6 +32,7 @@ COLLISION_DATA = 0x3983AA      # symbols.txt: CollisionData
 MAPS = 0x396EAA                # the first map the records point to; 82 of 64 bytes, to 0x3983AA
 MAP_COUNT = 82
 SINE_VALS = 0x291214           # symbols.txt: SineVals, s16[320]
+ATAN_TABLE = 0x2914B6          # symbols.txt: AtanTable, 257 bytes (to CalcAngle, 2915B7)
 BANK = 16384
 
 
@@ -53,9 +54,11 @@ def tables(rom, records):
     maps = rom[MAPS - ROM_BASE:MAPS - ROM_BASE + MAP_COUNT * 64]
     sine_at = maps_at + len(maps)
     sine = rom[SINE_VALS - ROM_BASE:SINE_VALS - ROM_BASE + 640]
-    data = bytes(defs) + maps + sine
+    atan_at = sine_at + len(sine)
+    atan = rom[ATAN_TABLE - ROM_BASE:ATAN_TABLE - ROM_BASE + 257]
+    data = bytes(defs) + maps + sine + atan
     assert len(data) <= BANK
-    return data, {"COLL_MAPS": maps_at, "COLL_SINE": sine_at}
+    return data, {"COLL_MAPS": maps_at, "COLL_SINE": sine_at, "COLL_ATAN": atan_at}
 
 
 def main():
