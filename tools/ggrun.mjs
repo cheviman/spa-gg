@@ -10,7 +10,7 @@ import zlib from 'node:zlib';
 // ── Argument parsing ──────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
 if (args.length === 0) {
-  console.error('Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K] [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE] [--htmlgear PATH]');
+  console.error('Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K] [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE] [--vram F FILE] [--vdp FILE] [--trace PC,... FILE] [--htmlgear PATH]');
   process.exit(1);
 }
 
@@ -23,6 +23,9 @@ let cyclesFile = null;
 let idleSet = new Set();
 let watchFirst = null, watchLast = null, watchFile = null;
 let htmlgearPath = 'D:/vs-cheviman/htmlgear/index.html';
+let vramFrame = -1, vramFile = null;
+let vdpFile = null;
+let tracePcs = null, traceFile = null;
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -38,6 +41,9 @@ for (let i = 0; i < args.length; i++) {
     watchFile = args[++i];
   }
   else if (a === '--htmlgear') { htmlgearPath = args[++i]; }
+  else if (a === '--vdp') { vdpFile = args[++i]; }
+  else if (a === '--trace') { tracePcs = new Set(args[++i].split(',').map(s => parseInt(s.trim(), 16))); traceFile = args[++i]; }
+  else if (a === '--vram') { vramFrame = parseInt(args[++i], 10); vramFile = args[++i]; }
   else if (!romPath) { romPath = a; }
   else { console.error(`Unknown argument: ${a}`); process.exit(1); }
 }
@@ -84,7 +90,11 @@ const emu = new Emulator(new Cartridge(rom));
 let stepCycles = 0;
 let idleCycles = 0;
 const origStep = emu.cpu.step.bind(emu.cpu);
+// --trace PC,... FILE: a line 'frame line PC' each time the CPU starts an instruction at one of the PCs
+const traceLines = [];
+let traceFrame = 0;
 emu.cpu.step = function() {
+  if (tracePcs && tracePcs.has(emu.cpu.PC)) traceLines.push(`${traceFrame} ${emu.vdp.line} ${emu.cpu.PC.toString(16).toUpperCase()}`);
   const pc = emu.cpu.PC;
   const c = origStep();
   stepCycles += c;
@@ -212,6 +222,26 @@ if (watchFile) watchStream = fs.createWriteStream(watchFile);
 
 const maxRunFrame = Math.min(maxFrames, endFrame);
 
+// --vdp FILE: per frame, what the program wrote to the VDP while the screen was drawn (lines 0-191 with the display
+// on): data port writes (VRAM or CRAM, lost on hardware when they come too close together) and register writes,
+// with the first and the last line of each. HTMLGEAR is not changed: its VDP's methods are wrapped here.
+let vdpStream = null;
+const drawn = { data: 0, regs: 0, first: -1, last: -1 };
+if (vdpFile) {
+  vdpStream = fs.createWriteStream(vdpFile);
+  const vdp = emu.vdp;
+  const inDisplay = () => vdp.line < 192 && (vdp.regs[1] & 0x40);
+  const mark = () => { if (drawn.first < 0) drawn.first = vdp.line; drawn.last = vdp.line; };
+  const writeData = vdp.writeData.bind(vdp);
+  vdp.writeData = (val) => { if (inDisplay()) { drawn.data++; mark(); } writeData(val); };
+  const writeControl = vdp.writeControl.bind(vdp);
+  vdp.writeControl = (val) => {
+    const before = Array.from(vdp.regs.slice(0, 11));
+    writeControl(val);
+    if (inDisplay() && before.some((v, i) => v !== vdp.regs[i])) { drawn.regs++; mark(); }
+  };
+}
+
 while (frameCount < maxRunFrame) {
   const f = frameCount;
 
@@ -239,6 +269,7 @@ while (frameCount < maxRunFrame) {
   const idleBefore = idleCycles;
 
   // Run one frame
+  traceFrame = f;
   emu.runFrame();
 
   // Record cycles after frame
@@ -254,6 +285,11 @@ while (frameCount < maxRunFrame) {
     cyclesStream.write(`${f} ${total} ${busy}\n`);
   }
 
+  if (vdpStream) {
+    vdpStream.write(`${f} ${drawn.data} ${drawn.regs} ${drawn.first} ${drawn.last}\n`);
+    drawn.data = drawn.regs = 0; drawn.first = drawn.last = -1;
+  }
+
   // Write watch file
   if (watchStream) {
     let hex = '';
@@ -261,6 +297,11 @@ while (frameCount < maxRunFrame) {
       hex += emu.bus.rb(a).toString(16).toUpperCase().padStart(2, '0');
     }
     watchStream.write(`${f} ${hex}\n`);
+  }
+
+  // VRAM and the VDP's registers after frame index f (--vram F FILE): 16 KB, then 16 register bytes
+  if (f === vramFrame) {
+    fs.writeFileSync(vramFile, Buffer.concat([Buffer.from(emu.vdp.vram), Buffer.from(Array.from(emu.vdp.regs).slice(0, 16))]));
   }
 
   // PNG output
@@ -284,3 +325,5 @@ console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toSt
 
 if (cyclesStream) cyclesStream.end();
 if (watchStream) watchStream.end();
+if (vdpStream) vdpStream.end();
+if (traceFile) fs.writeFileSync(traceFile, traceLines.join('\n') + '\n');

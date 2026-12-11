@@ -3,9 +3,10 @@
 Usage: py tools/check_screens.py ACT_FOLDER RUN_FOLDER [--watch-first C000]
 RUN_FOLDER holds tools/ggrun.mjs's frame_FFFFFF.png and watch.txt (a watch from --watch-first that holds shown_x and
 shown_y at their .noi addresses, given as --shown 0xC006). frame_F.png and watch line F-1 are the same frame (the
-runner numbers PNGs by the frames run); level_flush ends before line 24, where the screen starts to be drawn, so the
-screen shows shown_x and shown_y of watch line F-1. Each screen must be the act's 160x144 at that camera, pixel for
-pixel.
+runner numbers PNGs by the frames run). HTMLGEAR's VBLANK starts at line 192 of a frame, so level_flush runs in the
+frame before the screen it sets: frame_F.png shows shown_x and shown_y of watch line F-2. That holds only while the
+flush stays in VBLANK: the runner's --vdp log must show no writes in the display (an overrun step makes the flush
+start late, in the middle of a screen). Each screen must be the act's 160x144 at that camera, pixel for pixel.
 """
 import argparse
 import sys
@@ -52,7 +53,7 @@ def main():
     shots = sorted(args.run.glob("frame_*.png"))
     for shot in shots:
         frame = int(shot.stem.split("_")[1])
-        ram = watch[frame - 1]
+        ram = watch[frame - 2]
         x = int.from_bytes(ram[shown - first:shown - first + 2], "little")
         y = int.from_bytes(ram[shown - first + 2:shown - first + 4], "little")
         want = act.crop((x, y, x + 160, y + 144))

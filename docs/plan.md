@@ -48,13 +48,26 @@ VRAM tile cache (448 tiles; an act needs 146-856, a screen 64-141), the palettes
 
 - Check: the runner's screens are the renderer's window at the same camera, along a path through each act; the
   cache's most used tiles and its misses per step are logged; cycles per step.
-- 11-12-2026, in C (src/level.c): Neo South Island 1's camera across the act and back (tests/camera_nsi1.txt) gives
-  52 of 52 screens the same as tools/check_screens.py's drawing; the cache holds at most 70 tiles of 448 (none
-  refused). But a step that brings a column costs ~56,600 cycles of the 119,472 (tools/profile_rom.py: level_take
-  11,000, level_bring 10,300, level_bring_column 9,000, level_give_back 6,700, level_flush 5,700, SDCC's division
-  4,200): ~2,500 cycles a cell, where assembly would take ~200. The window's cells are the first piece that goes to
-  assembly (the choice above). Still to do: the other 12 acts' paths, and the flush's length on hardware (VRAM
-  written outside VBLANK is lost there, not in HTMLGEAR).
+- 11-12-2026, in C (src/level.c, 3ab5b6b): Neo South Island 1's camera across the act and back
+  (tests/camera_nsi1.txt) gave 52 of 52 screens the same as tools/check_screens.py's drawing, but a step that brings
+  a column cost ~56,600 cycles of the 119,472 (tools/profile_rom.py): ~2,500 cycles a cell in SDCC's code.
+- 11-12-2026, the cells in assembly: what is done for each cell (the cache's take and give back, the name table's
+  queue, its flush, the tiles' upload with outi) is Z80 assembly in level.c; the C walks the map a block at a time
+  with the map rows' banks and places counted in level_start (no division in a step). tools/check_acts.py (the local
+  worker's draft, 5 bugs fixed by hand) builds each act with the camera at (0, 0) and drives it over the whole act in
+  a serpentine: all 13 acts give every screen the same (3,221 screens), the cache's count is the window's distinct
+  tiles on every frame where the step has ended (85,000 frames), at most 130 tiles of 448 (Aquatic Relix 2), none
+  refused. A step that moves the camera costs ~26,000 cycles (median), 44,456 at most; the threaded run is identical
+  to a run on one thread.
+- The flush must stay in VBLANK (70 lines; it starts at line ~195 after the interrupt): the runner's --vdp log counts
+  the program's writes to the VDP while the screen is drawn (lost on hardware when they come too close), and it is 0
+  in every act. Two things were found by it: the loop gave the step one frame instead of two (now the flush waits for
+  the second VBLANK since the last one, counted by the frame interrupt, and a step that overruns waits for the next:
+  the game slows down instead of writing VRAM in the middle of a screen), and SMS_loadTiles took ~1,700 cycles a
+  tile (12 tiles made a 69-line flush; with outi the longest is 59 lines, ~1,000 cycles a tile with its bank).
+- Left for stage 3: the camera here moves 8 pixels a step; Sonic can move more, so a step may bring two columns and
+  ~25 tiles, which would not fit in VBLANK. Then the uploads per flush get a limit, the cells of the tiles left wait
+  for the next flush, and the window gets a column of margin so that they are not seen.
 
 ## 3. Sonic: movement and collision (the first measure of the Z80)
 

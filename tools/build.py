@@ -31,13 +31,16 @@ def main():
     parser.add_argument("--devkitsms", default="D:/vs-cheviman/tools/devkitSMS")
     parser.add_argument("--make", default="C:/devkitPro/msys2/usr/bin/make")
     parser.add_argument("--act", default="neo_south_island_act1", help="the act of build/levels (tools/convert.py)")
+    parser.add_argument("--start", default="0,648", help="the camera's first place, X,Y (main.c's START_X, START_Y)")
     args = parser.parse_args()
     sdcc, kit = Path(args.sdcc) / "bin", Path(args.devkitsms)
     build = HERE / "build" / "rom"
     build.mkdir(parents=True, exist_ok=True)
     generated = HERE / "build" / "gen"
     run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated])
-    include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated]
+    start_x, start_y = (int(value) for value in args.start.split(","))
+    include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
+               f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
     # devkitSMS's SMSlib_GG.lib is built with SDCC's old calling convention, which the linker refuses with 4.5's:
     # it is built again here, from a copy of its sources, with its own Makefile
     library = HERE / "build" / "smslib" / "SMSlib_GG.lib"
