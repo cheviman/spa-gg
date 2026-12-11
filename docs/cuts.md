@@ -14,7 +14,7 @@ for the numbers; this page says what they mean. The hardware of the Pocket is co
 | Sprites | 64, 8x8 or 8x16, 8 a line | 64 of 8x8 | Sonic 7 a frame (median), 13 at most, up to 8 on a line |
 | RAM | 8 KB | 12 KB, and 4 KB the Z80's | 11,084 bytes from 4000 to 6B4B |
 | CPU | Z80, 3.58 MHz | TLCS-900/H, 6.144 MHz, and a Z80 for the sound | not measured yet |
-| Sound | PSG: 3 tones and noise, each to the left, right or both | T6W28 (the same PSG, a volume each side) and two DACs | PSG music, DAC voices |
+| Sound | PSG: 3 tones and noise, each to the left, right or both | T6W28 (the same PSG, a volume each side) and two DACs | PSG music, one DAC sample: the SEGA |
 | Cartridge | 512 KB or 1 MB | up to 4 MB | 2 MB |
 
 ## Verdict per resource
@@ -57,9 +57,9 @@ the game uses on the Pocket, which is the first thing to measure (the reference'
 VBLANK, per act).
 
 **Sound: almost as it is.** The T6W28 is the Game Gear's PSG with a volume for each side: the music (72 pieces,
-already in assets/music as MIDI) plays on the same channels, the side volumes becoming on/off. The DAC voices
-(DoDACStream: "SEGA", the voices in assets/voices) have no DAC to go to: cut, or played with the PSG's volume while
-nothing else runs.
+already in assets/music as MIDI) plays on the same channels, the side volumes becoming on/off. The DAC has one sample only, the SEGA (sound/SegaSound.bin, 13,024 bytes, 1.63 s at
+8 kHz, assets/voices/sega.wav), and one place plays it: SegaScr_PlaySnd, as the Sega screen fades in. It
+becomes a PSG jingle from a .mid like the music's: no DAC, and 13 KB less.
 
 **Cartridge: the hardest limit.** The data is 1.81 MB of the 2 MB: blocks 629 KB, art 471 KB, sprites 226 KB, the
 planes' maps 346 KB, the zones' tiles 59 KB, sound 42 KB, objects 25 KB, collision 8 KB. At 4 bits the tiles

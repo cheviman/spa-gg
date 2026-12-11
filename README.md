@@ -20,7 +20,7 @@ Prints the per-act tile counts, colour counts, sprite-per-line peaks, RAM usage 
 - Sonic's frames take 7 sprites median, 13 at most, with 3 on a line median and 8 at most; the special stage peaks at 17 on a line.
 - Game variables span 11,084 bytes; SRAMWorkData alone is 2,918 bytes, and the objects table is 2,345 bytes.
 - Cartridge data is 1.81 MB of the 2 MB; at 4 bits tiles double, pushing the total to about 2.5 MB.
-- The CPU is not measured yet. The T6W28 is the Game Gear's PSG with per-side volume; music plays on the same channels, DAC voices have no equivalent.
+- The CPU is not measured yet. The T6W28 is the Game Gear's PSG with per-side volume; music plays on the same channels, the one DAC sample, the SEGA, becomes a PSG jingle.
 
 ## Next
 
