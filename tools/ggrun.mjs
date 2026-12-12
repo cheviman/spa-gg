@@ -122,7 +122,8 @@ let lowestSp = 0x10000;              // the deepest the stack went, printed at t
 let lowestAt = '';
 let lowestStack = null;
 const lowestTrail = process.env.GGRUN_SP_TRAIL ? [] : null;
-const spJumps = process.env.GGRUN_SP_JUMPS ? [] : null;   // each new low of the stack, printed at the end            // the stack's bytes at that point (--lowest-stack FILE writes them)
+const spJumps = process.env.GGRUN_SP_JUMPS ? [] : null;
+const pcCycles = process.env.GGRUN_PC_CYCLES ? new Map() : null;   // each new low of the stack, printed at the end            // the stack's bytes at that point (--lowest-stack FILE writes them)
 emu.cpu.step = function() {
   if (emu.cpu.SP < lowestSp && emu.cpu.SP >= 0xC000) {
     lowestSp = emu.cpu.SP;
@@ -135,6 +136,8 @@ emu.cpu.step = function() {
   instructionPc = pc;
   const spBefore = emu.cpu.SP;
   const c = origStep();
+  // GGRUN_PC_CYCLES FILE: the cycles spent at each PC (slot 1's bank above 3FFF), written at the end as JSON
+  if (pcCycles) { const key = pc < 0x4000 ? pc : emu.bus.bank[1] * 0x10000 + pc; pcCycles.set(key, (pcCycles.get(key) || 0) + c); }
   // GGRUN_SP_JUMPS: each instruction that moves SP by more than 64 bytes (an ld sp, a longjmp), with where
   if (spJumps && Math.abs(emu.cpu.SP - spBefore) > 64 && spJumps.length < 200)
     spJumps.push(`frame ${traceFrame} PC ${pc.toString(16).toUpperCase()} bank ${emu.bus.bank[1]} SP `
@@ -390,7 +393,8 @@ while (frameCount < maxRunFrame) {
 
 // ── End summary ───────────────────────────────────────────────────────────────
 const elapsed = (performance.now() - startTime) / 1000;
-console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}, `
+console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')} `
+  + `SP ${emu.cpu.SP.toString(16).toUpperCase()} bank ${emu.bus.bank[1]}, `
   + `the stack down to ${lowestSp.toString(16).toUpperCase()} (${lowestAt})`);
 
 if (cartRamFile) fs.writeFileSync(cartRamFile, Buffer.from(emu.bus.cartRam));
@@ -401,6 +405,7 @@ if (watchCartStream) watchCartStream.end();
 if (cartWritesStream) cartWritesStream.end();
 if (lowestTrail) console.log(lowestTrail.join('\n'));
 if (spJumps) console.log(spJumps.join('\n'));
+if (pcCycles) fs.writeFileSync(process.env.GGRUN_PC_CYCLES, JSON.stringify(Object.fromEntries(pcCycles)));
 if (lowestStackFile && lowestStack) fs.writeFileSync(lowestStackFile, Buffer.from(lowestStack));
 if (vdpStream) vdpStream.end();
 if (traceFile) fs.writeFileSync(traceFile, traceLines.join('\n') + '\n');

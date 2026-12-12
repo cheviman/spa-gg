@@ -95,6 +95,10 @@ FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objec
                "aerobase": "objects_5-2", "gigantic_angel_act1": "objects_6-1", "gigantic_angel_act2": "objects_6-2"}
 
 
+# the full dumps (work RAM, Z80 RAM, K2GE, I/O) spa's game starts from in --spa, by act (ngpref --dump's)
+SPA_DUMPS = {"neo_south_island_act1": HERE / "build" / "ref" / "dumps" / "865_main_ram.bin"}
+
+
 def first_dump(act):
     """the first RAM dump of the act's recording (build/ref/dumps): spa's player and camera as the act starts"""
     folder = HERE / "build" / "ref" / "dumps" / FIRST_DUMPS[act]
@@ -256,6 +260,9 @@ def main():
                         "pixels a step, from --start (tools/check_acts.py)")
     parser.add_argument("--play", metavar="DUMP", help="the RAM dump (ngpref --dump) the normal ROM starts from: "
                         "spa's player and camera there (tools/make_play.py); default the act's first dump")
+    parser.add_argument("--spa", action="store_true", help="the playable ROM with spa's decompiled C as the game (plan "
+                        "stage 5): spa's game from the act's full dump (SPA_DUMPS, or --play's), the port drawing what "
+                        "it leaves in spa's RAM (src/spa_play.c)")
     parser.add_argument("--test-dumps", default="build/ref/dumps/zone1", help="ngpref --dump's RAM of those frames")
     parser.add_argument("--test-spa", type=int, metavar="LAST", help="the test ROM build/spa-test.gg instead: spa's "
                         "C on spa's runtime from the hand-over, checked against spa's dumps to frame LAST "
@@ -302,8 +309,18 @@ def main():
         (generated / "test_data.c").unlink(missing_ok=True)      # a test build's, left in the folder
     else:
         (generated / "test_data.c").unlink(missing_ok=True)
-        dump = Path(args.play) if args.play else first_dump(args.act)
-        run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c"])
+        for stale in [*generated.glob("play_bank*.c"), generated / "play_spa.h"]:    # an earlier --spa build's
+            stale.unlink(missing_ok=True)
+        if args.spa:
+            if not args.play and args.act not in SPA_DUMPS:
+                sys.exit(f"--spa: no full dump (the K2GE's too) of {args.act}: ngpref --dump's, give it with --play")
+            dump = Path(args.play) if args.play else SPA_DUMPS[args.act]
+            run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c",
+                 "--spa", str(player_last + 1)])
+            include.append("-DSPA")
+        else:
+            dump = Path(args.play) if args.play else first_dump(args.act)
+            run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c"])
         include.append("-DPLAY")
     # spa's decompiled C (plan stage 5): its ROM after the act's data, its code after its ROM; table.c is fixed code
     data_last = max(int(match.group(1)) for path in generated.glob("*.c")

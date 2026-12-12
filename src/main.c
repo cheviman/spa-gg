@@ -7,6 +7,9 @@
    What a step does is the build's (tools/build.py):
    - PLAY (the default): the player from spa's first dump of the act, on the pad; the camera follows him and the
      sprites show his frame (stage 4).
+   - SPA (with PLAY, tools/build.py --spa): spa's decompiled C is the game (src/spa_play.c), from the act's full dump
+     on the pad; its waits are play_frame, which flushes, raises spa's VBlank interrupt and moves the screen to spa's
+     camera. The main loop below is not reached.
    - TEST: the player from tools/make_test.py's or make_chain_test.py's records, pads and cameras; tools/
      compare_steps.py compares the records it leaves with spa's.
    - CAMPATH: the camera along a recording's path (tools/check_campath.py), no player.
@@ -59,6 +62,17 @@ extern uint8_t player_timer;
 
 #endif
 
+#ifdef SPA
+#include <string.h>
+#include "ngp/game.h"
+#include "board.h"
+
+#define PLANE2_POS 0x506CUL                     /* spa's camera (Plane2_PosX ...: camera.h's PlaneCam, 22 bytes) */
+
+void spa_play_start(void);
+void spa_play_run(void);
+#endif
+
 #ifdef CAMPATH
 #include "campath.h"
 unsigned int campath_step;                      /* the path's steps made (tools/make_campath.py) */
@@ -72,6 +86,14 @@ volatile unsigned char flushed;                 /* vblanks at the last flush */
    frame first (PLAY), then the level's */
 static void count_vblank(void)
 {
+#ifdef SPA
+	/* spa's C may be anywhere: slot 2 its RAM, or a bank of the ROM a read of the layer has just paged; the tiles are
+	   the ROM's, and the mapper is put back as it was (FFFC and FFFF read back as the RAM's mirror of them) */
+	const unsigned char control = *(volatile unsigned char *)0xFFFC;
+	const unsigned char bank = *(volatile unsigned char *)0xFFFF;
+
+	SMS_disableSRAM();
+#endif
 	vblanks++;
 	if (step_running || (unsigned char)(vblanks - flushed) < 2)
 	{
@@ -80,7 +102,48 @@ static void count_vblank(void)
 #endif
 		level_flush_isr();
 	}
+#ifdef SPA
+	*(volatile unsigned char *)0xFFFF = bank;
+	*(volatile unsigned char *)0xFFFC = control;
+#endif
 }
+
+#ifdef SPA
+/* spa's waits (board.c's ngp_frame_wait and ngp_halt): the Game Gear's VBlank; every second one the flush (the
+   frame interrupt sends tiles in the other, and in every VBlank spa's C runs through); spa's VBlank interrupt, which
+   counts spa's frames and writes its picture to the K2GE's RAM; then the screen moved to spa's camera */
+void play_frame(void)
+{
+	unsigned char control, bank;
+
+	step_running = 0;
+	SMS_waitForVBlank();
+	control = *(volatile unsigned char *)0xFFFC;
+	bank = *(volatile unsigned char *)0xFFFF;
+	SMS_disableSRAM();
+	if ((unsigned char)(vblanks - flushed) >= 2)
+	{
+		flushed = vblanks;
+		level_flush();
+		sprites_flush();
+	}
+	*(volatile unsigned char *)0xFFFF = bank;
+	*(volatile unsigned char *)0xFFFC = control;
+	board_vblank();
+	memcpy(&cam, ram_at(PLANE2_POS), sizeof(cam));
+	SMS_disableSRAM();
+	level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+	*(volatile unsigned char *)0xFFFF = bank;
+	*(volatile unsigned char *)0xFFFC = control;
+	step_running = 1;
+}
+#else
+/* spa's C is not the game in these builds: its waits are the Game Gear's VBlank (none comes) */
+void play_frame(void)
+{
+	SMS_waitForVBlank();
+}
+#endif
 
 void main(void)
 {
@@ -94,6 +157,11 @@ void main(void)
 	bank_check = last_bank_mark[0];
 #ifdef CAMPATH
 	level_start(CAMPATH_START_X, CAMPATH_START_Y);
+#elif defined(SPA)
+	play_start();                               /* the camera's first place, from the dump (make_play.py) */
+	spa_play_start();
+	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+	sprites_prepare();                          /* none yet: spa's sprites come with the video layer */
 #elif defined(PLAY)
 	play_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
@@ -104,6 +172,9 @@ void main(void)
 	coll_start();
 	SMS_setFrameInterruptHandler(count_vblank);
 	SMS_displayOn();
+#ifdef SPA
+	spa_play_run();                             /* for good */
+#endif
 	for (;;)
 	{
 		do

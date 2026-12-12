@@ -358,6 +358,22 @@ enemies, lampposts, the signpost.
   byte (work RAM, Z80 RAM, K2GE, I/O; the stack skipped as spa's checks skip it), the save written at frame 458
   included. 990,417 Game Gear frames (905 s in ggrun), 3,181,710 steps of the console, its end at 71,715,295 master
   clocks; the stack down to DE5E, 310 bytes above the variables.
+- spa's game in the playable ROM (Sebas, 12-12-2026: "Vamos con A": spa's decompiled C is the game; the hand-ported
+  player, camera and animation of stages 3-4 stay as the fast replacements of spa's functions where the Z80 needs
+  them; the level's and the sprites' drawing are the port's as they are). tools/build.py --spa: spa's game goes on
+  from the act's full dump (make_play.py --spa: work RAM, Z80 RAM, K2GE, I/O; only 1-1's, build/ref/dumps/865_*, has
+  the K2GE), where it waits in the root object's Gbl_FrameLoop: src/spa_play.c makes that call again and goes on
+  with the object loop (EntryPoint's). The ROM's board (src/board.c) keeps the I/O, gives the pad (B0, the Game
+  Gear's keys) and takes spa's VBlank interrupt (INT4, vector 2C, priority 4); spa's waits are main.c's play_frame
+  (the VBlank, the flush every second one, spa's interrupt, level_move to spa's camera). The frame interrupt keeps
+  the mapper as it was (spa's C may be in the middle of a read of the ROM).
+  First run (12-12-2026, 1-1 holding right): it runs right, Sonic's ground speed grows by 32 a pass as in spa's
+  recording, but a pass takes about 100 Game Gear frames (6.1 M cycles, 55 M in 900 frames for 9 passes): 51 times
+  the 119.5 K of a step. Where (tools/ggrun.mjs GGRUN_PC_CYCLES, by function): the layer 65% (data_copy 15.3,
+  ram_at 14.7, board_write8 10.8, ngp_write8 7.9, gg_rom_copy 4.4, ngp_read8 3.2, ngp_write16 2.5, ...), spa's
+  VBlank's copy of the sprites and palettes to the K2GE's RAM (CopySprites 4.9, CopySprToVDP 3.8, ApplyPalettes 2.7,
+  RefreshPalettes 1.7, LoadPaletteLine 1.4), 32-bit products 5%. Without the layer's cost a pass would still be
+  about 2 M cycles, 18 times a step: the layer first, then spa's hot functions by the hand ports.
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).
