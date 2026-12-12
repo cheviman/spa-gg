@@ -21,9 +21,10 @@ void board_write8(uint32_t address, uint8_t data);
 
 /* the cartridge's space, 200000-3FFFFF, by its offset (address - 200000): its flash's ID bytes after an ID
    command, and the save area as the program wrote it, are the board's; board_flash_read gives 1 and the byte when
-   the board has it, 0 for the ROM's byte. A write is the flash's command (MAME's flash_w) */
-uint8_t board_flash_read(uint32_t offset, uint8_t *byte);
-void board_flash_write(uint32_t offset, uint8_t data);
+   the board has it, 0 for the ROM's byte. A write is the flash's command (MAME's flash_w). Banked: the test board's
+   flash (src/spa_test/flash.c) has a code bank of its own, the fixed code has no room for it */
+uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked;
+void board_flash_write(uint32_t offset, uint8_t data) __banked;
 
 /* Why spa's C stopped (spa_stop): the run ends there, the screen's border red, the reason and the address in
    spa_stopped and spa_stopped_at (the test ROM's runner reads them, tools/check_spa_test.py) */

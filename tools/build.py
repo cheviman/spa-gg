@@ -167,6 +167,22 @@ SPA_TEST_SCRIPT = Path("D:/vs-cheviman/spa-decomp/tests/controls/objects_1-1.txt
 SPA_RUNTIME = HERE / "build" / "spa_rt"
 
 
+def fixed_code_fits(map_path):
+    """stop if the fixed code (bank 0, slot 0: crt0, the port's fixed files, the libraries) reaches past 0x4000:
+    what lies past it is read from whatever bank slot 1 holds then, and runs as garbage (the link does not say)"""
+    end, last = 0, ""
+    for line in map_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0].startswith("_") and "(REL" in line and len(words[1]) == 8:
+            start, size = int(words[1], 16), int(words[2], 16)
+            if start < 0xC000 and size and start + size > end:
+                end, last = start + size, words[0]
+    if end > BANK_SIZE:
+        sys.exit(f"{map_path.name}: the fixed code ends at {end:04X} ({last}), past {BANK_SIZE:04X}: "
+                 f"{end - BANK_SIZE} bytes must go to a bank")
+    print(f"the fixed code ends at {end:04X}, {BANK_SIZE - end:,} bytes left")
+
+
 def build_spa_test(args, sdcc, kit):
     """build/spa-test.gg: spa's decompiled C run from the BIOS's hand-over on spa's runtime as it comes, each frame
     checked against spa's dumps to frame --test-spa (src/spa_test, tools/make_spa_test.py, tools/check_spa_test.py)"""
@@ -182,15 +198,15 @@ def build_spa_test(args, sdcc, kit):
     # spa's runtime (tools/extract_spa_runtime.py): a code bank a file, compiled with the port's hosted headers
     run([sys.executable, HERE / "tools" / "extract_spa_runtime.py", "-o", SPA_RUNTIME])
     runtime_banks = list(enumerate(sorted((SPA_RUNTIME / "src").glob("*.c")), code_banks[-1][0] + 1))
-    if runtime_banks[-1][0] > LAST_CODE_BANK:
-        sys.exit(f"the test ROM's code needs banks up to {runtime_banks[-1][0]}: past {LAST_CODE_BANK}")
+    flash, flash_bank = HERE / "src" / "spa_test" / "flash.c", runtime_banks[-1][0] + 1   # the board's flash
+    if flash_bank > LAST_CODE_BANK:
+        sys.exit(f"the test ROM's code needs banks up to {flash_bank}: past {LAST_CODE_BANK}")
     library = smslib(args.make, kit, sdcc)
     sdcc_c = [sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11"]
     include = ["-I", HERE / "src", "-I", HERE / "src" / "spa_test", "-I", generated, "-I", SPA_RUNTIME / "include",
                "-I", kit / "SMSlib" / "src"]
     runtime_include = ["-D__attribute__(x)=", "-I", HERE / "src" / "hosted", "-I", SPA_RUNTIME / "include"]
-    fixed = [HERE / "src" / "spa_test" / "main.c", HERE / "src" / "spa_test" / "board.c",
-             HERE / "src" / "spa_test" / "flash.c", HERE / "src" / "layer.c",
+    fixed = [HERE / "src" / "spa_test" / "main.c", HERE / "src" / "spa_test" / "board.c", HERE / "src" / "layer.c",
              HERE / "src" / "tlcs900.c", generated / "spa_test_data.c", generated / "spa_rom_map.c"]
     hosted = HERE / "src" / "hosted" / "hosted.c"          # (with the runtime's headers, as the runtime's files)
     data_banks = sorted((int(re.fullmatch(r"\w+_bank(\d+)", path.stem).group(1)), path)
@@ -204,14 +220,19 @@ def build_spa_test(args, sdcc, kit):
             + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"{path.stem}.rel", path]
                for number, path in data_banks]
             + [[*sdcc_c, "--codeseg", f"BANK{number}", *runtime_include, "-o", build / f"{path.stem}.rel",
-                copies[path]] for number, path in runtime_banks])
+                copies[path]] for number, path in runtime_banks]
+            + [[*sdcc_c, "--codeseg", f"BANK{flash_bank}", "--constseg", f"BANK{flash_bank}", *include,
+                "-o", build / "flash.rel", flash]])
     rom = HERE / "build" / "spa-test.gg"
     run([sdcc / "sdcc", "-o", build / "spa-test.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x8000:X}" for number, _ in data_banks],
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks + runtime_banks],
+         f"-Wl-b_BANK{flash_bank}=0x{flash_bank * 0x10000 + 0x4000:X}",
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in fixed], build / "spa_table.rel",
          build / "hosted.rel",
-         library, *[build / f"{path.stem}.rel" for _, path in data_banks + code_banks + runtime_banks]])
+         library, *[build / f"{path.stem}.rel" for _, path in data_banks + code_banks + runtime_banks],
+         build / "flash.rel"])
+    fixed_code_fits(build / "spa-test.map")
     run([sdcc / "makesms", build / "spa-test.ihx", rom])
     print(f"{rom.relative_to(HERE)}: {rom.stat().st_size:,} bytes, frames {args.test_spa} and before checked; "
           f"the map {(build / 'spa-test.map').relative_to(HERE)}")
@@ -319,6 +340,7 @@ def main():
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
          *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked]])
+    fixed_code_fits(build / "spa-gg.map")
     run([sdcc / "makesms", build / "spa-gg.ihx", HERE / "build" / "spa-gg.gg"])
     print(f"build/spa-gg.gg: {(HERE / 'build' / 'spa-gg.gg').stat().st_size:,} bytes")
 

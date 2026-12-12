@@ -30,6 +30,7 @@ let tracePcs = null, traceFile = null;
 let cartRamFile = null;       // --cart-ram FILE: the cartridge's 32 KB of RAM (both banks) after the last frame
 let ramFile = null;           // --ram FILE: the system's 8 KB of RAM (C000-DFFF) after the last frame
 let stopWhen = null;
+let lowestStackFile = null;
 // --watch-cart FIRST LAST FILE: as --watch, the cartridge's RAM by its offset (0000-7FFF, bank 1 from 4000), whatever is paged
 let watchCartFirst = null, watchCartLast = null, watchCartStream = null;
 // --cart-writes FIRST LAST FILE: a line for each write to the cartridge's RAM at those offsets: the frame, the offset,
@@ -55,6 +56,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--vram') { vramFrame = parseInt(args[++i], 10); vramFile = args[++i]; }
   else if (a === '--cart-ram') { cartRamFile = args[++i]; }
   else if (a === '--ram') { ramFile = args[++i]; }
+  else if (a === '--lowest-stack') { lowestStackFile = args[++i]; }
   else if (a === '--cart-writes') {
     cartWritesFirst = parseInt(args[++i], 16);
     cartWritesLast = parseInt(args[++i], 16);
@@ -116,13 +118,27 @@ const origStep = emu.cpu.step.bind(emu.cpu);
 const traceLines = [];
 let traceFrame = 0;
 let instructionPc = 0;
-let lowestSp = 0x10000;              // the deepest the stack went, printed at the end
+let lowestSp = 0x10000;              // the deepest the stack went, printed at the end, with where
+let lowestAt = '';
+let lowestStack = null;
+const lowestTrail = process.env.GGRUN_SP_TRAIL ? [] : null;
+const spJumps = process.env.GGRUN_SP_JUMPS ? [] : null;   // each new low of the stack, printed at the end            // the stack's bytes at that point (--lowest-stack FILE writes them)
 emu.cpu.step = function() {
-  if (emu.cpu.SP < lowestSp && emu.cpu.SP >= 0xC000) lowestSp = emu.cpu.SP;
+  if (emu.cpu.SP < lowestSp && emu.cpu.SP >= 0xC000) {
+    lowestSp = emu.cpu.SP;
+    lowestAt = `frame ${traceFrame} PC ${emu.cpu.PC.toString(16).toUpperCase()} bank ${emu.bus.bank[1]}`;
+    lowestStack = emu.bus.ram.slice(emu.cpu.SP & 0x1FFF, 0x1FF0);
+    if (lowestTrail) lowestTrail.push(`${lowestSp.toString(16).toUpperCase()} ${lowestAt}`);
+  }
   if (tracePcs && tracePcs.has(emu.cpu.PC)) traceLines.push(`${traceFrame} ${emu.vdp.line} ${emu.cpu.PC.toString(16).toUpperCase()}`);
   const pc = emu.cpu.PC;
   instructionPc = pc;
+  const spBefore = emu.cpu.SP;
   const c = origStep();
+  // GGRUN_SP_JUMPS: each instruction that moves SP by more than 64 bytes (an ld sp, a longjmp), with where
+  if (spJumps && Math.abs(emu.cpu.SP - spBefore) > 64 && spJumps.length < 200)
+    spJumps.push(`frame ${traceFrame} PC ${pc.toString(16).toUpperCase()} bank ${emu.bus.bank[1]} SP `
+      + `${spBefore.toString(16).toUpperCase()} -> ${emu.cpu.SP.toString(16).toUpperCase()} next ${emu.cpu.PC.toString(16).toUpperCase()}`);
   stepCycles += c;
   if (idleSet.has(pc)) idleCycles += c;
   return c;
@@ -375,7 +391,7 @@ while (frameCount < maxRunFrame) {
 // ── End summary ───────────────────────────────────────────────────────────────
 const elapsed = (performance.now() - startTime) / 1000;
 console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}, `
-  + `the stack down to ${lowestSp.toString(16).toUpperCase()}`);
+  + `the stack down to ${lowestSp.toString(16).toUpperCase()} (${lowestAt})`);
 
 if (cartRamFile) fs.writeFileSync(cartRamFile, Buffer.from(emu.bus.cartRam));
 if (ramFile) fs.writeFileSync(ramFile, Buffer.from(Array.from({ length: 0x2000 }, (_, i) => emu.bus.rb(0xC000 + i))));
@@ -383,5 +399,8 @@ if (cyclesStream) cyclesStream.end();
 if (watchStream) watchStream.end();
 if (watchCartStream) watchCartStream.end();
 if (cartWritesStream) cartWritesStream.end();
+if (lowestTrail) console.log(lowestTrail.join('\n'));
+if (spJumps) console.log(spJumps.join('\n'));
+if (lowestStackFile && lowestStack) fs.writeFileSync(lowestStackFile, Buffer.from(lowestStack));
 if (vdpStream) vdpStream.end();
 if (traceFile) fs.writeFileSync(traceFile, traceLines.join('\n') + '\n');

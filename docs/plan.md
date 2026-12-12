@@ -349,6 +349,11 @@ enemies, lampposts, the signpost.
   Gear's RAM, the stack above them; check_spa_test.py warns when the stack nears them); a write elsewhere stops the
   run. The layer reads the cartridge through the board's flash, and a ROM struct larger than data_copy's copies
   (SaveBlock) is read by its fields (tools/extract_spa_objects.py, large_structs).
+  The fixed code must end before 0x4000: past it the Z80 reads whatever bank slot 1 holds, and SDCC's link does
+  not say so. With flash.c in it the test ROM's ended at 425C: __mullonglong's helpers at 4005-4079 ran console.c's
+  bytes from bank 207 and the stack fell through the variables (to D466, the save's FF in it). flash.c has a code
+  bank of its own now (its functions __banked), and build.py stops both ROMs when the fixed code passes 0x4000
+  (fixed_code_fits: the test ROM's ends at 39E7, the normal one's at 33BC).
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).

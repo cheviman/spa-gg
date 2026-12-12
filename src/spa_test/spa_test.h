@@ -16,6 +16,6 @@ extern spa_test_sum spa_test_have, spa_test_want;
 void spa_test_start(void);
 
 /* the flash's start: the save the board keeps erased, the chip reading, its ID bytes from the ROM (flash.c) */
-void flash_start(void);
+void flash_start(void) __banked;
 
 #endif

@@ -4,7 +4,8 @@
    tools/make_spa_test.py: SaveBlock1 and SaveBlock2's 3 KB each), in the Game Gear's RAM; the rest of the save area
    is the ROM's (all FF there). A program or an erase that would change a byte the board does not keep stops the
    run (SPA_STOP_FLASH), so nothing goes wrong unseen. The layer reads the cartridge through board_flash_read first
-   and writes it through board_flash_write (src/layer.c). First draft by the local worker, reviewed. */
+   and writes it through board_flash_write (src/layer.c). It has a code bank of its own (tools/build.py), its
+   tables with it. First draft by the local worker, reviewed. */
 #include <stdint.h>
 #include "board.h"
 #include "spa_test.h"
@@ -275,7 +276,7 @@ static void flash_write(uint32_t o, uint8_t data)
 }
 
 /* Fills kept[] with 0xFF, reads the ID bytes from the ROM, and puts the chip in reading (spa_test_start) */
-void flash_start(void)
+void flash_start(void) __banked
 {
 	int i;
 
@@ -292,7 +293,7 @@ void flash_start(void)
 }
 
 /* Reads the cartridge: the ID bytes in reading mode, else a kept save byte, else 0 for no answer */
-uint8_t board_flash_read(uint32_t offset, uint8_t *byte)
+uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked
 {
 	int idx;
 	uint8_t *p;
@@ -315,7 +316,7 @@ uint8_t board_flash_read(uint32_t offset, uint8_t *byte)
 }
 
 /* Writes the cartridge: the command sequence, the program, and the erase, for offsets below 0x200000 */
-void board_flash_write(uint32_t offset, uint8_t data)
+void board_flash_write(uint32_t offset, uint8_t data) __banked
 {
 	if (offset >= 0x200000ul)
 		return;
