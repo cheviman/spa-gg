@@ -41,6 +41,14 @@ VBLANK_LINE = 152
 STACK_START = 0x2B4C
 STACK_END = 0x2BFF
 
+# the flash's save area (the board's, src/spa_test/flash.c), by its offset in the cartridge's space: ngpref keeps
+# NGP_SAVE_SIZE bytes from 3F8000 (SaveBlock1 3F8000, SaveBlock2 3FA000) and dumps the first 16 KB of them
+ROM = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+SAVE_FIRST = 0x1F8000
+SAVE_LAST = 0x1FFFFF
+SAVE_DUMPED = 0x4000
+SAVE_ROUND = 0x100                   # the kept parts in whole 256-byte pieces
+
 
 def die(message):
     """Print an error message and stop."""
@@ -237,7 +245,27 @@ def byte_lines(data):
     return ",\n".join(lines)
 
 
-def write_header(path, head, first_frame, last_frame, controls, bank, event_count):
+def save_parts(ref_dir, first_frame, last_frame):
+    """the parts of the save area the program writes in the frames checked: where any of the save's dumps (the
+    hand-over's frame and the frames checked) differ from the ROM, in whole SAVE_ROUND pieces, as [(first, size)];
+    the board keeps only those (flash.c), and the hand-over's must be the ROM's (the board starts them so)"""
+    rom = ROM.read_bytes()[SAVE_FIRST:SAVE_FIRST + SAVE_DUMPED]
+    if (ref_dir / "dumps" / ("%d_save.bin" % (first_frame - 1))).read_bytes() != rom:
+        die("the save area at the hand-over is not the ROM's: the board would need it")
+    written = set()
+    for frame in range(first_frame, last_frame + 1):
+        save = (ref_dir / "dumps" / ("%d_save.bin" % frame)).read_bytes()
+        written.update(offset // SAVE_ROUND for offset in range(SAVE_DUMPED) if save[offset] != rom[offset])
+    parts = []
+    for piece in sorted(written):
+        if parts and parts[-1][0] + parts[-1][1] == SAVE_FIRST + piece * SAVE_ROUND:
+            parts[-1][1] += SAVE_ROUND
+        else:
+            parts.append([SAVE_FIRST + piece * SAVE_ROUND, SAVE_ROUND])
+    return parts or [[SAVE_FIRST, SAVE_ROUND]]
+
+
+def write_header(path, head, first_frame, last_frame, controls, bank, event_count, parts):
     """Write spa_test_data.h."""
     clock = head["clock"]
     text = """/* tools/make_spa_test.py: the test ROM's constants, chip state and externs */
@@ -264,6 +292,13 @@ def write_header(path, head, first_frame, last_frame, controls, bank, event_coun
 #define SPA_TEST_CHECK_BANK %d
 #define SPA_TEST_EVENT_COUNT %du
 
+/* the flash's save area (offsets of the cartridge's space) and the parts of it the board keeps (flash.c) */
+#define SPA_TEST_SAVE_FIRST 0x%06Xul
+#define SPA_TEST_SAVE_LAST 0x%06Xul
+#define SPA_TEST_SAVE_PARTS %du
+#define SPA_TEST_SAVE_BYTES 0x%04Xu
+#define SPA_TEST_SAVE_KEPT { %s }
+
 typedef struct { uint32_t main_ram, sound_ram, k2ge, io; } spa_test_sum;
 
 typedef struct { uint16_t frame; uint8_t kind; uint8_t value; uint16_t address; } spa_test_event;
@@ -281,7 +316,9 @@ extern const spa_test_event spa_test_events[];
 #endif /* SPA_TEST_DATA_H */
 """ % (head["time"][0], head["next_second"][0], first_frame, last_frame,
        head["old_to3"][0], clock[0], clock[1], clock[2], clock[3], clock[4],
-       clock[5], controls, bank, bank + 1, bank + 2, event_count)
+       clock[5], controls, bank, bank + 1, bank + 2, event_count,
+       SAVE_FIRST, SAVE_LAST, len(parts), sum(size for _, size in parts),
+       ", ".join("{ 0x%06Xul, 0x%04Xu }" % (first, size) for first, size in parts))
     path.write_text(text)
 
 
@@ -362,16 +399,19 @@ def main():
     video_bytes = state[0x3000 + 0x1000 + 0x40:0x3000 + 0x1000 + 0x40 + 0x4000]
 
     bank = args.first_bank
+    parts = save_parts(ref_dir, first_frame, last_frame)
     write_header(out_dir / "spa_test_data.h", head, first_frame, last_frame,
-                 controls, bank, len(events))
+                 controls, bank, len(events), parts)
     write_data_c(out_dir / "spa_test_data.c", members, io_bytes)
     write_bank(out_dir / ("spa_test_bank%d.c" % bank), "spa_test_memory", memory_bytes)
     write_bank(out_dir / ("spa_test_bank%d.c" % (bank + 1)), "spa_test_video", video_bytes)
     write_check_bank(out_dir / ("spa_test_bank%d.c" % (bank + 2)),
                      first_frame, last_frame, dumps, events)
 
-    print("frames %d..%d, %d events, 5 files written to %s"
-          % (first_frame, last_frame, len(events), out_dir))
+    print("frames %d..%d, %d events, the save's %s kept, 5 files written to %s"
+          % (first_frame, last_frame, len(events),
+             ", ".join("%06X-%06X" % (0x200000 + first, 0x200000 + first + size - 1) for first, size in parts),
+             out_dir))
 
 
 if __name__ == "__main__":

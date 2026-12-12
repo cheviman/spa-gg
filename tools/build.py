@@ -105,6 +105,20 @@ SPA_C = HERE / "build" / "spa_c"
 SPA_INCLUDE = ["-I", SPA_C, "-I", HERE / "src"]
 
 
+# C written for a 32-bit int (spa's, its runtime's, the port's helpers checked against spa's runtime on the PC): each
+# compiled from its copy with the PC's int operations made 32 bits (tools/widen_int.py; docs/spa_decomp_notes.md 15)
+WIDEN = HERE / "build" / "widen"
+WIDENED_PORT = {"tlcs900"}
+
+
+def widened(paths, flags, group):
+    """the copies of `paths` widen_int.py writes in build/widen/GROUP, compiled in their place: {path: copy}"""
+    folder = WIDEN / group
+    shutil.rmtree(folder, ignore_errors=True)
+    run([sys.executable, "-u", HERE / "tools" / "widen_int.py", "--out", folder, *paths, "--", *flags])
+    return {path: folder / f"{path.stem}.c" for path in paths}
+
+
 def spa_code(sdcc, build, first_code):
     """spa's decompiled C (tools/extract_spa_objects.py --all into build/spa_c), its functions in the code banks from
     first_code, packed by the bytes of each function (build/spa_code_sizes.txt): measured after it is compiled, and
@@ -117,8 +131,9 @@ def spa_code(sdcc, build, first_code):
         run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing])
         code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
                                     first_code))
+        copies = widened([path for _, path in code_banks], spa_include, "spa_c")
         run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", "--codeseg", f"BANK{number}", *spa_include,
-                  "-o", build / f"{path.stem}.rel", path] for number, path in code_banks])
+                  "-o", build / f"{path.stem}.rel", copies[path]] for number, path in code_banks])
         objects = [path for _, path in code_banks if path.stem.startswith("spa_objects_")]
         sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
         over = [(name, size) for name, size in areas if size > BANK_SIZE]
@@ -174,18 +189,22 @@ def build_spa_test(args, sdcc, kit):
     include = ["-I", HERE / "src", "-I", HERE / "src" / "spa_test", "-I", generated, "-I", SPA_RUNTIME / "include",
                "-I", kit / "SMSlib" / "src"]
     runtime_include = ["-D__attribute__(x)=", "-I", HERE / "src" / "hosted", "-I", SPA_RUNTIME / "include"]
-    fixed = [HERE / "src" / "spa_test" / "main.c", HERE / "src" / "spa_test" / "board.c", HERE / "src" / "layer.c",
+    fixed = [HERE / "src" / "spa_test" / "main.c", HERE / "src" / "spa_test" / "board.c",
+             HERE / "src" / "spa_test" / "flash.c", HERE / "src" / "layer.c",
              HERE / "src" / "tlcs900.c", generated / "spa_test_data.c", generated / "spa_rom_map.c"]
     hosted = HERE / "src" / "hosted" / "hosted.c"          # (with the runtime's headers, as the runtime's files)
     data_banks = sorted((int(re.fullmatch(r"\w+_bank(\d+)", path.stem).group(1)), path)
                         for path in generated.glob("*.c") if re.fullmatch(r"\w+_bank\d+", path.stem))
-    run_all([[*sdcc_c, *include, "-o", build / f"{path.stem}.rel", path] for path in fixed]
-            + [[*sdcc_c, *SPA_INCLUDE, "-o", build / "spa_table.rel", SPA_C / "spa_table.c"]]
+    copies = (widened([SPA_C / "spa_table.c"], SPA_INCLUDE, "spa_table")
+              | widened([path for path in fixed if path.stem in WIDENED_PORT], include, "port")
+              | widened([path for _, path in runtime_banks], runtime_include, "spa_rt"))
+    run_all([[*sdcc_c, *include, "-o", build / f"{path.stem}.rel", copies.get(path, path)] for path in fixed]
+            + [[*sdcc_c, *SPA_INCLUDE, "-o", build / "spa_table.rel", copies[SPA_C / "spa_table.c"]]]
             + [[*sdcc_c, *runtime_include, "-o", build / "hosted.rel", hosted]]
             + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"{path.stem}.rel", path]
                for number, path in data_banks]
-            + [[*sdcc_c, "--codeseg", f"BANK{number}", *runtime_include, "-o", build / f"{path.stem}.rel", path]
-               for number, path in runtime_banks])
+            + [[*sdcc_c, "--codeseg", f"BANK{number}", *runtime_include, "-o", build / f"{path.stem}.rel",
+                copies[path]] for number, path in runtime_banks])
     rom = HERE / "build" / "spa-test.gg"
     run([sdcc / "sdcc", "-o", build / "spa-test.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x8000:X}" for number, _ in data_banks],
@@ -285,8 +304,10 @@ def main():
                    for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                    if re.fullmatch(r"(?:\w+_)?bank\d+", path.stem))
     sdcc_c = [sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11"]
-    run_all([[*sdcc_c, *(SPA_INCLUDE if path.parent == SPA_C else include), "-o", build / f"{path.stem}.rel", path]
-             for path in sources]
+    copies = (widened([SPA_C / "spa_table.c"], SPA_INCLUDE, "spa_table")
+              | widened([path for path in sources if path.stem in WIDENED_PORT], include, "port"))
+    run_all([[*sdcc_c, *(SPA_INCLUDE if path.parent == SPA_C else include), "-o", build / f"{path.stem}.rel",
+              copies.get(path, path)] for path in sources]
             + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"bank{number}.rel", path]
                for number, path in banks]
             + [[*sdcc_c, "--codeseg", f"BANK{port_bank}", *include, "-o", build / f"{path.stem}.rel", path]

@@ -11,6 +11,7 @@ frame not the same, the cartridge's RAM is compared with that frame's dumps (bui
     py tools/check_spa_test.py [--frames 400000] [--show 40]
 """
 import argparse
+import re
 import struct
 import subprocess
 import sys
@@ -29,9 +30,22 @@ REASONS = {0: "still running", 1: "call_code: no routine at the address", 2: "ca
            7: "unreachable", 8: "the console's power off", 9: "a ROM struct larger than data_copy's buffers",
            10: "a read of the BIOS's space where table.c has no table", 11: "an interrupt's vector with no function",
            12: "a control register the runtime does not have", 13: "the sound CPU's program left its path",
-           14: "a copy of code outside the work RAM", 0x80: "passed", 0x81: "a frame not the same as spa's"}
+           14: "a copy of code outside the work RAM", 15: "a flash write or erase outside the save the board keeps",
+           0x80: "passed", 0x81: "a frame not the same as spa's"}
 SUMS = ("main_ram", "sound_ram", "k2ge", "io")
 STACK = range(0x6B4C, 0x6C00)                # spa's stack, which spa's checks skip too
+
+
+def data_end():
+    """the end of the Game Gear RAM's variables (the link map's areas at C000 and after): the stack must stay above"""
+    end = 0xC000
+    for line in MAP.read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if len(words) >= 3 and words[0].startswith("_") and len(words[1]) == 8 and len(words[2]) == 8:
+            start, size = int(words[1], 16), int(words[2], 16)
+            if 0xC000 <= start < 0xE000:
+                end = max(end, start + size)
+    return end
 
 
 def symbols(names):
@@ -65,8 +79,14 @@ def main():
     command = ["node", HERE / "tools" / "ggrun.mjs", ROM, "--frames", str(args.frames),
                "--stop-when", f"{where['spa_stopped']:04X}", "--cart-ram", cart, "--ram", ram]
     print(" ".join(str(part) for part in command), flush=True)
-    if subprocess.run([str(part) for part in command]).returncode:
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
+    print(result.stdout + result.stderr, end="", flush=True)
+    if result.returncode:
         sys.exit("ggrun failed")
+    # the stack, which grows down to the variables (flash.c's kept save the last of them): a warning near them
+    lowest = re.search(r"the stack down to ([0-9A-F]+)", result.stdout)
+    if lowest and int(lowest.group(1), 16) < data_end() + 0x40:
+        print(f"WARNING: the stack went down to {lowest.group(1)}, the variables end at {data_end():04X}")
     system = ram.read_bytes()
 
     def at(name, size):

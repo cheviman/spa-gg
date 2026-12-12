@@ -78,4 +78,5 @@ its own (Sebas, 11-12-2026: "lo anotás y en otra sesión se arregla").
     everything else is the same). `x8 << 8`, `a16 + b16` and `a16 - b16` into a 32-bit variable are the same
     kind. SDCC warns only for constant expressions (warning 165). Literals written with their width (`0xFF00ul`,
     or `(uint32_t)`) and operands below 32 bits cast where the result is wider would make the C mean the same
-    on any int. spa-gg needs a pass with the C's types for it (every int-typed operation made 32 bits).
+    on any int. spa-gg does it with the C's types (tools/widen_int.py, libclang: 37,934 operations of spa's C and
+    1,836 of the runtime made 32 bits); a decompiler that wrote the widths would make the pass unneeded.

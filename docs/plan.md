@@ -336,6 +336,19 @@ enemies, lampposts, the signpost.
   And machine.h's NGP_FRAME_CLOCKS, 515u * 199u, is 36949 in SDCC's 16-bit unsigned (warning 165): the console's
   VBLANK came at its first step. console.c's FRAME is rewritten as a 64-bit product, and the build stops on
   warning 165 (docs/spa_decomp_notes.md, note 13).
+  spa's C counts on a 32-bit int everywhere (note 15: `~0xFF00u`, `(uint16_t)period * 0x3E8u`): tools/widen_int.py
+  preprocesses each file with SDCC and reads it with libclang as the PC does (32-bit Windows: int 32 bits, SDCC's
+  stdint short / long / long long), and casts the operands of every operation typed int or unsigned int to int32_t
+  or uint32_t; build.py compiles spa's C, its table, the runtime and tlcs900.c from those copies (37,934 operations
+  in spa's C, 1,836 in the runtime; the code 1,064 KB in 70 banks, about the same). The threaded run is byte for
+  byte the one-thread one (6 s against 23). TO IMPROVE: an operation whose result is cut to 16 bits at once (an
+  assignment to a uint16_t) needs no cast. With it frames 455-457 are spa's to the byte.
+  The flash's save (frame 458 on: the game writes SaveBlock1 3F8000 and SaveBlock2 3FA000, 3 KB each): the test
+  board has MAME's flash commands as spa's runtime has them (src/spa_test/flash.c, drafted by the local worker) and
+  keeps the parts of the save area spa's dumps show written (make_spa_test.py: SPA_TEST_SAVE_KEPT, 6 KB in the Game
+  Gear's RAM, the stack above them; check_spa_test.py warns when the stack nears them); a write elsewhere stops the
+  run. The layer reads the cartridge through the board's flash, and a ROM struct larger than data_copy's copies
+  (SaveBlock) is read by its fields (tools/extract_spa_objects.py, large_structs).
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).

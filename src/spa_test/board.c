@@ -537,6 +537,7 @@ void spa_test_start(void)
 	static const ngp_console_host host = { K2GE, NULL, pass, cpu_line, sound_until, frame_end };
 	static ngp_k2ge_window window;        /* (only the picture's: none is drawn) */
 
+	flash_start();
 	memcpy(&chip, &spa_test_chip, sizeof(chip));
 	chip.host = &chip_host;
 	memcpy(io, spa_test_io, sizeof(io));

@@ -67,6 +67,60 @@ def program_header():
             for line in (SPA / "build/decompiled/program.h").read_text(encoding="utf-8", errors="replace").splitlines()]
 
 
+# a ROM struct's macro (#define NAME(address) ((const struct X *)data_at(address)), or program_header's data_copy
+# form of it) and its fields
+STRUCT_MACRO = re.compile(r"^#define (\w+)\(address\) \(\(const struct (\w+) \*\)"
+                          r"(data_at\(address\)|data_copy\(address, sizeof\(struct \w+\)\))\)$")
+FIELD = re.compile(r"^\s+(u?int(8|16|32)_t) (\w+)(\[(0x[0-9A-Fa-f]+|\d+)\])?;")
+
+
+def struct_sizes(lines):
+    """the size of each struct of program.h whose fields are all stdint values or arrays of them, and its fields'
+    type and bits: {struct: (size, {field: (type, bits)})}"""
+    structs, name = {}, None
+    for line in lines:
+        if match := re.match(r"^struct (\w+)$", line):
+            name, size, fields = match.group(1), 0, {}
+        elif name and line.startswith("};"):
+            structs[name] = (size, fields)
+            name = None
+        elif name and (match := FIELD.match(line)):
+            kind, bits, field, _, count = match.groups()
+            fields[field] = (kind, int(bits))
+            size += int(bits) // 8 * (int(count, 0) if count else 1)
+        elif name and line.strip() not in ("{", ""):
+            name = None                                      # a field of another kind: not measured
+    return structs
+
+
+def large_structs(lines, texts):
+    """a ROM struct larger than data_copy's copies (COPY_SIZE: SaveBlock, 3,040 bytes, spa's save) read by field
+    instead: NAME(expr)->Field as data8/16/32 at expr + offsetof(struct X, Field) (docs/spa_decomp_notes.md, 8);
+    stops at any other use of it. The texts changed in place"""
+    structs = struct_sizes(lines)
+    large = {match.group(1): match.group(2) for line in lines if (match := STRUCT_MACRO.match(line))
+             and structs.get(match.group(2), (0,))[0] > COPY_SIZE}
+    if not large:
+        return
+    use = re.compile(r"\b(" + "|".join(large) + r")\(")
+    for text in texts:
+        for index, line in enumerate(text):
+            while match := use.search(line):
+                depth, at = 1, match.end()
+                while depth:                                 # the argument, to its closing parenthesis
+                    depth += {"(": 1, ")": -1}.get(line[at], 0)
+                    at += 1
+                field = re.match(r"->(\w+)", line[at:])
+                kind_bits = field and structs[large[match.group(1)]][1].get(field.group(1))
+                if not kind_bits:
+                    raise SystemExit(f"{match.group(1)} used other than by a field of its: {line.strip()}")
+                kind, bits = kind_bits
+                address = line[match.end():at - 1]
+                line = (line[:match.start()] + f"(({kind})data{bits}(({address}) + "
+                        f"offsetof(struct {large[match.group(1)]}, {field.group(1)})))" + line[at + field.end():])
+            text[index] = line
+
+
 def table_indexes(header, texts):
     """stops when the C indexes a table read as a copy (named_table) other than by a number inside the copy"""
     sizes = {match.group(1): int(match.group(3)) // 8 for line in header if (match := TABLE_ARRAY.match(line))}
@@ -231,6 +285,7 @@ def main():
     for old in sorted(out.glob("spa_objects_*.c")):
         old.unlink()
     header = program_header()
+    large_structs(header, texts)
     table_indexes(header, texts)
     (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"

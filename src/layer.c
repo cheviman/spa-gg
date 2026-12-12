@@ -55,6 +55,23 @@ static uint8_t rom8(uint32_t address)
 	return value;
 }
 
+/* the ROM's byte at an offset of the cartridge's space (the board's flash takes the ROM from here) */
+uint8_t gg_cartridge_rom8(uint32_t offset)
+{
+	return rom8(0x200000UL + offset);
+}
+
+/* the cartridge's byte as spa's program reads it: the board's flash first (its ID bytes, the save it keeps), then
+   the ROM */
+static uint8_t cartridge8(uint32_t address)
+{
+	uint8_t byte;
+
+	if (board_flash_read(address - 0x200000UL, &byte))
+		return byte;
+	return rom8(address);
+}
+
 void gg_rom_copy(uint8_t bank, uint16_t offset, void *to, uint16_t size)
 {
 	SMS_disableSRAM();
@@ -81,9 +98,9 @@ static uint8_t bios8(uint32_t address)
 static uint8_t read_far(uint32_t address)
 {
 	if (address - 0x200000UL < 0x200000UL)
-		return rom8(address);
+		return cartridge8(address);
 	if (address - 0x800000UL < 0x200000UL)
-		return rom8(address - 0x600000UL);
+		return cartridge8(address - 0x600000UL);
 	if (address >= 0xFF0000UL)
 		return bios8(address);
 	return board_read8(address);
@@ -110,6 +127,7 @@ uint32_t data32(uint32_t address)
    elsewhere (to come): reading it stops */
 #define COPIES 4
 #define COPY_SIZE 34
+#define SAVE_AREA 0x3F8000UL                    /* the flash's save area, the board's: read a byte at a time */
 const void *data_copy(uint32_t address, uint16_t size)
 {
 	static uint8_t copies[COPIES][COPY_SIZE];
@@ -120,7 +138,7 @@ const void *data_copy(uint32_t address, uint16_t size)
 
 	if (size > COPY_SIZE)
 		spa_stop(SPA_STOP_COPY_SIZE, address);
-	if (offset + size <= 0x4000)            /* in one bank: paged once */
+	if (offset + size <= 0x4000 && address + size <= SAVE_AREA)   /* in one bank, before the save: paged once */
 	{
 		SMS_disableSRAM();
 		SMS_mapROMBank(spa_bank_gg[(uint8_t)(address >> 14) - 0x80]);
@@ -129,7 +147,7 @@ const void *data_copy(uint32_t address, uint16_t size)
 	}
 	else
 		for (i = 0; i < size; i++)
-			copy[i] = rom8(address + i);
+			copy[i] = cartridge8(address + i);
 	return copy;
 }
 
@@ -150,7 +168,7 @@ uint32_t ngp_read8(uint32_t address)
 	return read_far(address);
 }
 
-/* a write to spa's ROM (its flash's commands, to come) is lost */
+/* a write to spa's ROM is a command of its flash, the board's */
 void ngp_write8(uint32_t address, uint32_t data)
 {
 	address &= 0xFFFFFFUL;
@@ -158,6 +176,8 @@ void ngp_write8(uint32_t address, uint32_t data)
 		SLOT2[(uint16_t)address - 0x4000] = (uint8_t)data;
 	else if (address < 0x200000UL)
 		board_write8(address, (uint8_t)data);
+	else if (address < 0x400000UL)
+		board_flash_write(address - 0x200000UL, (uint8_t)data);
 }
 
 uint32_t ngp_read16(uint32_t address)

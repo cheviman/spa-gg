@@ -80,3 +80,17 @@ void ngp_swi(unsigned number, uint32_t next)
 	(void)number;
 	(void)next;
 }
+
+/* the flash: the ROM as it is, its commands lost (the save, to come) */
+uint8_t board_flash_read(uint32_t offset, uint8_t *byte)
+{
+	(void)offset;
+	(void)byte;
+	return 0;
+}
+
+void board_flash_write(uint32_t offset, uint8_t data)
+{
+	(void)offset;
+	(void)data;
+}

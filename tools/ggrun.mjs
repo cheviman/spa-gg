@@ -116,7 +116,9 @@ const origStep = emu.cpu.step.bind(emu.cpu);
 const traceLines = [];
 let traceFrame = 0;
 let instructionPc = 0;
+let lowestSp = 0x10000;              // the deepest the stack went, printed at the end
 emu.cpu.step = function() {
+  if (emu.cpu.SP < lowestSp && emu.cpu.SP >= 0xC000) lowestSp = emu.cpu.SP;
   if (tracePcs && tracePcs.has(emu.cpu.PC)) traceLines.push(`${traceFrame} ${emu.vdp.line} ${emu.cpu.PC.toString(16).toUpperCase()}`);
   const pc = emu.cpu.PC;
   instructionPc = pc;
@@ -372,7 +374,8 @@ while (frameCount < maxRunFrame) {
 
 // ── End summary ───────────────────────────────────────────────────────────────
 const elapsed = (performance.now() - startTime) / 1000;
-console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}`);
+console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}, `
+  + `the stack down to ${lowestSp.toString(16).toUpperCase()}`);
 
 if (cartRamFile) fs.writeFileSync(cartRamFile, Buffer.from(emu.bus.cartRam));
 if (ramFile) fs.writeFileSync(ramFile, Buffer.from(Array.from({ length: 0x2000 }, (_, i) => emu.bus.rb(0xC000 + i))));
