@@ -29,17 +29,7 @@
 
 /* ---- the work RAM ---- */
 
-/* spa's work RAM: the byte at spa's address in the cartridge's RAM (paged in while spa's C runs). An address
-   outside it gives a scratch byte, as spa's runtime's ngp_ram_outside */
-uint8_t *ram_at(uint32_t address)
-{
-	static uint8_t outside;
-
-	if (address - 0x4000UL < 0x4000UL)
-		return SLOT2 + ((uint16_t)address - 0x4000);
-	outside = 0;
-	return &outside;
-}
+/* spa's work RAM is ngp/game.h's ram_at, a macro */
 
 /* ---- the ROM ---- */
 
@@ -62,11 +52,14 @@ uint8_t gg_cartridge_rom8(uint32_t offset)
 }
 
 /* the cartridge's byte as spa's program reads it: the board's flash first (its ID bytes, the save it keeps), then
-   the ROM */
+   the ROM; with the flash reading, nothing before the save area is the flash's */
+#define SAVE_AREA 0x3F8000UL                    /* the flash's save area, the board's */
 static uint8_t cartridge8(uint32_t address)
 {
 	uint8_t byte;
 
+	if (address < SAVE_AREA && board_flash_reading)
+		return rom8(address);
 	if (board_flash_read(address - 0x200000UL, &byte))
 		return byte;
 	return rom8(address);
@@ -106,6 +99,20 @@ static uint8_t read_far(uint32_t address)
 	return board_read8(address);
 }
 
+/* 'size' bytes of spa's ROM before the save area, in one of its banks, the flash reading: the bank paged in once
+   (1 if so, the bytes at 'to') */
+static uint8_t rom_span(uint32_t address, uint8_t size, void *to)
+{
+	if (address - 0x200000UL >= SAVE_AREA - 0x200000UL || ((uint16_t)address & 0x3FFF) > 0x4000 - size
+	    || !board_flash_reading)
+		return 0;
+	SMS_disableSRAM();
+	SMS_mapROMBank(spa_bank_gg[(uint8_t)(address >> 14) - 0x80]);
+	memcpy(to, SLOT2 + ((uint16_t)address & 0x3FFF), size);
+	SMS_enableSRAMBank(WORK_RAM_BANK);
+	return 1;
+}
+
 uint32_t data8(uint32_t address)
 {
 	return read_far(address & 0xFFFFFFUL);
@@ -113,11 +120,19 @@ uint32_t data8(uint32_t address)
 
 uint32_t data16(uint32_t address)
 {
+	uint16_t value;
+
+	if (rom_span(address & 0xFFFFFFUL, 2, &value))
+		return value;
 	return data8(address) | (uint16_t)data8(address + 1) << 8;
 }
 
 uint32_t data32(uint32_t address)
 {
+	uint32_t value;
+
+	if (rom_span(address & 0xFFFFFFUL, 4, &value))
+		return value;
 	return data16(address) | data16(address + 2) << 16;
 }
 
@@ -127,7 +142,6 @@ uint32_t data32(uint32_t address)
    elsewhere (to come): reading it stops */
 #define COPIES 4
 #define COPY_SIZE 34
-#define SAVE_AREA 0x3F8000UL                    /* the flash's save area, the board's: read a byte at a time */
 const void *data_copy(uint32_t address, uint16_t size)
 {
 	static uint8_t copies[COPIES][COPY_SIZE];
@@ -138,7 +152,7 @@ const void *data_copy(uint32_t address, uint16_t size)
 
 	if (size > COPY_SIZE)
 		spa_stop(SPA_STOP_COPY_SIZE, address);
-	if (offset + size <= 0x4000 && address + size <= SAVE_AREA)   /* in one bank, before the save: paged once */
+	if (offset + size <= 0x4000 && address + size <= SAVE_AREA && board_flash_reading)   /* paged once */
 	{
 		SMS_disableSRAM();
 		SMS_mapROMBank(spa_bank_gg[(uint8_t)(address >> 14) - 0x80]);

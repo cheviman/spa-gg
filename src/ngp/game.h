@@ -25,8 +25,15 @@
 
 /* ---- spa's memories by address ---- */
 
-/* spa's work RAM: the byte of spa's address in the cartridge's RAM, paged in slot 2 while spa's C runs (layer.c) */
-uint8_t *ram_at(uint32_t address);
+/* spa's work RAM: the byte of spa's address in the cartridge's RAM, paged in slot 2 while spa's C runs (layer.c):
+   spa's 004000-007FFF at + 4000h. A macro, with no test, as every access of spa's C to its RAM goes through it (plan
+   stage 5: as a call it was 15% of the game's time; in line with a test SDCC took 20 minutes over one file): an
+   address outside the RAM falls on its 16 KB by its low 14 bits (spa's runtime gives a scratch byte; the test ROM
+   checks that frames 455-700 never do it). The RAM is an array at 8000h (__at), not a number made a pointer: SDCC
+   4.5 fails inside (validateLink, validateOpType) on a constant address cast to a pointer of another width, and
+   with the array a constant address is one load (ld (_spa_ram + n)) */
+static __at(0x8000) uint8_t spa_ram[0x4000];
+#define ram_at(address) (&spa_ram[(uint16_t)(address) & 0x3FFFu])
 /* spa's ROM: a read pages its bank in slot 2 and the work RAM back after it (layer.c). A struct read by address is
    a copy in the system's RAM (program.h's macros, rewritten by tools/extract_spa_objects.py), as no pointer into
    the ROM can outlive the read */

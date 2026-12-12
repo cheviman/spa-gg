@@ -374,6 +374,17 @@ enemies, lampposts, the signpost.
   VBlank's copy of the sprites and palettes to the K2GE's RAM (CopySprites 4.9, CopySprToVDP 3.8, ApplyPalettes 2.7,
   RefreshPalettes 1.7, LoadPaletteLine 1.4), 32-bit products 5%. Without the layer's cost a pass would still be
   about 2 M cycles, 18 times a step: the layer first, then spa's hot functions by the hand ports.
+  The layer's RAM and ROM (12-12-2026): ram_at is an index into an array at 8000h (__at), with no call and no test
+  (an address outside spa's RAM falls on it by its low 14 bits; in line with a test SDCC took 20 minutes over one
+  file, and a number cast to a pointer made it fail inside); 489 fields of ROM structs are read by themselves
+  (extract_spa_objects.py's struct_fields) instead of copying the struct; data16/32 page the bank once, and the
+  cartridge's reads skip the board's flash while it reads as the ROM (board_flash_reading). The test ROM still
+  passes 455-700 to the byte (680 s in ggrun against 905). The game: 9 -> 11 passes in 900 frames. Left: writing
+  the K2GE about 45% (spa's VBlank's ApplyWindow, CopySprToVDP, RefreshScroll, ApplyPalettes, CopyReqTileMaps,
+  DoMapQueue and Gbl_SegaScreen's CopySprites, RefreshPalettes, UpdateLvlMap, through ngp_write -> board_write8,
+  bytes the Game Gear does not use), the ROM's reads and 32-bit products about 25%, spa's own logic about 28%: even
+  with none of the first two a pass would be about 11 times a step. (GGRUN_PC_CYCLES credits a static function to
+  the global before it.)
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).

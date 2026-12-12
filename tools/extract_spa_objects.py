@@ -76,7 +76,7 @@ FIELD = re.compile(r"^\s+(u?int(8|16|32)_t) (\w+)(\[(0x[0-9A-Fa-f]+|\d+)\])?;")
 
 def struct_sizes(lines):
     """the size of each struct of program.h whose fields are all stdint values or arrays of them, and its fields'
-    type and bits: {struct: (size, {field: (type, bits)})}"""
+    type and bits (None for an array, which is not read as one value): {struct: (size, {field: (type, bits)})}"""
     structs, name = {}, None
     for line in lines:
         if match := re.match(r"^struct (\w+)$", line):
@@ -86,39 +86,54 @@ def struct_sizes(lines):
             name = None
         elif name and (match := FIELD.match(line)):
             kind, bits, field, _, count = match.groups()
-            fields[field] = (kind, int(bits))
+            fields[field] = None if count else (kind, int(bits))
             size += int(bits) // 8 * (int(count, 0) if count else 1)
         elif name and line.strip() not in ("{", ""):
             name = None                                      # a field of another kind: not measured
     return structs
 
 
-def large_structs(lines, texts):
-    """a ROM struct larger than data_copy's copies (COPY_SIZE: SaveBlock, 3,040 bytes, spa's save) read by field
-    instead: NAME(expr)->Field as data8/16/32 at expr + offsetof(struct X, Field) (docs/spa_decomp_notes.md, 8);
-    stops at any other use of it. The texts changed in place"""
+def struct_fields(lines, texts):
+    """a field of a ROM struct read by itself: NAME(expr)->Field, Field one value, as data8/16/32 at expr +
+    offsetof(struct X, Field), which pages the ROM's bank once, where the macro's copy (layer.c's data_copy) copied
+    the whole struct for it (plan stage 5: the copies were 15% of spa's game's time). Any other use (an array field,
+    the struct as a whole) keeps the copy, but for a struct larger than the copies (COPY_SIZE: SaveBlock, 3,040
+    bytes, spa's save), where it stops (docs/spa_decomp_notes.md, 8). Structs with a field of another kind (a union,
+    a struct) are not measured and keep their copies. The texts changed in place; gives the fields so read"""
     structs = struct_sizes(lines)
-    large = {match.group(1): match.group(2) for line in lines if (match := STRUCT_MACRO.match(line))
-             and structs.get(match.group(2), (0,))[0] > COPY_SIZE}
-    if not large:
-        return
-    use = re.compile(r"\b(" + "|".join(large) + r")\(")
+    macros = {match.group(1): match.group(2) for line in lines if (match := STRUCT_MACRO.match(line))
+              and match.group(2) in structs}
+    if not macros:
+        return 0
+    use = re.compile(r"\b(" + "|".join(macros) + r")\(")
+    count = 0
     for text in texts:
         for index, line in enumerate(text):
-            while match := use.search(line):
+            start = 0
+            while match := use.search(line, start):
                 depth, at = 1, match.end()
                 while depth:                                 # the argument, to its closing parenthesis
                     depth += {"(": 1, ")": -1}.get(line[at], 0)
                     at += 1
+                name = macros[match.group(1)]
                 field = re.match(r"->(\w+)", line[at:])
-                kind_bits = field and structs[large[match.group(1)]][1].get(field.group(1))
+                kind_bits = field and structs[name][1].get(field.group(1))
+                # the field's address taken (&, or ngp/game.h's AS/AT parts of a variable): it stays the copy's
+                if kind_bits and re.search(r"(&|\bA[ST](8|16|32)\()\s*$", line[:match.start()]):
+                    kind_bits = None if structs[name][0] <= COPY_SIZE else kind_bits
                 if not kind_bits:
-                    raise SystemExit(f"{match.group(1)} used other than by a field of its: {line.strip()}")
+                    if structs[name][0] > COPY_SIZE:
+                        raise SystemExit(f"{match.group(1)} used other than by a field of its: {line.strip()}")
+                    start = match.end()                       # (this use keeps the copy)
+                    continue
                 kind, bits = kind_bits
                 address = line[match.end():at - 1]
-                line = (line[:match.start()] + f"(({kind})data{bits}(({address}) + "
-                        f"offsetof(struct {large[match.group(1)]}, {field.group(1)})))" + line[at + field.end():])
+                read = f"(({kind})data{bits}(({address}) + offsetof(struct {name}, {field.group(1)})))"
+                line = line[:match.start()] + read + line[at + field.end():]
+                start = match.start()                         # (a use inside the address is read next)
+                count += 1
             text[index] = line
+    return count
 
 
 def table_indexes(header, texts):
@@ -285,7 +300,7 @@ def main():
     for old in sorted(out.glob("spa_objects_*.c")):
         old.unlink()
     header = program_header()
-    large_structs(header, texts)
+    fields = struct_fields(header, texts)
     table_indexes(header, texts)
     (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"
@@ -310,7 +325,8 @@ def main():
         packs = packs_of(chosen, texts, args.lines, lambda name, text: len(text))
     for number, (names, pack) in enumerate(packs, 1):
         write_pack(out, number, names, pack)
-    print(f"{out}: {len(chosen)} routines in {len(packs)} files, {len(missing)} names not in the C")
+    print(f"{out}: {len(chosen)} routines in {len(packs)} files, {len(missing)} names not in the C, "
+          f"{fields} fields of ROM structs read by themselves")
 
 
 if __name__ == "__main__":

@@ -36,6 +36,9 @@ static const struct { uint32_t first; uint16_t size; } kept_parts[SPA_TEST_SAVE_
 /* The kept parts one after the other, all 0xFF until flash_start */
 static uint8_t kept[SPA_TEST_SAVE_BYTES];
 
+/* Whether the chip reads as the ROM outside the save area (board.h): in its reading state, the ID bytes put back */
+uint8_t board_flash_reading = 1;
+
 /* The chip's state, command, ID bytes, and whether flash_start has run */
 static uint8_t state;
 static uint8_t command;
@@ -273,6 +276,7 @@ static void flash_write(uint32_t o, uint8_t data)
 			id_data[i] = org_data[i];
 		command = 0;
 	}
+	board_flash_reading = state == NGP_FLASH_READ;
 }
 
 /* Fills kept[] with 0xFF, reads the ID bytes from the ROM, and puts the chip in reading (spa_test_start) */

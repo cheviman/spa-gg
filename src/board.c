@@ -151,6 +151,8 @@ void ngp_swi(unsigned number, uint32_t next)
 }
 
 /* the flash: the ROM as it is, its commands lost (the save, to come) */
+uint8_t board_flash_reading = 1;
+
 uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked
 {
 	(void)offset;

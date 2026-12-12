@@ -34,6 +34,8 @@ void play_frame(void);
    the board has it, 0 for the ROM's byte. A write is the flash's command (MAME's flash_w). Banked: the test board's
    flash (src/spa_test/flash.c) has a code bank of its own, the fixed code has no room for it */
 uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked;
+extern uint8_t board_flash_reading;     /* 1 while the flash reads as the ROM but in the save area (layer.c reads
+                                           the ROM straight then) */
 void board_flash_write(uint32_t offset, uint8_t data) __banked;
 
 /* Why spa's C stopped (spa_stop): the run ends there, the screen's border red, the reason and the address in

@@ -30,7 +30,7 @@ import clang.cindex as ci
 
 SDCC = Path("D:/vs-cheviman/tools/sdcc/bin")
 CLANG_ARGS = ["-x", "c", "-std=c11", "--target=i686-pc-windows-msvc", "-D__banked=", "-D__naked=",
-              "-D__critical=", "-D__z88dk_fastcall=", "-D__preserves_regs(...)=", "-ferror-limit=0", "-Wno-everything"]
+              "-D__critical=", "-D__z88dk_fastcall=", "-D__preserves_regs(...)=", "-D__at(x)=", "-ferror-limit=0", "-Wno-everything"]
 NARROW = {ci.TypeKind.INT: "int32_t", ci.TypeKind.UINT: "uint32_t"}
 ARITHMETIC = {"+", "-", "*", "/", "%", "&", "|", "^"}
 SHIFTS = {"<<", ">>"}
