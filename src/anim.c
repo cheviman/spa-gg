@@ -115,7 +115,7 @@ static void add_sprite_plr(uint32_t command)
 /* ---- the scripts ---- */
 
 /* SetAniScriptObj, SetAnimScript: the script from its start, at the speed of one count a step */
-void set_ani_script(uint32_t script)
+void set_ani_script(uint32_t script) __banked
 {
 	player.ani_script = script;
 	player.ani_speed = 0x100;
@@ -311,7 +311,7 @@ static uint16_t angled_frame(void)
 }
 
 /* DoAnimScript (one step of the player's script; 1 when it has ended) and Plr_AngledSpr, player_anim mapped */
-uint8_t do_anim_script(void)
+uint8_t do_anim_script(void) __banked
 {
 	uint8_t ended;
 
@@ -321,7 +321,7 @@ uint8_t do_anim_script(void)
 	return ended;
 }
 
-uint16_t angled_sprite(void)
+uint16_t angled_sprite(void) __banked
 {
 	uint16_t sprite;
 
@@ -333,7 +333,7 @@ uint16_t angled_sprite(void)
 
 /* DoPlrMainActSpr's sprite: the record's flips become the frame's (the word's high byte), and the frame is shown
    at the record's place in both palettes, SprPal left as PalSlot[0]; spr_flags is the record's flags before */
-void show_player_sprite(uint16_t sprite, uint8_t spr_flags)
+void show_player_sprite(uint16_t sprite, uint8_t spr_flags) __banked
 {
 	player.spr_flags = (spr_flags & 0x3F) | (uint8_t)(sprite >> 8);
 	add_player_frame((uint8_t)(sprite & 0x3FFF), player.spr_flags, player.x, player.y);

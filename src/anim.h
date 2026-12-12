@@ -4,6 +4,7 @@
 #ifndef ANIM_H
 #define ANIM_H
 
+#include "banked.h"
 #include <stdint.h>
 
 /* spa's addresses of the player's scripts the ported states set (symbols.txt); AniScript holds them as spa's does */
@@ -37,9 +38,9 @@ extern AnimDraw anim_draws[ANIM_DRAWS];
 extern uint8_t anim_draw_count;
 extern uint8_t cur_player_chr;      /* curPlayerChr (67B1): 0 Sonic; Tails is not ported yet */
 
-void set_ani_script(uint32_t script);
-uint8_t do_anim_script(void);
-uint16_t angled_sprite(void);
-void show_player_sprite(uint16_t sprite, uint8_t spr_flags);
+void set_ani_script(uint32_t script) __banked;
+uint8_t do_anim_script(void) __banked;
+uint16_t angled_sprite(void) __banked;
+void show_player_sprite(uint16_t sprite, uint8_t spr_flags) __banked;
 
 #endif

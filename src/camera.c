@@ -35,7 +35,7 @@ static int16_t follow_y(int16_t screen_y)
 /* CamFollowPlrX: screen_x and screen_y are the player's place on the screen (Plr_LockScrX's, which spa keeps in the
    record's X and Y); they move with the camera's move asked here, as spa's record does, so that the frame is drawn
    where the player will be once the camera has moved */
-void cam_follow(int16_t *screen_x, int16_t *screen_y)
+void cam_follow(int16_t *screen_x, int16_t *screen_y) __banked
 {
 	int16_t target, step, move_x, move_y, at;
 
@@ -91,7 +91,7 @@ void cam_follow(int16_t *screen_x, int16_t *screen_y)
 }
 
 /* Plr_MoveScrPosY: the look up's and down's pan, 8 to 136 (not in Sky Chase and Last Utopia) */
-void cam_move_scr_y(int16_t delta)
+void cam_move_scr_y(int16_t delta) __banked
 {
 	if (cur_level == 8 || cur_level == 0x0C)
 		return;
@@ -105,7 +105,7 @@ void cam_move_scr_y(int16_t delta)
 }
 
 /* RefreshPlaneCam for plane 2: the move asked, in 8.8, then the limits when they are on */
-void cam_refresh(void)
+void cam_refresh(void) __banked
 {
 	uint8_t frac;
 	int16_t to;
@@ -156,7 +156,7 @@ static int16_t word_at(const uint8_t *bytes, uint8_t offset)
 }
 
 /* plane2: spa's bytes from 506Ch (Plane2_PosX), player_cam: from 67A4h (PlrScrPosX) */
-void cam_load(const uint8_t *plane2, const uint8_t *player_cam)
+void cam_load(const uint8_t *plane2, const uint8_t *player_cam) __banked
 {
 	memcpy(&cam, plane2, sizeof cam);
 	cam_limit_enable = plane2[0x5088 - 0x506C];

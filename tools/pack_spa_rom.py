@@ -1,15 +1,16 @@
-"""spa's ROM the objects read, in the Game Gear's banks, at spa's addresses (src/spa_rom.c).
+"""spa's ROM in the Game Gear's banks, at spa's addresses (src/layer.c's data8/16/32 and data_copy).
 
 The objects' records hold spa's ROM addresses (their layout entry, type definition, animation script, boxes, ...)
 and read the data there; the port keeps those addresses (the layer under spa's C), so it carries the 16 KB banks of spa's
 cartridge they point into, as they are: the program's data, 390000-3FFFFF (28 banks), and the bank of the act's
-object layout (LvlObjList's entry for the act's level) and the one after it. spa_bank_gg[] gives each of spa's
+object layout (LvlObjList's entry for the act's level) and the one after it; or, with --all, the whole cartridge
+(128 banks), as spa's decompiled C, all of it, reads any of them (plan stage 5). spa_bank_gg[] gives each of spa's
 banks (its address >> 14, less 80h: the cartridge is 200000-3FFFFF) the Game Gear's bank that holds it, 0 none.
 
 Files: spa_rom_bankN.c (spa's bank, at the Game Gear's bank N), spa_rom_map.c (spa_bank_gg[], and for the PC's
 build spa_bank_data[], each bank's bytes), spa_rom_map.h (SPA_ROM_LAST_BANK).
 
-    py tools/pack_spa_rom.py --level 0 --out build/gen --first-bank N [--rom ../spa-decomp/rom/sonic.ngc]
+    py tools/pack_spa_rom.py (--level 0 | --all) --out build/gen --first-bank N [--rom ../spa-decomp/rom/sonic.ngc]
 """
 import argparse
 from pathlib import Path
@@ -23,15 +24,20 @@ LVL_OBJ_LIST = 0x39F796                     # a pointer for each level to its ob
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
-    parser.add_argument("--level", type=lambda v: int(v, 0), required=True, help="spa's level number (CurLevel)")
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--level", type=lambda v: int(v, 0), help="spa's level number (CurLevel)")
+    which.add_argument("--all", action="store_true", help="the whole cartridge, 200000-3FFFFF")
     parser.add_argument("--out", required=True)
     parser.add_argument("--first-bank", type=int, required=True)
     args = parser.parse_args()
     rom = Path(args.rom).read_bytes()
 
-    entry = LVL_OBJ_LIST - CARTRIDGE + args.level * 4
-    layout = int.from_bytes(rom[entry:entry + 4], "little")
-    banks = sorted(set(PROGRAM_DATA) | ({layout // BANK, layout // BANK + 1} if layout else set()))
+    if args.all:
+        layout, banks = None, list(range(CARTRIDGE // BANK, CARTRIDGE // BANK + 0x80))
+    else:
+        entry = LVL_OBJ_LIST - CARTRIDGE + args.level * 4
+        layout = int.from_bytes(rom[entry:entry + 4], "little")
+        banks = sorted(set(PROGRAM_DATA) | ({layout // BANK, layout // BANK + 1} if layout else set()))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("spa_rom_*.c"):         # an earlier build's, whose banks may differ
@@ -67,7 +73,7 @@ def main():
         "#ifndef __SDCC\nextern const unsigned char *const spa_bank_data[0x80];\n#endif\n#endif\n",
         encoding="utf-8", newline="\n")
     print(f"spa's banks {', '.join(f'{b:02X}' for b in banks)} -> Game Gear banks {args.first_bank} to "
-          f"{args.first_bank + len(banks) - 1}; the layout at {layout:06X}")
+          f"{args.first_bank + len(banks) - 1}" + (f"; the layout at {layout:06X}" if layout is not None else ""))
 
 
 if __name__ == "__main__":

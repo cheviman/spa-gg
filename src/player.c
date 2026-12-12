@@ -1291,7 +1291,7 @@ void walking(void)           /* Plr_Walking */
 }
 
 /* A step: the game object's SavePlrPos, then the player's state */
-void player_step(void)
+void player_step(void) __banked
 {
 	anim_draw_count = 0;                    /* the sprite list is made again each step */
 	player.prev_x = player.x;

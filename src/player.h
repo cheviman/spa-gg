@@ -4,6 +4,7 @@
 #ifndef PLAYER_H
 #define PLAYER_H
 
+#include "banked.h"
 #include <stdint.h>
 
 #ifndef __SDCC
@@ -68,6 +69,6 @@ extern uint8_t player_steps;        /* counts the steps: tools/compare_steps.py 
 extern Player player;
 extern uint8_t pad_hold, pad_press; /* spa's Joypad +0 and +1 (4D40, 4D41) */
 
-void player_step(void);
+void player_step(void) __banked;
 
 #endif

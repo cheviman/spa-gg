@@ -39,7 +39,7 @@ static uint16_t row_at[COLL_HEIGHT];
 static uint8_t cell_cache[5];
 static uint8_t cell_index;                          /* the cell's place in its block: ((top >> 3) & 3) * 4 + ((x >> 3) & 3) */
 
-void coll_start(void)
+void coll_start(void) __banked
 {
 	uint8_t row;
 
@@ -269,7 +269,7 @@ uint8_t angle_of(uint8_t which)
 #define MAP(offset) (BANK(COLL_TABLES_BANK)[offset])
 
 /* BGCollChk1: scans the floor map left from the point for a wall (a negative pixel) */
-void coll_chk1(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
+void coll_chk1(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	uint8_t dist = 0, left = reach, old, step, column, value;
 	uint16_t at;
@@ -316,7 +316,7 @@ void coll_chk1(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 }
 
 /* BGCollChk2: scans the floor map right from the point for a wall (a positive pixel) */
-void coll_chk2(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
+void coll_chk2(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	uint8_t dist = 0, left = reach, old, step, column, value;
 	uint16_t at;
@@ -363,7 +363,7 @@ void coll_chk2(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 }
 
 /* BGCollChk3: scans the wall map down from the point for a ceiling (a negative pixel) */
-void coll_chk3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
+void coll_chk3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	uint8_t dist = 0, left = reach, old, step, row, value;
 	uint16_t at;
@@ -411,7 +411,7 @@ void coll_chk3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 
 /* BGCollChk4: scans the wall map up from the point for a floor (a positive pixel); spa looks at the solid
    objects' tops first (ChkPushHbTop), which the port does not have yet */
-void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
+void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	uint8_t dist = 0, left = reach, old, step, row, value;
 	uint16_t at;
@@ -458,7 +458,7 @@ void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 }
 
 /* DoSineLookup: SineVals[angle] and SineVals[angle + 64] times the factor, the product's bits 8-23 */
-void coll_sine(uint8_t angle, int16_t factor, int16_t *cosine, int16_t *sine)
+void coll_sine(uint8_t angle, int16_t factor, int16_t *cosine, int16_t *sine) __banked
 {
 	const uint8_t *table = BANK(COLL_TABLES_BANK) + COLL_SINE + angle * 2;
 	int16_t s = (int16_t)(table[0] | (table[1] << 8));
@@ -469,7 +469,7 @@ void coll_sine(uint8_t angle, int16_t factor, int16_t *cosine, int16_t *sine)
 }
 
 /* CalcAngle: the angle (0x100 the turn) of the vector (x, y), from AtanTable */
-uint8_t coll_atan(int16_t x, int16_t y)
+uint8_t coll_atan(int16_t x, int16_t y) __banked
 {
 	uint16_t small = x < 0 ? (uint16_t)-x : (uint16_t)x, large = y < 0 ? (uint16_t)-y : (uint16_t)y, swap;
 	uint8_t angle = 0, steep = 1;

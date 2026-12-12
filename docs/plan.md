@@ -259,6 +259,33 @@ enemies, lampposts, the signpost.
   through a trampoline in bank 0 pages the callee's bank into slot 1 and back), each generated file in its own
   BANKn segment; the data stays in slot 2. What never pages out must fit in bank 0 (16 KB), and the port's own
   fixed code is 19 KB: some of it moves to banks too.
+- As it comes (Sebas: "compilar así como viene"): all of spa's decompiled C, 57 files, builds with SDCC on the
+  port's ngp/game.h with 0 errors: 923 KB of Z80 code, 110 bytes of globals. The only mechanical step:
+  tools/extract_spa_objects.py --all puts the 3,117 functions __banked into 93 files of at most 16 KB of code (code
+  banks 100-192, slot 1; the largest 14.7 KB), and writes table.c's table of code by address as a switch
+  (ngp_game_call), as SDCC's pointers cannot reach a __banked function. What the decomp could do better goes to
+  docs/spa_decomp_notes.md, fixed there in a session of its own.
+- spa's RAM (Sebas, 11-12-2026: "si se puede y no afecta rendimiento, dale", "tenelo flagueado que hay que
+  mejorarlo"): spa's work RAM is 12 KB (004000-006FFF), the Game Gear's 8 KB, the port's own 4.2 KB, and the objects
+  alone touched 8.4 KB in 2,000 frames of 1-1. So spa's RAM is the cartridge's (the Sega mapper's 32 KB: FFFC bit 3
+  puts it in slot 2): ram_at(a) is 0x8000 + (a - 0x4000), byte for byte spa's, paged in while spa's C runs. A read
+  of ROM (data8/16/32, the port's own banks) pages its bank in and the RAM back after it; a struct of spa's ROM read
+  through a pointer (program.h's 72 macros over data_at) is copied to a small buffer of the system's RAM, so that no
+  pointer to the ROM lives while spa's RAM is written.
+  **TO IMPROVE (performance):** two mapper writes (~30 cycles) on every read of ROM, and the copies; measure on the
+  ROM and cut them (keep a bank mapped across a run of reads, data in the RAM's other 16 KB) once all is in.
+- It links (12-12-2026): tools/build.py builds spa's whole C into the ROM, 0 symbols left; src/layer.c is the
+  layer (spa's memories, the bus, call_code by ngp_game_call, an object's end by longjmp) and src/tlcs900.c the
+  helpers (written by the worker, 0 differences from spa's runtime's on 2 million cases each). The banks of the 4 MB
+  ROM: the act's data (24 banks for 1-1, 31 for 4-2, the most), spa's whole ROM after it (128 banks,
+  tools/pack_spa_rom.py --all), spa's code after that (65 banks, packed by each function's bytes: build.py measures
+  them in SDCC's objects into build/spa_code_sizes.txt and packs again when a bank comes out over 16 KB; by lines it
+  was 93), 4 of table.c's code by address, then one of the port's modules that are not the frame interrupt's
+  (player, camera, collision, anim: their functions __banked, src/banked.h); 255 is src/bank255.c. For 4-2 the last
+  is about 229. The fixed code (bank 0) holds what spa's banked code calls and the frame interrupt's: 11.5 KB of 16.
+  **TO IMPROVE (banks):** spa's ROM is carried whole, its TLCS-900 code (which the C replaces) with it; carrying
+  only its data would free banks. A build takes 2 minutes now (spa's C compiled every time): compile only what
+  changed.
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).
