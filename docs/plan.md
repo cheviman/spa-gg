@@ -286,6 +286,56 @@ enemies, lampposts, the signpost.
   **TO IMPROVE (banks):** spa's ROM is carried whole, its TLCS-900 code (which the C replaces) with it; carrying
   only its data would free banks. A build takes 2 minutes now (spa's C compiled every time): compile only what
   changed.
+- What the check needs (12-12-2026, the runtime mapped by the worker: build/spatest/runtime_map*.md): spa's C is
+  run by ngpref --run-decompiled from the hand-over (MAME's core runs the BIOS up to the cartridge's entry, then
+  ngp_game_entry), and its RAM frame by frame depends on the console's model, not on the C alone: under --timing
+  frames the C takes no time, its waits (ngp_frame_wait, ngp_halt) move the time to the next event
+  (runtime/src/console.c: a line's start, an HBLANK's end, the RTC's second, the VBLANK), and the interrupts are
+  taken there, by the TMP95C061's priorities (tmp95c061.c), each handler a C function found by the BIOS's vector
+  (FFFF00 + vector). spa uses three: the VBLANK (INT4, 2000A0), the sound Z80's (INT5, 200243) and Timer0 (3A59D4,
+  counting the K2GE's HBLANKs: the raster). The sound CPU runs its own driver (decompiled too) and answers by Z80Comm
+  and INT5; the pad, the clock and the flash are read by I/O. The recordings' dumps (objects_1-1: every 2 frames
+  from frame 1) can be checked only with that model on the Game Gear's side.
+- The check's design (Sebas, 12-12-2026: "Runtime tal cual"): the test ROM runs spa's C from the hand-over with
+  spa's runtime compiled as it comes for the Game Gear: console.c (the time), tmp95c061.c (the timers, the
+  interrupts' priorities, the DMA), k2ge.c (the line events), bios.c, frames.c, sound_cpu.c with the decompiled
+  sound driver (build/decompiled_sound: SoundReset/IRQ/NMI/MainLoop, its RAM by SOUND_RAM8 over a port
+  sound/support.h); these compile with SDCC with no error but for portability (docs/spa_decomp_notes.md, 10). The
+  layer takes machine.c's place (the bus; its board struct holds 32 KB of flash and cannot fit, note 11) and
+  game.c's (ngp_frame_wait = a step: ngp_console_step, then the interrupts taken as take_interrupts/run_handler
+  do, the handler by the BIOS's vector FFFF00 + vector, table.c's BiosVectors). spa's whole space 4000-BFFF is the
+  cartridge's RAM: 4000-7FFF (work and sound RAM) bank 0, the K2GE's 16 KB bank 1. A step is NGP_FRAMES_STEP = 8
+  master clocks (a frame 102,485): slow, and exact.
+  The reference is the same C on the PC: spa-decomp's build/bin/ngpref_decompiled.exe with run_scenarios.py's
+  command (--timing frames, --runtime-board, --run-decompiled, --decompiled-sound, the copies, --z80-code), from
+  setup.nv and tests/controls/objects_1-1.txt. The BIOS hands over at time 46,506,378, frame 454:
+  --handover-state (the memories: work RAM, Z80 RAM, I/O, K2GE, the flash's writes: 32,840 bytes) and
+  --handover-run (the time 46506378, next_second 49152000, the clock, the TMP95C061's and the T6W28's members) are
+  in build/spatest/ref, with the dumps of frames 454-700 (a dump is the RAM at its frame's VBLANK, after that
+  frame's script events). The hand-over (line 156) comes after frame 454's VBLANK: dump 454 is the BIOS's, and the
+  C's first frame end is 455's. The registers ngp_game_entry takes are bios.c's boot's (xhl3 5040, xix FF23C3,
+  xiy FF23DF, xiz 6480, xssp 6C00, the rest 0).
+  Built (12-12-2026): tools/build.py --test-spa LAST writes build/spa-test.gg (3.4 MB): the hand-over's memories,
+  the frames' sums and the script's events in banks 2-4 (tools/make_spa_test.py, sums in threads), spa's ROM and
+  code as in the ROM, spa's runtime in 7 code banks after them (tools/extract_spa_runtime.py: the files as they
+  come, every function __banked, the Z80's RAM pointed at the cartridge's RAM, the K2GE's line start paged, no
+  picture drawn; the hosted stubs in src/hosted). src/board.h splits the layer's memories from the board: src/board.c
+  is the ROM's (the K2GE kept, the waits the VBlank), src/spa_test/board.c the test's (machine.c's bus and I/O,
+  game.c's interrupts, ngpsound's start of the decompiled driver, the check at each frame's end). Bank 0 holds
+  14 KB. tools/check_spa_test.py runs it on HTMLGEAR (tools/ggrun.mjs --stop-when, --cart-ram, --ram) and lists the
+  bytes not the same as spa's. A spa frame takes about 7,000 Game Gear frames (12,800 steps of the console).
+  Found on the way: spa's ROM in the Game Gear has the Z80 driver's code as zeros, as spa's assets have it (the
+  reference's C copies those zeros to the Z80's RAM; tools/pack_spa_rom.py, 1,895 bytes from records.txt and
+  z80_code.txt); and an object's end (longjmp) skips the banked calls' returns, so call_code puts slot 1's bank
+  back by hand (src/layer.c), or the object loop would go on in the bank of the routine that ended.
+  And SDCC 4.5 reads a `__banked` function's hidden result pointer (a result wider than 4 bytes: uint64_t) 3 bytes
+  off, as it does not count the banked call's bank byte and second return for it (it does for the parameters): the
+  console's time went over 53B0-53B3 of spa's RAM. The runtime's 4 such functions (ngp_console_now, _frame,
+  ngp_sound_now, _cycles) stay plain functions of their bank, and NAME_to(&result), __banked, hands their result out
+  (tools/extract_spa_runtime.py, WIDE_RESULT); spa's own C has none.
+  And machine.h's NGP_FRAME_CLOCKS, 515u * 199u, is 36949 in SDCC's 16-bit unsigned (warning 165): the console's
+  VBLANK came at its first step. console.c's FRAME is rewritten as a 64-bit product, and the build stops on
+  warning 165 (docs/spa_decomp_notes.md, note 13).
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).

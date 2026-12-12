@@ -39,12 +39,53 @@ def banked(line):
 ROM_STRUCT = re.compile(r"\(\(const struct (\w+) \*\)data_at\(address\)\)")
 
 
+# program.h's tables of spa's ROM by name, over the pointer spa's runtime sets to its copy of the assets' piece
+# (ngp_game_load_data, which the port has not): a value, (*(const T *)NAME_data), or an array, ((const T *)NAME_data)
+TABLE_VALUE = re.compile(r"^#define (\w+) \(\*\(const (u?int(8|16|32)_t) \*\)\1_data\)$")
+TABLE_ARRAY = re.compile(r"^#define (\w+) \(\(const (u?int(8|16|32)_t) \*\)\1_data\)$")
+COPY_SIZE = 34                             # layer.c's data_copy: the bytes a copy holds
+
+
+def named_table(line):
+    """a table's macro read by its address instead: a value by data8/16/32, an array as a copy of its first
+    COPY_SIZE bytes (layer.c's data_copy; table_indexes checks that no read goes past them); any other line unchanged"""
+    if match := TABLE_VALUE.match(line):
+        name, kind, bits = match.groups()
+        return f"#define {name} (({kind})data{bits}({name}_ADDRESS))"
+    if match := TABLE_ARRAY.match(line):
+        name, kind, _ = match.groups()
+        return f"#define {name} ((const {kind} *)data_copy({name}_ADDRESS, {COPY_SIZE}))"
+    return line
+
+
 def program_header():
-    """spa's build/decompiled/program.h with every function prototype __banked, and every struct of spa's ROM read
-    by address a copy (layer.c's data_copy, the struct's size): the ROM's bank is in slot 2 only while it is read,
-    the work RAM there the rest of the time, so no pointer into the ROM may outlive the read"""
-    return [ROM_STRUCT.sub(r"((const struct \1 *)data_copy(address, sizeof(struct \1)))", banked(line)) for line in
-            (SPA / "build/decompiled/program.h").read_text(encoding="utf-8", errors="replace").splitlines()]
+    """spa's build/decompiled/program.h with every function prototype __banked, every struct of spa's ROM read by
+    address a copy (layer.c's data_copy, the struct's size) and every table by name read by its address
+    (named_table): the ROM's bank is in slot 2 only while it is read, the work RAM there the rest of the time, so no
+    pointer into the ROM may outlive the read (docs/spa_decomp_notes.md, 8 and 12)"""
+    return [named_table(ROM_STRUCT.sub(r"((const struct \1 *)data_copy(address, sizeof(struct \1)))", banked(line)))
+            for line in (SPA / "build/decompiled/program.h").read_text(encoding="utf-8", errors="replace").splitlines()]
+
+
+def table_indexes(header, texts):
+    """stops when the C indexes a table read as a copy (named_table) other than by a number inside the copy"""
+    sizes = {match.group(1): int(match.group(3)) // 8 for line in header if (match := TABLE_ARRAY.match(line))}
+    if not sizes:
+        return
+    use = re.compile(r"(?<![\w(])(" + "|".join(sizes) + r")\b(\s*\[([^\]]*)\])?")
+    wrong = []
+    for text in texts:
+        for line in text:
+            for match in use.finditer(line):
+                if line[:match.start()].rstrip().endswith(("TABLE8(", "TABLE16(", "TABLE32(")) \
+                        or line.lstrip().startswith(("/*", "*")):
+                    continue
+                index = match.group(3)
+                if index is None or not re.fullmatch(r"\d+u?", index.strip()) \
+                        or (int(index.strip().rstrip("u")) + 1) * sizes[match.group(1)] > COPY_SIZE:
+                    wrong.append(line.strip())
+    if wrong:
+        sys.exit("tables read as a copy past its bytes, or not by a number: " + "; ".join(wrong[:5]))
 
 
 def comment_above(lines, header):
@@ -189,7 +230,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for old in sorted(out.glob("spa_objects_*.c")):
         old.unlink()
-    (out / "spa_program.h").write_text("\n".join(program_header()) + "\n", encoding="utf-8", newline="\n")
+    header = program_header()
+    table_indexes(header, texts)
+    (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"
                                    '#include "spa_program.h"\n', encoding="utf-8", newline="\n")
 

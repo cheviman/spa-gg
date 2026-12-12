@@ -10,7 +10,7 @@ after the act's data (tools/pack_spa_rom.py --all), its functions __banked in th
 table.c with the program's fixed code. The fixed code (bank 0, slot 0) holds what spa's banked code calls (the
 layer, the helpers, the trampolines, SDCC's library) and the frame interrupt's; the port's other modules run in a
 code bank of their own (PORT_BANKED, their functions __banked). The sources are compiled in threads, their output
-printed in order.
+printed in order. --test-spa LAST builds the test ROM build/spa-test.gg instead (build_spa_test).
 """
 import concurrent.futures
 import argparse
@@ -46,6 +46,12 @@ def run_all(commands, threads=16):
         print(" ".join(str(part) for part in command) + "\n" + result.stdout + result.stderr, end="", flush=True)
     if any(result.returncode for result in results):
         sys.exit(1)
+    # SDCC's int is 16 bits: a constant expression C written for 32 (spa's, its runtime's) can overflow, which SDCC
+    # only warns of (warning 165), and the value is wrong (machine.h's 515u * 199u was 36949)
+    overflows = [line for result in results for line in (result.stdout + result.stderr).splitlines()
+                 if "warning 165" in line]
+    if overflows:
+        sys.exit("integer overflow in a constant expression (SDCC's int is 16 bits):\n  " + "\n  ".join(overflows))
 
 
 def code_sizes(sources, rels):
@@ -95,6 +101,103 @@ def first_dump(act):
     return min(folder.glob("*_main_ram.bin"), key=lambda path: int(path.name.split("_")[0]))
 
 
+SPA_C = HERE / "build" / "spa_c"
+SPA_INCLUDE = ["-I", SPA_C, "-I", HERE / "src"]
+
+
+def spa_code(sdcc, build, first_code):
+    """spa's decompiled C (tools/extract_spa_objects.py --all into build/spa_c), its functions in the code banks from
+    first_code, packed by the bytes of each function (build/spa_code_sizes.txt): measured after it is compiled, and
+    packed again when there was no measure yet or a bank came out over 16 KB (a function grew). Returns
+    [(bank, source)]; spa_table.c is left to the fixed code"""
+    spa_c, spa_include = SPA_C, SPA_INCLUDE
+    for attempt in range(2):
+        shutil.rmtree(spa_c, ignore_errors=True)
+        packing = ["--sizes", SPA_CODE_SIZES] if SPA_CODE_SIZES.exists() else ["--lines", "850"]
+        run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing])
+        code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
+                                    first_code))
+        run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", "--codeseg", f"BANK{number}", *spa_include,
+                  "-o", build / f"{path.stem}.rel", path] for number, path in code_banks])
+        objects = [path for _, path in code_banks if path.stem.startswith("spa_objects_")]
+        sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
+        over = [(name, size) for name, size in areas if size > BANK_SIZE]
+        measured = packing[0] == "--sizes"
+        SPA_CODE_SIZES.write_text("".join(f"{name} {size}\n" for name, size in sorted(sizes.items())),
+                                  encoding="utf-8", newline="\n")
+        print(f"spa's code: {sum(size for _, size in areas):,} bytes in {len(areas)} banks, the fullest "
+              f"{max(size for _, size in areas):,}" + (f"; over 16 KB: {over}" if over else ""), flush=True)
+        if measured and not over:
+            break
+    else:
+        if over:
+            sys.exit(f"spa's code is over 16 KB in {over} after it was packed by its sizes")
+    return code_banks
+
+
+def smslib(make, kit, sdcc):
+    """devkitSMS's SMSlib_GG.lib is built with SDCC's old calling convention, which the linker refuses with 4.5's:
+    it is built again here, from a copy of its sources, with its own Makefile"""
+    library = HERE / "build" / "smslib" / "SMSlib_GG.lib"
+    if not library.exists():
+        shutil.copytree(kit / "SMSlib" / "src", library.parent, dirs_exist_ok=True)
+        run([make, "-C", library.parent, "SMSlib_GG.lib"], sdcc)
+    return library
+
+
+# the test ROM of spa's C on spa's runtime (--test-spa): its data's 3 banks, then spa's ROM, spa's code, the runtime
+SPA_TEST = HERE / "build" / "spa_test"
+SPA_TEST_REF = HERE / "build" / "spatest" / "ref"
+SPA_TEST_SCRIPT = Path("D:/vs-cheviman/spa-decomp/tests/controls/objects_1-1.txt")
+SPA_RUNTIME = HERE / "build" / "spa_rt"
+
+
+def build_spa_test(args, sdcc, kit):
+    """build/spa-test.gg: spa's decompiled C run from the BIOS's hand-over on spa's runtime as it comes, each frame
+    checked against spa's dumps to frame --test-spa (src/spa_test, tools/make_spa_test.py, tools/check_spa_test.py)"""
+    generated, build = SPA_TEST / "gen", SPA_TEST / "rel"
+    shutil.rmtree(SPA_TEST, ignore_errors=True)
+    build.mkdir(parents=True)
+    first_data = 2
+    run([sys.executable, HERE / "tools" / "make_spa_test.py", "--ref", SPA_TEST_REF, "--script", SPA_TEST_SCRIPT,
+         "--first-bank", str(first_data), "--last-frame", str(args.test_spa), "-o", generated])
+    run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
+         "--first-bank", str(first_data + 3)])
+    code_banks = spa_code(sdcc, build, first_data + 3 + SPA_ROM_BANKS)
+    # spa's runtime (tools/extract_spa_runtime.py): a code bank a file, compiled with the port's hosted headers
+    run([sys.executable, HERE / "tools" / "extract_spa_runtime.py", "-o", SPA_RUNTIME])
+    runtime_banks = list(enumerate(sorted((SPA_RUNTIME / "src").glob("*.c")), code_banks[-1][0] + 1))
+    if runtime_banks[-1][0] > LAST_CODE_BANK:
+        sys.exit(f"the test ROM's code needs banks up to {runtime_banks[-1][0]}: past {LAST_CODE_BANK}")
+    library = smslib(args.make, kit, sdcc)
+    sdcc_c = [sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11"]
+    include = ["-I", HERE / "src", "-I", HERE / "src" / "spa_test", "-I", generated, "-I", SPA_RUNTIME / "include",
+               "-I", kit / "SMSlib" / "src"]
+    runtime_include = ["-D__attribute__(x)=", "-I", HERE / "src" / "hosted", "-I", SPA_RUNTIME / "include"]
+    fixed = [HERE / "src" / "spa_test" / "main.c", HERE / "src" / "spa_test" / "board.c", HERE / "src" / "layer.c",
+             HERE / "src" / "tlcs900.c", generated / "spa_test_data.c", generated / "spa_rom_map.c"]
+    hosted = HERE / "src" / "hosted" / "hosted.c"          # (with the runtime's headers, as the runtime's files)
+    data_banks = sorted((int(re.fullmatch(r"\w+_bank(\d+)", path.stem).group(1)), path)
+                        for path in generated.glob("*.c") if re.fullmatch(r"\w+_bank\d+", path.stem))
+    run_all([[*sdcc_c, *include, "-o", build / f"{path.stem}.rel", path] for path in fixed]
+            + [[*sdcc_c, *SPA_INCLUDE, "-o", build / "spa_table.rel", SPA_C / "spa_table.c"]]
+            + [[*sdcc_c, *runtime_include, "-o", build / "hosted.rel", hosted]]
+            + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"{path.stem}.rel", path]
+               for number, path in data_banks]
+            + [[*sdcc_c, "--codeseg", f"BANK{number}", *runtime_include, "-o", build / f"{path.stem}.rel", path]
+               for number, path in runtime_banks])
+    rom = HERE / "build" / "spa-test.gg"
+    run([sdcc / "sdcc", "-o", build / "spa-test.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
+         *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x8000:X}" for number, _ in data_banks],
+         *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks + runtime_banks],
+         kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in fixed], build / "spa_table.rel",
+         build / "hosted.rel",
+         library, *[build / f"{path.stem}.rel" for _, path in data_banks + code_banks + runtime_banks]])
+    run([sdcc / "makesms", build / "spa-test.ihx", rom])
+    print(f"{rom.relative_to(HERE)}: {rom.stat().st_size:,} bytes, frames {args.test_spa} and before checked; "
+          f"the map {(build / 'spa-test.map').relative_to(HERE)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sdcc", default="D:/vs-cheviman/tools/sdcc")
@@ -114,8 +217,14 @@ def main():
     parser.add_argument("--play", metavar="DUMP", help="the RAM dump (ngpref --dump) the normal ROM starts from: "
                         "spa's player and camera there (tools/make_play.py); default the act's first dump")
     parser.add_argument("--test-dumps", default="build/ref/dumps/zone1", help="ngpref --dump's RAM of those frames")
+    parser.add_argument("--test-spa", type=int, metavar="LAST", help="the test ROM build/spa-test.gg instead: spa's "
+                        "C on spa's runtime from the hand-over, checked against spa's dumps to frame LAST "
+                        "(build_spa_test)")
     args = parser.parse_args()
     sdcc, kit = Path(args.sdcc) / "bin", Path(args.devkitsms)
+    if args.test_spa:
+        build_spa_test(args, sdcc, kit)
+        return
     build = HERE / "build" / "rom"
     build.mkdir(parents=True, exist_ok=True)
     generated = HERE / "build" / "gen"
@@ -161,51 +270,22 @@ def main():
                     if (match := re.fullmatch(r"\w+_bank(\d+)", path.stem)))
     run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
          "--first-bank", str(data_last + 1)])
-    # spa's code, packed by the bytes of each function (build/spa_code_sizes.txt): measured after it is compiled, and
-    # packed again when there was no measure yet or a bank came out over 16 KB (a function grew)
-    spa_c = HERE / "build" / "spa_c"
-    spa_include = ["-I", spa_c, "-I", HERE / "src"]
     first_code = data_last + 1 + SPA_ROM_BANKS
-    for attempt in range(2):
-        shutil.rmtree(spa_c, ignore_errors=True)
-        packing = ["--sizes", SPA_CODE_SIZES] if SPA_CODE_SIZES.exists() else ["--lines", "850"]
-        run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing])
-        code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
-                                    first_code))
-        run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", "--codeseg", f"BANK{number}", *spa_include,
-                  "-o", build / f"{path.stem}.rel", path] for number, path in code_banks])
-        objects = [path for _, path in code_banks if path.stem.startswith("spa_objects_")]
-        sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
-        over = [(name, size) for name, size in areas if size > BANK_SIZE]
-        measured = packing[0] == "--sizes"
-        SPA_CODE_SIZES.write_text("".join(f"{name} {size}\n" for name, size in sorted(sizes.items())),
-                                  encoding="utf-8", newline="\n")
-        print(f"spa's code: {sum(size for _, size in areas):,} bytes in {len(areas)} banks, the fullest "
-              f"{max(size for _, size in areas):,}" + (f"; over 16 KB: {over}" if over else ""), flush=True)
-        if measured and not over:
-            break
-    else:
-        if over:
-            sys.exit(f"spa's code is over 16 KB in {over} after it was packed by its sizes")
+    code_banks = spa_code(sdcc, build, first_code)
     port_bank = code_banks[-1][0] + 1
     if port_bank > LAST_CODE_BANK:
         sys.exit(f"the code needs banks {first_code} to {port_bank}: past {LAST_CODE_BANK}")
-    # devkitSMS's SMSlib_GG.lib is built with SDCC's old calling convention, which the linker refuses with 4.5's:
-    # it is built again here, from a copy of its sources, with its own Makefile
-    library = HERE / "build" / "smslib" / "SMSlib_GG.lib"
-    if not library.exists():
-        shutil.copytree(kit / "SMSlib" / "src", library.parent, dirs_exist_ok=True)
-        run([args.make, "-C", library.parent, "SMSlib_GG.lib"], sdcc)
+    library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED)
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
-    sources.append(spa_c / "spa_table.c")
+    sources.append(SPA_C / "spa_table.c")
     banks = sorted((int(re.fullmatch(r"(?:\w+_)?bank(\d+)", path.stem).group(1)), path)
                    for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                    if re.fullmatch(r"(?:\w+_)?bank\d+", path.stem))
     sdcc_c = [sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11"]
-    run_all([[*sdcc_c, *(spa_include if path.parent == spa_c else include), "-o", build / f"{path.stem}.rel", path]
+    run_all([[*sdcc_c, *(SPA_INCLUDE if path.parent == SPA_C else include), "-o", build / f"{path.stem}.rel", path]
              for path in sources]
             + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"bank{number}.rel", path]
                for number, path in banks]

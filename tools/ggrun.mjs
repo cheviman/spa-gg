@@ -1,7 +1,8 @@
 // ggrun.mjs — Runs the HTMLGEAR Game Gear emulator headless for debugging/testing.
 // Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K]
 //        [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE]
-//        [--htmlgear PATH]
+//        [--cart-ram FILE] [--ram FILE] [--stop-when ADDR] [--watch-cart FIRST LAST FILE]
+//        [--cart-writes FIRST LAST FILE] [--htmlgear PATH]
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -10,7 +11,7 @@ import zlib from 'node:zlib';
 // ── Argument parsing ──────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
 if (args.length === 0) {
-  console.error('Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K] [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE] [--vram F FILE] [--vdp FILE] [--trace PC,... FILE] [--htmlgear PATH]');
+  console.error('Usage: node tools/ggrun.mjs ROM [--frames N] [--script FILE] [--png-every K] [--png-dir DIR] [--cycles FILE] [--idle PC,...] [--watch FIRST LAST FILE] [--vram F FILE] [--vdp FILE] [--trace PC,... FILE] [--cart-ram FILE] [--ram FILE] [--stop-when ADDR] [--watch-cart FIRST LAST FILE] [--cart-writes FIRST LAST FILE] [--htmlgear PATH]');
   process.exit(1);
 }
 
@@ -26,6 +27,14 @@ let htmlgearPath = 'D:/vs-cheviman/htmlgear/index.html';
 let vramFrame = -1, vramFile = null;
 let vdpFile = null;
 let tracePcs = null, traceFile = null;
+let cartRamFile = null;       // --cart-ram FILE: the cartridge's 32 KB of RAM (both banks) after the last frame
+let ramFile = null;           // --ram FILE: the system's 8 KB of RAM (C000-DFFF) after the last frame
+let stopWhen = null;
+// --watch-cart FIRST LAST FILE: as --watch, the cartridge's RAM by its offset (0000-7FFF, bank 1 from 4000), whatever is paged
+let watchCartFirst = null, watchCartLast = null, watchCartStream = null;
+// --cart-writes FIRST LAST FILE: a line for each write to the cartridge's RAM at those offsets: the frame, the offset,
+// the byte, the PC of the instruction, slot 1's bank, SP and the 8 words on the stack (the returns, for the map)
+let cartWritesFirst = null, cartWritesLast = null, cartWritesStream = null;          // --stop-when ADDR: the run ends after the first frame whose byte at ADDR is not 0
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -44,6 +53,19 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--vdp') { vdpFile = args[++i]; }
   else if (a === '--trace') { tracePcs = new Set(args[++i].split(',').map(s => parseInt(s.trim(), 16))); traceFile = args[++i]; }
   else if (a === '--vram') { vramFrame = parseInt(args[++i], 10); vramFile = args[++i]; }
+  else if (a === '--cart-ram') { cartRamFile = args[++i]; }
+  else if (a === '--ram') { ramFile = args[++i]; }
+  else if (a === '--cart-writes') {
+    cartWritesFirst = parseInt(args[++i], 16);
+    cartWritesLast = parseInt(args[++i], 16);
+    cartWritesStream = fs.createWriteStream(args[++i]);
+  }
+  else if (a === '--watch-cart') {
+    watchCartFirst = parseInt(args[++i], 16);
+    watchCartLast = parseInt(args[++i], 16);
+    watchCartStream = fs.createWriteStream(args[++i]);
+  }
+  else if (a === '--stop-when') { stopWhen = parseInt(args[++i], 16); }
   else if (!romPath) { romPath = a; }
   else { console.error(`Unknown argument: ${a}`); process.exit(1); }
 }
@@ -93,14 +115,34 @@ const origStep = emu.cpu.step.bind(emu.cpu);
 // --trace PC,... FILE: a line 'frame line PC' each time the CPU starts an instruction at one of the PCs
 const traceLines = [];
 let traceFrame = 0;
+let instructionPc = 0;
 emu.cpu.step = function() {
   if (tracePcs && tracePcs.has(emu.cpu.PC)) traceLines.push(`${traceFrame} ${emu.vdp.line} ${emu.cpu.PC.toString(16).toUpperCase()}`);
   const pc = emu.cpu.PC;
+  instructionPc = pc;
   const c = origStep();
   stepCycles += c;
   if (idleSet.has(pc)) idleCycles += c;
   return c;
 };
+
+if (cartWritesStream) {
+  const hex = (v, n) => v.toString(16).toUpperCase().padStart(n, '0');
+  const write = emu.bus.wb.bind(emu.bus);
+  emu.bus.wb = (addr, val) => {
+    addr &= 0xFFFF;
+    if (addr >= 0x8000 && addr < 0xC000 && emu.bus.cartRamEnabled) {
+      const offset = emu.bus.cartRamBank * 0x4000 + addr - 0x8000;
+      if (offset >= cartWritesFirst && offset <= cartWritesLast) {
+        const sp = emu.cpu.SP;
+        const stack = Array.from({ length: 8 }, (_, i) => hex(emu.bus.rw((sp + 2 * i) & 0xFFFF), 4)).join(' ');
+        cartWritesStream.write(`${traceFrame} ${hex(offset, 4)} ${hex(val & 0xFF, 2)} PC ${hex(instructionPc, 4)} `
+          + `bank ${emu.bus.bank[1]} SP ${hex(sp, 4)} ${stack}\n`);
+      }
+    }
+    write(addr, val);
+  };
+}
 
 // ── Script parsing ────────────────────────────────────────────────────────────
 const inputMap = { up: 'up', down: 'down', left: 'left', right: 'right', a: 'b1', b: 'b2', option: 'start' };
@@ -299,6 +341,14 @@ while (frameCount < maxRunFrame) {
     watchStream.write(`${f} ${hex}\n`);
   }
 
+  if (watchCartStream) {
+    let hex = '';
+    for (let a = watchCartFirst; a <= watchCartLast; a++) {
+      hex += emu.bus.cartRam[a].toString(16).toUpperCase().padStart(2, '0');
+    }
+    watchCartStream.write(`${f} ${hex}\n`);
+  }
+
   // VRAM and the VDP's registers after frame index f (--vram F FILE): 16 KB, then 16 register bytes
   if (f === vramFrame) {
     fs.writeFileSync(vramFile, Buffer.concat([Buffer.from(emu.vdp.vram), Buffer.from(Array.from(emu.vdp.regs).slice(0, 16))]));
@@ -317,13 +367,18 @@ while (frameCount < maxRunFrame) {
   }
 
   frameCount++;
+  if (stopWhen !== null && emu.bus.rb(stopWhen) !== 0) break;
 }
 
 // ── End summary ───────────────────────────────────────────────────────────────
 const elapsed = (performance.now() - startTime) / 1000;
 console.log(`frames ${frameCount}, ${elapsed.toFixed(3)} s, PC ${emu.cpu.PC.toString(16).toUpperCase().padStart(4, '0')}`);
 
+if (cartRamFile) fs.writeFileSync(cartRamFile, Buffer.from(emu.bus.cartRam));
+if (ramFile) fs.writeFileSync(ramFile, Buffer.from(Array.from({ length: 0x2000 }, (_, i) => emu.bus.rb(0xC000 + i))));
 if (cyclesStream) cyclesStream.end();
 if (watchStream) watchStream.end();
+if (watchCartStream) watchCartStream.end();
+if (cartWritesStream) cartWritesStream.end();
 if (vdpStream) vdpStream.end();
 if (traceFile) fs.writeFileSync(traceFile, traceLines.join('\n') + '\n');

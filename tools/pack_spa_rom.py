@@ -7,18 +7,47 @@ object layout (LvlObjList's entry for the act's level) and the one after it; or,
 (128 banks), as spa's decompiled C, all of it, reads any of them (plan stage 5). spa_bank_gg[] gives each of spa's
 banks (its address >> 14, less 80h: the cartridge is 200000-3FFFFF) the Game Gear's bank that holds it, 0 none.
 
+The Z80 driver's code is zeros, as spa's assets have it (spa-decomp's tools/data_assets.py): the driver the C reads
+(records.txt's "z80" lines: SoundDriver.bin at 3E85AE, which LoadSoundDriver copies to the Z80's RAM) keeps its data,
+and its code, where z80_code.txt says, is zeros; spa's decompiled C has that code, and spa's runs (the reference the
+test ROM is checked against, tools/check_spa_test.py) copy those zeros to the Z80's RAM.
+
 Files: spa_rom_bankN.c (spa's bank, at the Game Gear's bank N), spa_rom_map.c (spa_bank_gg[], and for the PC's
 build spa_bank_data[], each bank's bytes), spa_rom_map.h (SPA_ROM_LAST_BANK).
 
     py tools/pack_spa_rom.py (--level 0 | --all) --out build/gen --first-bank N [--rom ../spa-decomp/rom/sonic.ngc]
 """
 import argparse
+import re
 from pathlib import Path
 
 CARTRIDGE = 0x200000
 BANK = 0x4000
 PROGRAM_DATA = range(0x390000 // BANK, 0x400000 // BANK)
 LVL_OBJ_LIST = 0x39F796                     # a pointer for each level to its object layout
+SPA = Path("D:/vs-cheviman/spa-decomp")
+RECORDS = SPA / "tools" / "forms" / "records.txt"       # the "z80" lines: ADDRESS LENGTH z80, the driver's place
+Z80_CODE = SPA / "assets" / "pieces" / "z80_code.txt"   # FIRST LAST in the Z80's RAM: the driver's code
+
+
+def without_z80_code(rom):
+    """the ROM with the Z80 driver's code zeros, as spa's assets have it: (rom, bytes zeroed)"""
+    drivers = [(int(match.group(1), 16), int(match.group(2))) for line in RECORDS.read_text(encoding="utf-8").splitlines()
+               if (match := re.match(r"([0-9A-F]{6}) (\d+) z80\b", line))]
+    code = [tuple(int(word, 16) for word in line.split()) for line in Z80_CODE.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")]
+    if len(drivers) != 1:
+        raise SystemExit(f"{RECORDS}: {len(drivers)} z80 lines, not 1")
+    address, length = drivers[0]
+    rom = bytearray(rom)
+    zeroed = 0
+    for first, last in code:
+        if last >= length:
+            raise SystemExit(f"{Z80_CODE}: {first:04X}-{last:04X} past the driver's {length} bytes")
+        start = address - CARTRIDGE + first
+        zeroed += last - first + 1
+        rom[start:start + last - first + 1] = bytes(last - first + 1)
+    return bytes(rom), zeroed
 
 
 def main():
@@ -30,7 +59,7 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--first-bank", type=int, required=True)
     args = parser.parse_args()
-    rom = Path(args.rom).read_bytes()
+    rom, zeroed = without_z80_code(Path(args.rom).read_bytes())
 
     if args.all:
         layout, banks = None, list(range(CARTRIDGE // BANK, CARTRIDGE // BANK + 0x80))
@@ -73,7 +102,8 @@ def main():
         "#ifndef __SDCC\nextern const unsigned char *const spa_bank_data[0x80];\n#endif\n#endif\n",
         encoding="utf-8", newline="\n")
     print(f"spa's banks {', '.join(f'{b:02X}' for b in banks)} -> Game Gear banks {args.first_bank} to "
-          f"{args.first_bank + len(banks) - 1}" + (f"; the layout at {layout:06X}" if layout is not None else ""))
+          f"{args.first_bank + len(banks) - 1}" + (f"; the layout at {layout:06X}" if layout is not None else "")
+          + f"; the Z80 driver's code zeros ({zeroed} bytes)")
 
 
 if __name__ == "__main__":

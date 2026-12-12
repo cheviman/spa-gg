@@ -7,11 +7,13 @@
    - The K2GE's space, 008000-00BFFF (its registers, the sprites, the palettes, the tiles), is the cartridge's RAM,
      bank 1: what spa writes to its video chip is kept there as it is, for the port's drawing to turn into the Game
      Gear's (the video layer, to come).
-   - The cartridge's ROM, 200000-3FFFFF, is spa's ROM in the Game Gear's banks (tools/pack_spa_rom.py, spa_bank_gg):
-     a read pages the bank in slot 2, reads, and puts the RAM back. A struct read through a pointer (program.h's
-     macros over data_at) is copied to a buffer of the system's RAM, so that no pointer into the ROM is left while
-     spa's RAM is written (an expression may take both).
-   - Anything else (the TMP95C061's registers, the BIOS) reads 0 and takes no write, for now.
+   - The cartridge's ROM, 200000-3FFFFF (and its mirror at 800000), is spa's ROM in the Game Gear's banks
+     (tools/pack_spa_rom.py, spa_bank_gg): a read pages the bank in slot 2, reads, and puts the RAM back. A struct
+     read through a pointer (program.h's macros over data_at) is copied to a buffer of the system's RAM, so that no
+     pointer into the ROM is left while spa's RAM is written (an expression may take both).
+   - The BIOS's space, FF0000-FFFFFF, is the BIOS's tables spa's table.c gives (ngp_code_tables: its vectors, its
+     calls' table, ...); a read anywhere else there stops.
+   - Anything else (the TMP95C061's registers, the I/O, the K2GE's space) is the board's (src/board.h).
    TO IMPROVE (plan stage 5): two mapper writes on every read of the ROM, and the copies.
 
    The object loop: call_code runs the routine at an address (tools/extract_spa_objects.py's ngp_game_call) under a
@@ -19,17 +21,11 @@
 #include <setjmp.h>
 #include <string.h>
 #include "ngp/game.h"
+#include "board.h"
 #include "spa_rom_map.h"
 
 #define TARGET_GG
 #include "SMSlib.h"
-
-static void stop(void);
-
-/* the cartridge's RAM in slot 2 */
-#define SLOT2 ((uint8_t *)0x8000)
-#define WORK_RAM_BANK 0                 /* spa's 004000-007FFF */
-#define VIDEO_BANK 1                    /* spa's 008000-00BFFF */
 
 /* ---- the work RAM ---- */
 
@@ -47,7 +43,7 @@ uint8_t *ram_at(uint32_t address)
 
 /* ---- the ROM ---- */
 
-/* spa's ROM byte, the work RAM paged back after it */
+/* spa's ROM byte (200000-3FFFFF), the work RAM paged back after it */
 static uint8_t rom8(uint32_t address)
 {
 	uint8_t value;
@@ -59,14 +55,48 @@ static uint8_t rom8(uint32_t address)
 	return value;
 }
 
+void gg_rom_copy(uint8_t bank, uint16_t offset, void *to, uint16_t size)
+{
+	SMS_disableSRAM();
+	SMS_mapROMBank(bank);
+	memcpy(to, SLOT2 + offset, size);
+	SMS_enableSRAMBank(WORK_RAM_BANK);
+}
+
+/* the BIOS's byte at an address of FF0000-FFFFFF from spa's table.c's tables (the values' bytes are the BIOS's,
+   the Z80 being little-endian as the TMP95C061); anywhere else spa's C stops */
+static uint8_t bios8(uint32_t address)
+{
+	const ngp_code_table *table = ngp_code_tables;
+	uint8_t index;
+
+	for (index = 0; index < ngp_code_table_count; index++, table++)
+		if (address - table->address < (uint32_t)table->size * table->count)
+			return ((const uint8_t *)table->values)[(uint16_t)(address - table->address)];
+	spa_stop(SPA_STOP_BIOS, address);
+	return 0;
+}
+
+/* a byte of spa's ROM or of the BIOS's space, or the board's */
+static uint8_t read_far(uint32_t address)
+{
+	if (address - 0x200000UL < 0x200000UL)
+		return rom8(address);
+	if (address - 0x800000UL < 0x200000UL)
+		return rom8(address - 0x600000UL);
+	if (address >= 0xFF0000UL)
+		return bios8(address);
+	return board_read8(address);
+}
+
 uint32_t data8(uint32_t address)
 {
-	return rom8(address);
+	return read_far(address & 0xFFFFFFUL);
 }
 
 uint32_t data16(uint32_t address)
 {
-	return rom8(address) | (uint16_t)rom8(address + 1) << 8;
+	return data8(address) | (uint16_t)data8(address + 1) << 8;
 }
 
 uint32_t data32(uint32_t address)
@@ -89,7 +119,7 @@ const void *data_copy(uint32_t address, uint16_t size)
 	uint8_t i;
 
 	if (size > COPY_SIZE)
-		stop();
+		spa_stop(SPA_STOP_COPY_SIZE, address);
 	if (offset + size <= 0x4000)            /* in one bank: paged once */
 	{
 		SMS_disableSRAM();
@@ -111,34 +141,23 @@ const uint8_t *data_at(uint32_t address)
 
 /* ---- the bus ---- */
 
+/* the TMP95C061's bus (24 bits): the work RAM here, the rest by read_far */
 uint32_t ngp_read8(uint32_t address)
 {
-	uint8_t value;
-
+	address &= 0xFFFFFFUL;
 	if (address - 0x4000UL < 0x4000UL)
 		return SLOT2[(uint16_t)address - 0x4000];
-	if (address - 0x8000UL < 0x4000UL)
-	{
-		SMS_enableSRAMBank(VIDEO_BANK);
-		value = SLOT2[(uint16_t)address - 0x8000];
-		SMS_enableSRAMBank(WORK_RAM_BANK);
-		return value;
-	}
-	if (address - 0x200000UL < 0x200000UL)
-		return rom8(address);
-	return 0;
+	return read_far(address);
 }
 
+/* a write to spa's ROM (its flash's commands, to come) is lost */
 void ngp_write8(uint32_t address, uint32_t data)
 {
+	address &= 0xFFFFFFUL;
 	if (address - 0x4000UL < 0x4000UL)
 		SLOT2[(uint16_t)address - 0x4000] = (uint8_t)data;
-	else if (address - 0x8000UL < 0x4000UL)
-	{
-		SMS_enableSRAMBank(VIDEO_BANK);
-		SLOT2[(uint16_t)address - 0x8000] = (uint8_t)data;
-		SMS_enableSRAMBank(WORK_RAM_BANK);
-	}
+	else if (address < 0x200000UL)
+		board_write8(address, (uint8_t)data);
 }
 
 uint32_t ngp_read16(uint32_t address)
@@ -163,49 +182,63 @@ void ngp_write32(uint32_t address, uint32_t data)
 	ngp_write16(address + 2, (uint16_t)(data >> 16));
 }
 
-/* the TMP95C061's control registers (its DMA's): none taken yet */
-void ngp_control_write16(unsigned number, uint32_t value)
-{
-	(void)number;
-	(void)value;
-}
-
 /* where spa copies a piece of its code to the work RAM: the C has that code as functions; zeros at 'to', as
-   spa's runtime leaves */
+   spa's runtime leaves (its game.c's make_copy) */
 void ngp_code_copied(uint32_t to, uint32_t length)
 {
-	while (length--)
-		*ram_at(to++) = 0;
+	to &= 0xFFFFFFUL;
+	if (to < 0x4000UL || length == 0 || length > 0x3000UL || to - 0x4000UL > 0x3000UL - length)
+		spa_stop(SPA_STOP_CODE_COPY, to);
+	memset(SLOT2 + ((uint16_t)to - 0x4000), 0, (uint16_t)length);
 }
 
 /* ---- the object loop and the program's flow ---- */
 
-static jmp_buf object_loop;
-static uint8_t in_object;
+volatile uint8_t spa_stopped;
+volatile uint32_t spa_stopped_at;
 
-/* the program stops where it left its path: the screen's border red, for good */
-static void stop(void)
+/* the program stops: why and where kept for the test's runner, the screen's border red (green when the test
+   passed), for good */
+void spa_stop(uint8_t why, uint32_t address)
 {
-	GG_setBGPaletteColor(0, 0x00F);        /* the Game Gear's 12-bit colour: red */
+	spa_stopped_at = address;
+	spa_stopped = why;
+	GG_setBGPaletteColor(0, why == SPA_STOP_PASSED ? 0x0F0 : 0x00F);     /* the Game Gear's 12-bit colours */
 	for (;;)
 		;
 }
 
+static jmp_buf object_loop;
+static uint8_t in_object;
+
+/* the code bank in slot 1, as devkitSMS's banked calls keep it (crt0's get_bank and set_bank: the mapper's
+   register, which the RAM under it mirrors) */
+#define SLOT1_BANK (*(volatile uint8_t *)0xFFFE)
+
+/* An object's end comes back here by longjmp, past the returns of the banked calls it was in, which would have put
+   each caller's bank back: the bank the loop runs in is put back by hand */
 void call_code(uint32_t address)
 {
+	static uint8_t loop_bank;
+
 	if (in_object)
-		stop();                             /* the object loop's call inside an object's routine */
+		spa_stop(SPA_STOP_NESTED_OBJECT, address);
 	in_object = 1;
+	loop_bank = SLOT1_BANK;
 	if (!setjmp(object_loop))
+	{
 		if (!ngp_game_call(address))
-			stop();                         /* no routine starts at the address */
+			spa_stop(SPA_STOP_NO_ROUTINE, address);
+	}
+	else
+		SLOT1_BANK = loop_bank;
 	in_object = 0;
 }
 
 void ngp_object_end(void)
 {
 	if (!in_object)
-		stop();
+		spa_stop(SPA_STOP_OBJECT_END, 0);
 	longjmp(object_loop, 1);
 }
 
@@ -220,68 +253,28 @@ void ngp_restart_marked(void)
 void ngp_restart(void)
 {
 	if (!restart_marked)
-		stop();
+		spa_stop(SPA_STOP_RESTART, 0);
 	in_object = 0;
 	longjmp(ngp_restart_point, 1);
 }
 
 void ngp_unknown_call(uint32_t address, uint32_t at)
 {
-	(void)address;
 	(void)at;
-	stop();
+	spa_stop(SPA_STOP_UNKNOWN_CALL, address);
 }
 
 void ngp_invalid_jump(uint32_t address)
 {
-	(void)address;
-	stop();
+	spa_stop(SPA_STOP_INVALID_JUMP, address);
 }
 
 void ngp_unreachable(void)
 {
-	stop();
+	spa_stop(SPA_STOP_UNREACHABLE, 0);
 }
 
 void ngp_power_off(void)
 {
-	stop();
-}
-
-/* ---- the time and the interrupts (the video layer's, to come) ---- */
-
-/* a frame's wait: the Game Gear's VBlank (spa's interrupts, the K2GE's VBlank first, to come) */
-void ngp_frame_wait(void)
-{
-	SMS_waitForVBlank();
-}
-
-void ngp_halt(void)
-{
-	SMS_waitForVBlank();
-}
-
-/* the points where spa's runtime checks the interrupts: the Game Gear takes its own */
-void ngp_ei(unsigned level)
-{
-	(void)level;
-}
-
-void ngp_check(void)
-{
-}
-
-void ngp_reti(void)
-{
-}
-
-void ngp_sr_written(void)
-{
-}
-
-/* a system call (SWI): the BIOS's, none taken yet */
-void ngp_swi(unsigned number, uint32_t next)
-{
-	(void)number;
-	(void)next;
+	spa_stop(SPA_STOP_POWER_OFF, 0);
 }
