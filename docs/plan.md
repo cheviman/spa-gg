@@ -354,6 +354,10 @@ enemies, lampposts, the signpost.
   bytes from bank 207 and the stack fell through the variables (to D466, the save's FF in it). flash.c has a code
   bank of its own now (its functions __banked), and build.py stops both ROMs when the fixed code passes 0x4000
   (fixed_code_fits: the test ROM's ends at 39E7, the normal one's at 33BC).
+  RESULT (12-12-2026, 7a0b605): build/spa-test.gg PASSES: every frame from 455 to 700 of objects_1-1 is spa's to the
+  byte (work RAM, Z80 RAM, K2GE, I/O; the stack skipped as spa's checks skip it), the save written at frame 458
+  included. 990,417 Game Gear frames (905 s in ggrun), 3,181,710 steps of the console, its end at 71,715,295 master
+  clocks; the stack down to DE5E, 310 bytes above the variables.
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).
