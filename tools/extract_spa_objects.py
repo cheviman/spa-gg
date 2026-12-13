@@ -270,6 +270,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--routines", help="a tools/object_routines.py table: only its routines")
     parser.add_argument("--all", action="store_true", help="every function of spa's decompiled C")
+    parser.add_argument("--left-out", default="", help="names, a comma apart: functions the port writes in their "
+                        "place (their prototypes stay; tools/build.py's SPA_VIDEO)")
+    parser.add_argument("--renamed", metavar="PREFIX", help="the --left-out functions kept under PREFIX's name "
+                        "(PREFIXName, with its prototype), for the port's to call where it wants spa's")
     parser.add_argument("-o", "--out", required=True)
     parser.add_argument("--lines", type=int, default=1100, help="a file's most lines of routines (no --sizes)")
     parser.add_argument("--sizes", help="each function's bytes of code (tools/build.py's build/spa_code_sizes.txt): "
@@ -284,16 +288,26 @@ def main():
     # table.c (the registers, the tables of code by address and its static helpers) is built whole, as it comes,
     # with program.h giving it spa_program.h's prototypes
     wanted = [n for n in code if code[n][0] != "table.c"] if args.all else table_names(args.routines)
+    left_out = {name for name in args.left_out.split(",") if name}
+    if left_out - set(wanted):
+        parser.error(f"--left-out: not spa's functions: {sorted(left_out - set(wanted))}")
+    if not args.renamed:
+        wanted = [name for name in wanted if name not in left_out]
     missing = [name for name in wanted if name not in code]
     chosen = sorted((name for name in wanted if name in code), key=lambda name: code[name][:2])
 
-    sources, texts = {}, []
+    sources, texts, renamed = {}, [], []
     for name in chosen:
         file, first, last, _ = code[name]
         if file not in sources:
             sources[file] = (SPA / "build/decompiled" / file).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         texts.append(routine(sources[file], first, last))
+        if args.renamed and name in left_out:       # its definition's line: "type Name(...)"
+            text = texts[-1]
+            line = len(text) - (last - first) - 1         # routine(): the comment, the header, the body
+            text[line] = text[line].replace(f" {name}(", f" {args.renamed}{name}(", 1)
+            renamed.append(text[line].strip() + ";")
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -302,6 +316,9 @@ def main():
     header = program_header()
     fields = struct_fields(header, texts)
     table_indexes(header, texts)
+    if renamed:
+        header += ["", f"/* spa's functions the port writes, kept under their names with {args.renamed} "
+                   "(extract_spa_objects.py --renamed) */", *renamed]
     (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"
                                    '#include "spa_program.h"\n', encoding="utf-8", newline="\n")

@@ -22,13 +22,15 @@
 
 void Gbl_FrameLoop(void) __banked;      /* spa's: the global object's frame end (WaitSomeFrames, the joypad, ...) */
 
-/* one bank of the dump to one bank of the cartridge's RAM, through the system's RAM (both are slot 2's) */
-static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank)
+void flash_start(void) __banked;
+
+/* 'size' bytes of a bank of the dump to a bank of the cartridge's RAM, through the system's RAM (both are slot 2's) */
+static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank, uint16_t size)
 {
 	static uint8_t piece[256];
 	uint16_t offset;
 
-	for (offset = 0; offset < 0x4000; offset += sizeof(piece))
+	for (offset = 0; offset < size; offset += sizeof(piece))
 	{
 		gg_rom_copy(rom_bank, (uint16_t)data - 0x8000 + offset, piece, sizeof(piece));
 		SMS_enableSRAMBank(ram_bank);
@@ -40,14 +42,46 @@ static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank)
 /* spa's memories and I/O as the dump has them */
 void spa_play_start(void)
 {
-	load_bank(PLAY_MEMORY_BANK, play_memory, WORK_RAM_BANK);
-	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK);
+	load_bank(PLAY_MEMORY_BANK, play_memory, WORK_RAM_BANK, 0x3400);  /* 7400-7FFF: the flash's kept save */
+	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, 0x4000);
 	board_start(play_io);
+	flash_start();
 }
 
+#if PLAY_BOOT
+/* The registers at the cartridge's entry, as spa's runtime's bios.c gives the BIOS's boot (src/spa_test/main.c's):
+   the system mode with IFF 7 in the SR, XHL3 5040, XIX FF23C3, XIY FF23DF, XIZ 6480 and the stack at 6C00 */
+#define ENTRY_SR    0xF842u
+#define ENTRY_XHL3  0x5040u
+#define ENTRY_XIX   0xFF23C3u
+#define ENTRY_XIY   0xFF23DFu
+#define ENTRY_XIZ   0x6480u
+#define ENTRY_XSSP  0x6C00u
+
+/* spa's game from its entry, for good: the SEGA screen, the title, the acts */
+void spa_play_run(void)
+{
+	static uint32_t hand_over[20];        /* XWA, XBC, XDE, XHL of banks 0-3, then XIX, XIY, XIZ, XSSP */
+
+	SMS_enableSRAMBank(WORK_RAM_BANK);      /* spa's RAM in slot 2 for good (ram_at's array at 8000) */
+	hand_over[15] = ENTRY_XHL3;
+	hand_over[16] = ENTRY_XIX;
+	hand_over[17] = ENTRY_XIY;
+	hand_over[18] = ENTRY_XIZ;
+	hand_over[19] = ENTRY_XSSP;
+	xiz = ENTRY_XIZ;
+	xiy = ENTRY_XIY;
+	sr_rest = ENTRY_SR & ~0xD7u;
+	f_alt_rest = 0;
+	memory_sp = ENTRY_XSSP;
+	ngp_game_entry(hand_over);
+	spa_stop(SPA_STOP_UNREACHABLE, 0);
+}
+#else
 /* spa's game from the dump, for good: the frame loop's wait the dump stopped in, then the object loop */
 void spa_play_run(void)
 {
+	SMS_enableSRAMBank(WORK_RAM_BANK);      /* spa's RAM in slot 2 for good (ram_at's array at 8000) */
 	memory_sp = RAM32(OBJ_STACK_PTR);
 	xiz = ROOT_OBJECT;
 	Gbl_FrameLoop();
@@ -57,4 +91,5 @@ void spa_play_run(void)
 		call_code(RAM32(xiz));
 	}
 }
+#endif
 #endif

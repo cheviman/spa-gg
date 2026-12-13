@@ -22,6 +22,7 @@
 #include "collision.h"
 #include "camera.h"
 #include "sprites.h"
+#include "screen.h"
 
 volatile unsigned char steps;
 volatile unsigned char vblanks;             /* counted by the frame interrupt */
@@ -69,6 +70,10 @@ extern uint8_t player_timer;
 
 #define PLANE2_POS 0x506CUL                     /* spa's camera (Plane2_PosX ...: camera.h's PlaneCam, 22 bytes) */
 
+#define MODE_NONE 0
+#define MODE_ACT 1                              /* the act's layer (level.c) draws the screen */
+#define MODE_SCREEN 2                           /* the screens' layer (screen.c), from the K2GE's memory */
+static unsigned char mode;
 void spa_play_start(void);
 void spa_play_run(void);
 #endif
@@ -95,6 +100,10 @@ static void count_vblank(void)
 	SMS_disableSRAM();
 #endif
 	vblanks++;
+#ifdef SPA
+	if (mode != MODE_ACT)                       /* the screens' layer writes the VDP itself */
+		goto done;
+#endif
 	if (step_running || (unsigned char)(vblanks - flushed) < 2)
 	{
 #ifdef PLAY
@@ -103,6 +112,7 @@ static void count_vblank(void)
 		level_flush_isr();
 	}
 #ifdef SPA
+done:
 	*(volatile unsigned char *)0xFFFF = bank;
 	*(volatile unsigned char *)0xFFFC = control;
 #endif
@@ -112,29 +122,80 @@ static void count_vblank(void)
 /* spa's waits (board.c's ngp_frame_wait and ngp_halt): the Game Gear's VBlank; every second one the flush (the
    frame interrupt sends tiles in the other, and in every VBlank spa's C runs through); spa's VBlank interrupt, which
    counts spa's frames and writes its picture to the K2GE's RAM; then the screen moved to spa's camera */
+static unsigned int back_colour = 0xFFFF;      /* the colour last given to the Game Gear's entry 0 */
+uint8_t screen_k2ge;                            /* spa_video.c's: spa's own copies to the K2GE run */
+
+/* spa is in the act the ROM has the level of: drawing it (LvlDrawOn, which the frame loop clears and the level's
+   object sets again in each step) in the act play_start's dump is of (CurLevel) */
+static unsigned char in_act(void)
+{
+	return RAM8(0x6684UL) != 0 && RAM8(0x67D2UL) == cur_level;
+}
+
 void play_frame(void)
 {
-	unsigned char control, bank;
+	unsigned char control, bank, now;
+	unsigned int colour;
 
 	step_running = 0;
 	SMS_waitForVBlank();
+	/* the K2GE's back colour, where both of spa's planes are transparent (the runtime's ngp_k2ge_pen_colour: entry
+	   F0h, plus 8118h's low 3 bits when its top 2 are 10b): the Game Gear's entry 0, where the level's converted
+	   tiles have nothing (the act's clouds, its sky) */
+	colour = board_read8(0x8118UL);
+	colour = 0x83E0u + ((colour & 0xC0) == 0x80 ? (colour & 7) << 1 : 0);
+	colour = board_read8(colour) | (board_read8(colour + 1) << 8) & 0x0F00;
+	if (colour != back_colour)
+	{
+		back_colour = colour;
+		GG_setBGPaletteColor(0, colour);
+	}
+	now = in_act() ? MODE_ACT : MODE_SCREEN;
+	screen_k2ge = now == MODE_SCREEN;
 	control = *(volatile unsigned char *)0xFFFC;
 	bank = *(volatile unsigned char *)0xFFFF;
 	SMS_disableSRAM();
-	if ((unsigned char)(vblanks - flushed) >= 2)
+	if (mode == MODE_ACT && (unsigned char)(vblanks - flushed) >= 2)
 	{
 		flushed = vblanks;
 		level_flush();
-		sprites_flush();
 	}
 	*(volatile unsigned char *)0xFFFF = bank;
 	*(volatile unsigned char *)0xFFFC = control;
 	board_vblank();
-	memcpy(&cam, ram_at(PLANE2_POS), sizeof(cam));
-	SMS_disableSRAM();
-	level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+	if (now == MODE_ACT)
+	{
+		memcpy(&cam, ram_at(PLANE2_POS), sizeof(cam));
+		SMS_disableSRAM();
+		if (mode != MODE_ACT)                   /* the act's whole window, its palette and scroll, the screen off */
+		{
+			SMS_displayOff();
+			level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+			flushed = vblanks;
+			back_colour = 0xFFFF;               /* level_start loaded the act's palette: entry 0 again next frame */
+			SMS_enableSRAMBank(VIDEO_BANK);
+			screen_act_start();
+			SMS_disableSRAM();
+			SMS_displayOn();
+		}
+		else
+			level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+		SMS_enableSRAMBank(VIDEO_BANK);         /* spa's sprites */
+		screen_act_frame();
+	}
+	else
+	{
+		SMS_enableSRAMBank(VIDEO_BANK);
+		if (mode != MODE_SCREEN)
+		{
+			screen_start();
+			SMS_displayOn();
+		}
+		screen_frame();
+	}
 	*(volatile unsigned char *)0xFFFF = bank;
 	*(volatile unsigned char *)0xFFFC = control;
+	mode = now;
 	step_running = 1;
 }
 #else
@@ -160,8 +221,7 @@ void main(void)
 #elif defined(SPA)
 	play_start();                               /* the camera's first place, from the dump (make_play.py) */
 	spa_play_start();
-	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
-	sprites_prepare();                          /* none yet: spa's sprites come with the video layer */
+	SMS_disableSRAM();                          /* (play_frame's first frame starts the act's layer or the screens') */
 #elif defined(PLAY)
 	play_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
@@ -171,7 +231,9 @@ void main(void)
 #endif
 	coll_start();
 	SMS_setFrameInterruptHandler(count_vblank);
+#ifndef SPA
 	SMS_displayOn();
+#endif
 #ifdef SPA
 	spa_play_run();                             /* for good */
 #endif

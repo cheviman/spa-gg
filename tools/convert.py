@@ -3,8 +3,9 @@
 Usage: py -u tools/convert.py [--decomp D:/vs-cheviman/spa-decomp] [--threads 13] [--out build/levels] [act ...]
 
 An act's two planes become one: a cell where plane 1 shows is drawn from plane 1 over plane 2's pixels (plane 1 is
-drawn over Sonic, plane 2 under him: ScrollPlane2 clears PF's bit 7), and that cell gets the priority bit, so its
-colour-0 pixels are the only ones a sprite shows through (a mixed cell's plane 2 pixels go over Sonic too: what the
+drawn over Sonic, plane 2 under him: ScrollPlane2 clears PF's bit 7), and that cell gets the priority bit when
+plane 1 shows in half of it or more (PRIORITY_PIXELS), so its colour-0 pixels are the only ones a sprite shows
+through (a mixed cell's plane 2 pixels go over Sonic too, and one with less of plane 1 goes under him: what the
 one plane loses). Each cell is a 4-bit tile of its colours, kept once with its flips (the Game Gear's tile flips).
 The colours (12-bit on both consoles) go in the two 16-colour lines, each cell's in one (pack): line 1 as small as
 it can be, as it is the sprites' line too: its last entries are the sprites' colours (SPRITE_COLOURS, at entries
@@ -98,6 +99,12 @@ def pack(sets, shared, tries=3000):
     return best
 
 
+# a cell gets the priority bit when plane 1 shows in half of its pixels or more: one where it shows less (an arc
+# of a ring, the edge of a trunk) is drawn under Sonic, or its plane 2 pixels would hide him (all of his body, as
+# he ran past a row of rings)
+PRIORITY_PIXELS = 32
+
+
 def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     took = time.perf_counter()
     level_dir = os.path.join(decomp, "assets", "levels", *level.split("/"))
@@ -120,7 +127,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
             f = cell_pixels(front[y][x], tiles, palettes[0], collection)
             b = cell_pixels(back[y][x], tiles, palettes[1], collection)
             merged.append([fp if fp is not None else bp if bp is not None else BACKDROP for fp, bp in zip(f, b)])
-            shows.append(any(p is not None for p in f))
+            shows.append(sum(p is not None for p in f) >= PRIORITY_PIXELS)
 
     # the two lines (pack); when the colours do not fit, the two closest are made one, the one fewer cells use
     # taking the other's (the merges are in info.json, and the Pocket's picture is drawn with them)

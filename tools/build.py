@@ -14,6 +14,7 @@ printed in order. --test-spa LAST builds the test ROM build/spa-test.gg instead 
 """
 import concurrent.futures
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -29,16 +30,61 @@ def run(command, sdcc=None):
     # sdcpp runs cc1 through the PATH, as SDCC's installer puts its bin there
     bin_folder = sdcc or Path(command[0]).parent
     environment = dict(os.environ, PATH=str(bin_folder) + os.pathsep + os.environ["PATH"])
-    if subprocess.run([str(part) for part in command], env=environment).returncode:
+    result = subprocess.run([str(part) for part in command], env=environment, capture_output=True, text=True,
+                            errors="replace")
+    sys.stdout.write(result.stdout)
+    sys.stderr.write(result.stderr)
+    # makesms says "Fatal: Bank N overflow." and leaves the old ROM with its exit code 0
+    if result.returncode or "Fatal" in result.stdout + result.stderr:
         sys.exit(1)
+
+
+# the compilations' cache: an object is kept under the hash of its command, its source and every header of its -I
+# folders, and a compilation with the same hash takes it instead of running SDCC (the whole build is ~770 of them)
+CACHE = HERE / "build" / "cc_cache"
+
+
+def header_hashes(commands):
+    """{folder: hash of all its .h files} for every -I folder of the commands"""
+    folders = {str(command[i + 1]) for command in commands for i, part in enumerate(command) if str(part) == "-I"}
+    folders |= {str(Path(command[-1]).parent) for command in commands}     # a quoted include's first place
+    hashes = {}
+    for folder in sorted(folders):
+        digest = hashlib.sha1()
+        for header in sorted(Path(folder).rglob("*.h")):
+            digest.update(str(header).encode() + b"\0" + header.read_bytes())
+        hashes[folder] = digest.hexdigest()
+    return hashes
+
+
+def cache_key(command, headers):
+    digest = hashlib.sha1("\0".join(str(part) for part in command).encode())
+    for i, part in enumerate(command):
+        if str(part) == "-I":
+            digest.update(headers[str(command[i + 1])].encode())
+    digest.update(headers[str(Path(command[-1]).parent)].encode())
+    digest.update(Path(command[-1]).read_bytes())
+    return digest.hexdigest()
 
 
 def run_all(commands, threads=16):
     """the compilations, 16 at a time (half the machine's cores): each one's command and output printed in the
     order given, whatever order they end in; the build stops after them if any failed"""
+    headers = header_hashes(commands)
+
     def one(command):
+        key, output = cache_key(command, headers), Path(command[command.index("-o") + 1])
+        cached = CACHE / f"{key}.rel"
+        if cached.exists():                     # the same command, source and headers: the object as it came out
+            shutil.copyfile(cached, output)
+            return subprocess.CompletedProcess(command, 0, (CACHE / f"{key}.txt").read_text(encoding="utf-8"), "")
         environment = dict(os.environ, PATH=str(Path(command[0]).parent) + os.pathsep + os.environ["PATH"])
-        return subprocess.run([str(part) for part in command], env=environment, capture_output=True, text=True)
+        result = subprocess.run([str(part) for part in command], env=environment, capture_output=True, text=True)
+        if not result.returncode and output.exists():
+            CACHE.mkdir(parents=True, exist_ok=True)
+            (CACHE / f"{key}.txt").write_text(result.stdout + result.stderr, encoding="utf-8")
+            shutil.copyfile(output, cached)
+        return result
 
     with concurrent.futures.ThreadPoolExecutor(threads) as pool:
         results = list(pool.map(one, commands))
@@ -86,6 +132,18 @@ LAST_CODE_BANK = 254                        # 255 is src/bank255.c's
 # the port's modules out of the fixed 16 KB, in one code bank after spa's (14.5 KB): the frame interrupt's (level.c,
 # sprites.c) stay fixed
 PORT_BANKED = ("player", "camera", "collision", "anim")
+# the screens' layer (src/screen.c, --spa's) and the flash cartridge (src/flash.c), their code and tables in a bank of
+# their own after the port's
+SCREEN_BANKED = ("screen", "flash", "spa_video")
+# spa's functions written by hand (src/spa_hand.c, SPA_HAND), in a bank of their own after the screens'
+HAND_BANKED = ("spa_hand",)
+# the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
+SPA_VIDEO = ("ApplyWindow", "CopySprToVDP", "RefreshScrReg", "ApplyPalettes", "CopyReqTiles", "CopyScr1Buf",
+             "CopyScr2Buf", "DrawMapColumn", "DrawMapRow", "DrawLvlBlock")
+# and spa's functions the act spends the most in, written by hand in src/spa_hand.c (checked against spa's by
+# tools/check_hand.py)
+SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject", "BGCollChk1", "BGCollChk2",
+            "BGCollChk3", "BGCollChk4")
 
 
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
@@ -97,6 +155,7 @@ FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objec
 
 # the full dumps (work RAM, Z80 RAM, K2GE, I/O) spa's game starts from in --spa, by act (ngpref --dump's)
 SPA_DUMPS = {"neo_south_island_act1": HERE / "build" / "ref" / "dumps" / "865_main_ram.bin"}
+SPA_HANDOVER = HERE / "build" / "spatest" / "ref" / "handover_state.bin"     # ngpref --handover-state's
 
 
 def first_dump(act):
@@ -123,16 +182,17 @@ def widened(paths, flags, group):
     return {path: folder / f"{path.stem}.c" for path in paths}
 
 
-def spa_code(sdcc, build, first_code):
+def spa_code(sdcc, build, first_code, left_out=()):
     """spa's decompiled C (tools/extract_spa_objects.py --all into build/spa_c), its functions in the code banks from
     first_code, packed by the bytes of each function (build/spa_code_sizes.txt): measured after it is compiled, and
     packed again when there was no measure yet or a bank came out over 16 KB (a function grew). Returns
-    [(bank, source)]; spa_table.c is left to the fixed code"""
+    [(bank, source)]; spa_table.c is left to the fixed code. left_out: functions the port writes instead"""
     spa_c, spa_include = SPA_C, SPA_INCLUDE
     for attempt in range(2):
         shutil.rmtree(spa_c, ignore_errors=True)
         packing = ["--sizes", SPA_CODE_SIZES] if SPA_CODE_SIZES.exists() else ["--lines", "850"]
-        run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing])
+        run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing,
+             "--left-out", ",".join(left_out), *(["--renamed", "spa_"] if left_out else [])])
         code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
                                     first_code))
         copies = widened([path for _, path in code_banks], spa_include, "spa_c")
@@ -142,6 +202,9 @@ def spa_code(sdcc, build, first_code):
         sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
         over = [(name, size) for name, size in areas if size > BANK_SIZE]
         measured = packing[0] == "--sizes"
+        if measured:                    # the functions left out keep their measure for the builds that have them
+            kept = dict(line.split() for line in SPA_CODE_SIZES.read_text(encoding="utf-8").splitlines())
+            sizes = {name: int(kept[name]) for name in left_out if name in kept} | sizes
         SPA_CODE_SIZES.write_text("".join(f"{name} {size}\n" for name, size in sorted(sizes.items())),
                                   encoding="utf-8", newline="\n")
         print(f"spa's code: {sum(size for _, size in areas):,} bytes in {len(areas)} banks, the fullest "
@@ -185,6 +248,26 @@ def fixed_code_fits(map_path):
         sys.exit(f"{map_path.name}: the fixed code ends at {end:04X} ({last}), past {BANK_SIZE:04X}: "
                  f"{end - BANK_SIZE} bytes must go to a bank")
     print(f"the fixed code ends at {end:04X}, {BANK_SIZE - end:,} bytes left")
+
+
+STACK_ROOM = 0x180                          # the stack's bytes below 0xDFF0 (crt0's SP): it went down to DED7 (0x119)
+
+
+def ram_fits(map_path):
+    """stop if the RAM's variables (0xC000 up: _DATA, _INITIALIZED, _BSS, _HEAP) leave the stack less than
+    STACK_ROOM: the stack goes down over them (13-12-2026: 192 bytes more of screen.c's and the hand's statics, and
+    the act ran a few hundred frames, then into garbage)"""
+    symbols = {}
+    for line in map_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        words = line.split()
+        if len(words) >= 2 and re.fullmatch(r"[0-9A-F]{8}", words[0]) and re.fullmatch(r"[sl]__\w+", words[1]):
+            symbols[words[1]] = int(words[0], 16)
+    end = max(symbols.get(f"s__{area}", 0) + symbols.get(f"l__{area}", 0)
+              for area in ("DATA", "INITIALIZED", "BSS", "HEAP"))
+    if end > 0xDFF0 - STACK_ROOM:
+        sys.exit(f"{map_path.name}: the RAM's variables end at {end:04X}, leaving the stack {0xDFF0 - end} bytes "
+                 f"(it needs {STACK_ROOM}): {end - (0xDFF0 - STACK_ROOM)} bytes too many")
+    print(f"the RAM's variables end at {end:04X}, {0xDFF0 - end:,} bytes for the stack")
 
 
 def build_spa_test(args, sdcc, kit):
@@ -312,12 +395,13 @@ def main():
         for stale in [*generated.glob("play_bank*.c"), generated / "play_spa.h"]:    # an earlier --spa build's
             stale.unlink(missing_ok=True)
         if args.spa:
-            if not args.play and args.act not in SPA_DUMPS:
-                sys.exit(f"--spa: no full dump (the K2GE's too) of {args.act}: ngpref --dump's, give it with --play")
-            dump = Path(args.play) if args.play else SPA_DUMPS[args.act]
+            # spa's game from its entry, the BIOS's hand-over (the whole game: the SEGA screen, the title, the
+            # acts); with --play, from that full dump (the K2GE's too) instead
+            boot = [] if args.play else ["--boot", SPA_HANDOVER]
+            dump = Path(args.play) if args.play else first_dump(args.act)
             run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c",
-                 "--spa", str(player_last + 1)])
-            include.append("-DSPA")
+                 "--spa", str(player_last + 1), *boot])
+            include += ["-DSPA", "-I", SPA_C]
         else:
             dump = Path(args.play) if args.play else first_dump(args.act)
             run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c"])
@@ -328,14 +412,19 @@ def main():
     run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
          "--first-bank", str(data_last + 1)])
     first_code = data_last + 1 + SPA_ROM_BANKS
-    code_banks = spa_code(sdcc, build, first_code)
+    code_banks = spa_code(sdcc, build, first_code, SPA_VIDEO + SPA_HAND if args.spa else ())
     port_bank = code_banks[-1][0] + 1
-    if port_bank > LAST_CODE_BANK:
+    screen_bank = port_bank + 1
+    hand_bank = screen_bank + 1
+    if hand_bank > LAST_CODE_BANK:
         sys.exit(f"the code needs banks {first_code} to {port_bank}: past {LAST_CODE_BANK}")
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
-                     if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED)
+                     if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
+                     and path.stem not in SCREEN_BANKED and path.stem not in HAND_BANKED)
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED]
+    screen_banked = [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
+    hand_banked = [HERE / "src" / f"{module}.c" for module in HAND_BANKED]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
     sources.append(SPA_C / "spa_table.c")
     banks = sorted((int(re.fullmatch(r"(?:\w+_)?bank(\d+)", path.stem).group(1)), path)
@@ -349,15 +438,23 @@ def main():
             + [[*sdcc_c, "--constseg", f"BANK{number}", *include, "-o", build / f"bank{number}.rel", path]
                for number, path in banks]
             + [[*sdcc_c, "--codeseg", f"BANK{port_bank}", *include, "-o", build / f"{path.stem}.rel", path]
-               for path in port_banked])
+               for path in port_banked]
+            + [[*sdcc_c, "--codeseg", f"BANK{screen_bank}", "--constseg", f"BANK{screen_bank}", *include,
+                "-o", build / f"{path.stem}.rel", path] for path in screen_banked]
+            + [[*sdcc_c, "--codeseg", f"BANK{hand_bank}", "--constseg", f"BANK{hand_bank}", *include,
+                "-o", build / f"{path.stem}.rel", path] for path in hand_banked])
     run([sdcc / "sdcc", "-o", build / "spa-gg.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x8000:X}" for number, _ in banks],
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
+         f"-Wl-b_BANK{screen_bank}=0x{screen_bank * 0x10000 + 0x4000:X}",
+         f"-Wl-b_BANK{hand_bank}=0x{hand_bank * 0x10000 + 0x4000:X}",
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
-         *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked]])
+         *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked],
+         *[build / f"{path.stem}.rel" for path in screen_banked], *[build / f"{path.stem}.rel" for path in hand_banked]])
     fixed_code_fits(build / "spa-gg.map")
+    ram_fits(build / "spa-gg.map")
     run([sdcc / "makesms", build / "spa-gg.ihx", HERE / "build" / "spa-gg.gg"])
     print(f"build/spa-gg.gg: {(HERE / 'build' / 'spa-gg.gg').stat().st_size:,} bytes")
 

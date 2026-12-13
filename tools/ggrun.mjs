@@ -123,6 +123,31 @@ let lowestAt = '';
 let lowestStack = null;
 const lowestTrail = process.env.GGRUN_SP_TRAIL ? [] : null;
 const spJumps = process.env.GGRUN_SP_JUMPS ? [] : null;
+const callers = process.env.GGRUN_CALLERS ? new Map() : null;
+const callees = new Set((process.env.GGRUN_CALLEES || '').split(',').filter(Boolean).map(h => parseInt(h, 16)));
+// GGRUN_INCLUSIVE=FILE (GGRUN_NOI=the .noi, GGRUN_INCLUSIVE_FROM=first frame): each function's cycles with what it
+// calls (its outermost call only, for recursion), and its calls, from the .noi's entries (slot 1's bank above 3FFF):
+// a call ends when SP goes above the SP at its entry (a ret, a longjmp); written at the end as JSON name: [cycles, calls]
+const inclusive = process.env.GGRUN_INCLUSIVE ? new Map() : null;
+const inclusiveEntries = new Map();
+const inclusiveFrom = parseInt(process.env.GGRUN_INCLUSIVE_FROM || '0', 10);
+const shadow = [];
+const onStack = new Map();
+let allCycles = 0, fromCycles = -1;
+if (inclusive)
+  for (const line of fs.readFileSync(process.env.GGRUN_NOI, 'utf8').split('\n')) {
+    const m = /^DEF (_\S+) 0x([0-9A-Fa-f]+)/.exec(line);
+    if (m) inclusiveEntries.set(parseInt(m[2], 16), m[1]);
+  }
+function inclusiveEnd(f) {
+  const n = onStack.get(f.key) - 1;
+  onStack.set(f.key, n);
+  if (n === 0 && fromCycles >= 0) {
+    const e = inclusive.get(f.key) || [0, 0];
+    e[0] += allCycles - Math.max(f.start, fromCycles);
+    inclusive.set(f.key, e);
+  }
+}
 const pcCycles = process.env.GGRUN_PC_CYCLES ? new Map() : null;   // each new low of the stack, printed at the end            // the stack's bytes at that point (--lowest-stack FILE writes them)
 emu.cpu.step = function() {
   if (emu.cpu.SP < lowestSp && emu.cpu.SP >= 0xC000) {
@@ -137,12 +162,28 @@ emu.cpu.step = function() {
   const spBefore = emu.cpu.SP;
   const c = origStep();
   // GGRUN_PC_CYCLES FILE: the cycles spent at each PC (slot 1's bank above 3FFF), written at the end as JSON
+  // GGRUN_CALLERS=FILE (with GGRUN_CALLEES=hex,hex: fixed-code entries): each call's return address (slot 1's bank
+  // above 3FFF), counted, written at the end as JSON
+  if (callers && callees.has(pc)) { let ret = 0;   // the first word below SP that is not in the RAM (a pushed IX may come first)
+    for (let at = emu.cpu.SP; at < emu.cpu.SP + 8; at += 2) { ret = emu.bus.rb(at & 0xFFFF) | emu.bus.rb((at + 1) & 0xFFFF) << 8; if (ret < 0xC000) break; }
+    const key = `${pc.toString(16)} ${(ret < 0x4000 ? ret : emu.bus.bank[1] * 0x10000 + ret).toString(16)}`; callers.set(key, (callers.get(key) || 0) + 1); if (process.env.GGRUN_CALLERS_DEBUG && callers.size < 4 && callers.get(key) === 1) console.log(key, emu.cpu.SP.toString(16), Array.from({length: 8}, (_, i) => emu.bus.rb(emu.cpu.SP + i).toString(16)).join(" ")); }
+  if (inclusive) {
+    if (fromCycles < 0 && traceFrame >= inclusiveFrom) fromCycles = allCycles;
+    while (shadow.length && emu.cpu.SP > shadow[shadow.length - 1].sp) inclusiveEnd(shadow.pop());
+    const key = pc < 0x4000 ? pc : emu.bus.bank[1] * 0x10000 + pc;
+    if (inclusiveEntries.has(key)) {
+      shadow.push({ key, sp: emu.cpu.SP, start: allCycles });
+      onStack.set(key, (onStack.get(key) || 0) + 1);
+      if (fromCycles >= 0) { const e = inclusive.get(key) || [0, 0]; e[1]++; inclusive.set(key, e); }
+    }
+  }
   if (pcCycles) { const key = pc < 0x4000 ? pc : emu.bus.bank[1] * 0x10000 + pc; pcCycles.set(key, (pcCycles.get(key) || 0) + c); }
   // GGRUN_SP_JUMPS: each instruction that moves SP by more than 64 bytes (an ld sp, a longjmp), with where
   if (spJumps && Math.abs(emu.cpu.SP - spBefore) > 64 && spJumps.length < 200)
     spJumps.push(`frame ${traceFrame} PC ${pc.toString(16).toUpperCase()} bank ${emu.bus.bank[1]} SP `
       + `${spBefore.toString(16).toUpperCase()} -> ${emu.cpu.SP.toString(16).toUpperCase()} next ${emu.cpu.PC.toString(16).toUpperCase()}`);
   stepCycles += c;
+  allCycles += c;
   if (idleSet.has(pc)) idleCycles += c;
   return c;
 };
@@ -405,6 +446,13 @@ if (watchCartStream) watchCartStream.end();
 if (cartWritesStream) cartWritesStream.end();
 if (lowestTrail) console.log(lowestTrail.join('\n'));
 if (spJumps) console.log(spJumps.join('\n'));
+if (inclusive) {
+  while (shadow.length) inclusiveEnd(shadow.pop());
+  const out = { _total: [allCycles - Math.max(fromCycles, 0), 0] };
+  for (const [k, v] of inclusive) out[inclusiveEntries.get(k)] = v;
+  fs.writeFileSync(process.env.GGRUN_INCLUSIVE, JSON.stringify(out));
+}
+if (callers) fs.writeFileSync(process.env.GGRUN_CALLERS, JSON.stringify(Object.fromEntries(callers)));
 if (pcCycles) fs.writeFileSync(process.env.GGRUN_PC_CYCLES, JSON.stringify(Object.fromEntries(pcCycles)));
 if (lowestStackFile && lowestStack) fs.writeFileSync(lowestStackFile, Buffer.from(lowestStack));
 if (vdpStream) vdpStream.end();

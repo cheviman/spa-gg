@@ -385,6 +385,28 @@ enemies, lampposts, the signpost.
   bytes the Game Gear does not use), the ROM's reads and 32-bit products about 25%, spa's own logic about 28%: even
   with none of the first two a pass would be about 11 times a step. (GGRUN_PC_CYCLES credits a static function to
   the global before it.)
+  The K2GE's copies left out (12-12-2026): in the playable ROM (--spa) the 9 functions of spa that only copy to the
+  K2GE (ApplyWindow, CopySprToVDP, RefreshScrReg, ApplyPalettes, CopyReqTiles, CopyScr1Buf, CopyScr2Buf,
+  DrawMapColumn, DrawMapRow; build.py's SPA_VIDEO, extract_spa_objects.py --left-out) are src/spa_video.c's: the
+  same RAM and registers after them (results, p_ arguments, xiz, NeedPalRefresh), no copy. The Game Gear draws from
+  its own layer and nothing of spa reads the K2GE back; the test ROM keeps spa's. The ROM's reads go by bytes
+  (layer.c's rom_paged: the bank from the address's high and middle bytes, a word or a long in one read, the bus's
+  ngp_read16/32 too), and the VBlank's vector is read once (it was 4 searches of the BIOS's tables a VBlank). The
+  game: 11 -> 20 (the copies) -> 23 passes in 900 frames, about 20 times short of 30 a second. Left: CopySprites and
+  AddSpriteObject 16% (spa's sprite list, which the sprite layer will draw from), the ROM's reads about 25% (two
+  mapper writes each: spa's RAM and ROM share slot 2), the 32-bit products 12%, RefreshPalettes and LoadPaletteLine
+  7% (the fades in spa's RAM).
+  The act's speed (13-12-2026): the act's sprites drawn from spa's SpriteRAM, its tiles from spa's ROM (screen.c),
+  their colours given one CRAM entry each (9-15, the level's 1-8 shared, the nearest when none is left: Sonic was
+  yellow); the ROM's data8/16/32 in assembly; spa's hottest functions written by hand in src/spa_hand.c
+  (build.py's SPA_HAND, a code bank of its own): RefreshPalettes, CopySprites, AddSpriteObject, the collision's
+  tiles (GetLevelTileXY, GetCollValue, GetCollDataPtr) and the player's sensors (BGCollChk1-4). Each is checked
+  against spa's own on the PC by tools/check_hand.py (tools/host/hand.c: the zone's 298 dumps, each with random
+  inputs, all of the RAM and the registers compared; bugs planted on purpose are caught). The Game Gear shows 8
+  sprites a line: when a line has more, the sprites' order turns every other frame; convert.py gives a cell the
+  priority bit only when plane 1 covers half of it (a ring's cells hid Sonic's body). build.py stops when the RAM's
+  variables leave the stack under 384 bytes (it went over them). 27 -> 77 spa steps in 2,000 frames, about 13
+  times short of 30 a second; the profile is flat now (its top 7%): the rest is most of a frame's code by hand.
 - The check: a test ROM runs the whole list from a dump of spa (objects_ recordings) and compares the RAM with the
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).

@@ -10,6 +10,7 @@
 #include <string.h>
 #include "ngp/game.h"
 #include "board.h"
+#include "screen.h"
 
 #define TARGET_GG
 #include "SMSlib.h"
@@ -30,10 +31,6 @@ static uint8_t pad_read(void)
 	       | (keys & PORT_A_KEY_1 ? 0x10 : 0) | (keys & PORT_A_KEY_2 ? 0x20 : 0) | (keys & GG_KEY_START ? 0x40 : 0);
 }
 
-void board_start(const uint8_t *io_bytes)
-{
-	memcpy(io, io_bytes, sizeof(io));
-}
 
 /* ---- the bus ---- */
 
@@ -53,14 +50,46 @@ uint8_t board_read8(uint32_t address)
 	return 0;
 }
 
+/* ---- the sound CPU's answers ----
+   Until the sound (plan stage 9) the board answers as spa's Z80 driver does, so that spa's waits for it end: a
+   command (written at BC, then the NMI at BA) comes back at BC inverted and counts in the driver's count (7007), and
+   the driver's timer ticks (70C3) once a frame */
+#define Z80_TRIGGER_NMI 0xBAUL
+#define Z80_COMM 0xBCUL
+#define Z80_CMD_COUNT 0x7007UL
+#define Z80_LAST_TIMER 0x70C3UL
+
 void board_write8(uint32_t address, uint8_t data)
 {
-	if (address - 0x80UL < 0x40UL)
+	if (address == Z80_TRIGGER_NMI)
+	{
+		io[Z80_COMM - 0x80] ^= 0xFF;
+		RAM8(Z80_CMD_COUNT)++;
+	}
+	else if (address - 0x80UL < 0x40UL)
 		io[(uint8_t)address - 0x80] = data;
 	else if (address - 0x8000UL < 0x4000UL)
 	{
+		/* a change the screens' layer shows marks what it is (screen.c) */
+		const uint16_t offset = (uint16_t)address - 0x8000;
+
 		SMS_enableSRAMBank(VIDEO_BANK);
-		SLOT2[(uint16_t)address - 0x8000] = data;
+		if (SLOT2[offset] != data)
+		{
+			SLOT2[offset] = data;
+			if (offset >= 0x2000)
+			{
+				screen_dirty |= SCREEN_TILES;
+				screen_tile_dirty[(offset - 0x2000) >> 7] |= 1 << ((offset >> 4) & 7);
+			}
+			else if (offset >= 0x1000 || (offset >= 0x30 && offset < 0x36))
+				screen_dirty |= SCREEN_MAPS;
+			else if (offset >= 0x200 && offset < 0x400)
+				screen_dirty |= SCREEN_PALETTES;
+			else if ((offset >= 0x800 && offset < 0x900) || (offset >= 0xC00 && offset < 0xC40)
+			         || offset == 0x20 || offset == 0x21)
+				screen_dirty |= SCREEN_SPRITES;
+		}
 		SMS_enableSRAMBank(WORK_RAM_BANK);
 	}
 }
@@ -78,6 +107,13 @@ void ngp_control_write16(unsigned number, uint32_t value)
 #define VBLANK_PRIORITY 4               /* its priority, INTE45's low bits as spa sets them (the hand-over's 54h) */
 
 static uint8_t vblank_pending;          /* the VBlank came while spa's SR masked it */
+static uint32_t vblank_handler;         /* the BIOS's vector of it: read once (the layer's BIOS reads search tables) */
+
+void board_start(const uint8_t *io_bytes)
+{
+	memcpy(io, io_bytes, sizeof(io));
+	vblank_handler = data32(0xFFFF00UL + VBLANK_VECTOR) & 0xFFFFFFUL;
+}
 
 /* spa's VBlank interrupt, as the CPU takes it (the test board's run_handler and take_interrupts for one source): when
    the SR's mask lets priority 4 through, the handler at the BIOS's vector runs with the mask at 5, the SR put back
@@ -92,7 +128,7 @@ static void take_vblank(void)
 		return;
 	vblank_pending = 0;
 	saved = sr_rest;
-	address = data32(0xFFFF00UL + VBLANK_VECTOR) & 0xFFFFFFUL;
+	address = vblank_handler;
 	for (index = 0; index < ngp_game_scratch_count && index < 6; index++)
 		kept[index] = *ngp_game_scratch[index];
 	sr_rest = (sr_rest & 0x8FFFu) | ((uint32_t)(VBLANK_PRIORITY + 1) << 12);
@@ -106,6 +142,7 @@ static void take_vblank(void)
 /* the K2GE's VBlank, from the port's frame (main.c's play_frame, after the flush to VRAM) */
 void board_vblank(void)
 {
+	RAM8(Z80_LAST_TIMER)++;
 	vblank_pending = 1;
 	take_vblank();
 }
@@ -148,20 +185,4 @@ void ngp_swi(unsigned number, uint32_t next)
 {
 	(void)number;
 	(void)next;
-}
-
-/* the flash: the ROM as it is, its commands lost (the save, to come) */
-uint8_t board_flash_reading = 1;
-
-uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked
-{
-	(void)offset;
-	(void)byte;
-	return 0;
-}
-
-void board_flash_write(uint32_t offset, uint8_t data) __banked
-{
-	(void)offset;
-	(void)data;
 }
