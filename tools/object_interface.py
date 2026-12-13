@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import object_routines                     # noqa: E402  (the decompiled functions' places)
 
 SPA = object_routines.SPA
+DECOMPILED = object_routines.DECOMPILED
 RUNTIME = re.compile(r"\b(ngp_\w+|tl_\w+|data(?:8|16|32)|data_at|ram_at|call_code|DATA\d+S?|RAM\d+S?|TABLE\d+|"
                      r"AS\d+|AT\d+|LINKED|PAGE_ADD|IN_PAGE|memory_sp|sr_rest|f_alt_rest)\b")
 BUS = re.compile(r"\bngp_(read|write)(8|16|32)\(\s*(0x[0-9A-Fa-f]+|[A-Za-z_]\w*)")
@@ -48,7 +49,7 @@ def main():
     names = [line.split("|")[2].strip() for line in Path(args.routines).read_text(encoding="utf-8").splitlines()
              if line.startswith("| ") and not line.startswith("| file")]
     code = object_routines.functions()
-    header = (SPA / "build/decompiled/program.h").read_text(encoding="utf-8")
+    header = (DECOMPILED / "program.h").read_text(encoding="utf-8")
     addresses = {m.group(1): int(m.group(2), 16)
                  for m in re.finditer(r"#define (\w+)_ADDRESS 0x([0-9A-Fa-f]+)u", header)}
     ram = {name: a for name, a in addresses.items() if 0x4000 <= a < 0x8000}
@@ -61,7 +62,7 @@ def main():
             continue
         file, first, last, _ = code[name]
         if file not in sources:
-            sources[file] = (SPA / "build/decompiled" / file).read_text(encoding="utf-8", errors="replace").splitlines()
+            sources[file] = (DECOMPILED / file).read_text(encoding="utf-8", errors="replace").splitlines()
         jobs.append(("\n".join(sources[file][first - 1:last]), ram, constants))
     with ThreadPoolExecutor(max_workers=max(1, args.threads)) as pool:
         results = list(pool.map(scan, jobs))            # in the routines' order

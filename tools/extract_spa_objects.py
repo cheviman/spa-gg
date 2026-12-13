@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import object_routines                     # noqa: E402  (the decompiled functions' places)
 
 SPA = object_routines.SPA
+DECOMPILED = object_routines.DECOMPILED
 PROTOTYPE = re.compile(r"^[A-Za-z_][\w \*]*?\b\w+\([^;]*\);\s*$")
 
 
@@ -64,7 +65,7 @@ def program_header():
     (named_table): the ROM's bank is in slot 2 only while it is read, the work RAM there the rest of the time, so no
     pointer into the ROM may outlive the read (docs/spa_decomp_notes.md, 8 and 12)"""
     return [named_table(ROM_STRUCT.sub(r"((const struct \1 *)data_copy(address, sizeof(struct \1)))", banked(line)))
-            for line in (SPA / "build/decompiled/program.h").read_text(encoding="utf-8", errors="replace").splitlines()]
+            for line in (DECOMPILED / "program.h").read_text(encoding="utf-8", errors="replace").splitlines()]
 
 
 # a ROM struct's macro (#define NAME(address) ((const struct X *)data_at(address)), or program_header's data_copy
@@ -224,7 +225,7 @@ def table_source():
     in address order, are cut into pieces of at most CALLS_PER_PIECE that share the address's high byte, each a
     __banked function with a switch over the low 16 bits, PIECES_PER_FILE to a file (spa_calls_NN.c, a bank each);
     ngp_game_call picks the piece by range. Returns table.c's lines and the pieces' files: [(name, lines)]"""
-    lines = (SPA / "build/decompiled/table.c").read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = (DECOMPILED / "table.c").read_text(encoding="utf-8", errors="replace").splitlines()
     first = lines.index("const ngp_code_entry ngp_game_code[] =")
     last = lines.index("};", first)
     entries = sorted((int(m.group(1), 16), m.group(2)) for m in
@@ -300,7 +301,7 @@ def main():
     for name in chosen:
         file, first, last, _ = code[name]
         if file not in sources:
-            sources[file] = (SPA / "build/decompiled" / file).read_text(
+            sources[file] = (DECOMPILED / file).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         texts.append(routine(sources[file], first, last))
         if args.renamed and name in left_out:       # its definition's line: "type Name(...)"

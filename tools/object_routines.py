@@ -12,6 +12,7 @@ added in the recordings' order.
     py tools/object_routines.py -o build/objects/routines.md [--threads 12]
 """
 import argparse
+import os
 import re
 import time
 from collections import Counter
@@ -20,6 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 SPA = Path("D:/vs-cheviman/spa-decomp")
+DECOMPILED = Path(os.environ.get("SPA_DECOMPILED", SPA / "build/decompiled"))  # another generation of spa's C, to measure it
 ROM_BASE = 0x200000
 OBJECT_PTR_LIST, TYPES = 0x39F580, 0x7F         # the table's longs (type 1 first) up to LvlObjList's 39F77C
 GENERIC_OBJ_PRGS = 0x39F560
@@ -43,7 +45,7 @@ def symbols():
 def functions():
     """each decompiled function: name -> (file, first line, last line, the names it calls)"""
     found = {}
-    for path in sorted((SPA / "build/decompiled").glob("*.c")):
+    for path in sorted(DECOMPILED.glob("*.c")):
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         start = name = None
         for number, line in enumerate(lines, 1):
