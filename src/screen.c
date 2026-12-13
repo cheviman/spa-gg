@@ -515,6 +515,8 @@ extern const unsigned char level_palette[64];            /* the act's CRAM (leve
 uint8_t screen_sprites_new;                             /* spa_video.c's CopySprToVDP: spa has a new frame's sprites */
 static uint8_t act_tombs;
 static uint8_t rom_bytes[16];
+static uint8_t act_slot_used[SPRITE_SLOTS / 8];         /* the slots the SAT this pass is making shows (bits): taking
+                                                           one for another key would change a sprite already placed */
 
 static uint8_t act_hash_of(uint16_t low, uint16_t high)
 {
@@ -748,8 +750,11 @@ static uint8_t act_tile(uint16_t low, uint16_t high)
 		return entry - 1;
 	if (act_tombs > 48)
 		act_rehash();
-	tile = sprite_next;
-	sprite_next = sprite_next == SPRITE_SLOTS - 1 ? 0 : sprite_next + 1;
+	do                                              /* never a slot a sprite of this pass shows: 64 of 192 at most */
+	{
+		tile = sprite_next;
+		sprite_next = sprite_next == SPRITE_SLOTS - 1 ? 0 : sprite_next + 1;
+	} while (TILE_BIT(act_slot_used, tile));
 	if (cache.act.key_high[tile])
 		act_forget(tile);
 	sprite_key[tile] = low;
@@ -892,6 +897,7 @@ static void draw_act_sprites(void)
 	memcpy(cache.act.rom_tile, SLOT2 + SPRITE_TILE_IDS, (uint16_t)copied << 1);  /* (little-endian words) */
 	ys = sat_y;
 	xns = sat_xn;
+	memset(act_slot_used, 0, sizeof(act_slot_used));
 	for (i = 0, sprite = SLOT2 + SPRITE_RAM; i < 64; i++, sprite += 4)
 	{
 		/* the K2GE's sprite: its tile's low 8 bits, then 80 H flip, 40 V flip, 18 the priority (0: not shown), 04 x
@@ -929,6 +935,7 @@ static void draw_act_sprites(void)
 			cache.act.last_high[i] = high;
 			sprite_last_slot[i] = tile;
 		}
+		act_slot_used[tile >> 3] |= bit_of[tile & 7];
 		if (TILE_BIT(cache.act.empty, tile))
 			continue;
 		/* on the GG's screen: x + 48 for x below 160; y + 20, y F8-FF being -8 to -1, shown from 16 to 167 (y
