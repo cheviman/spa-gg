@@ -33,7 +33,8 @@
    4.5 fails inside (validateLink, validateOpType) on a constant address cast to a pointer of another width, and
    with the array a constant address is one load (ld (_spa_ram + n)) */
 static __at(0x8000) uint8_t spa_ram[0x4000];
-#define ram_at(address) (&spa_ram[(uint16_t)(address) & 0x3FFFu])
+/* (the & inside a cast to 16 bits: tools/widen_int.py's rule of the low 16 bits keeps it 16-bit, not 32) */
+#define ram_at(address) (&spa_ram[(uint16_t)((uint16_t)(address) & 0x3FFFu)])
 /* spa's ROM: a read pages its bank in slot 2 and the work RAM back after it (layer.c). A struct read by address is
    a copy in the system's RAM (program.h's macros, rewritten by tools/extract_spa_objects.py), as no pointer into
    the ROM can outlive the read */

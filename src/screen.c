@@ -874,11 +874,12 @@ static void take_turns(uint8_t count)
 
 static void draw_act_sprites(void)
 {
-	/* static: SDCC's locals are IX's, 19 cycles a byte (the loop was 2,500 cycles a sprite) */
-	static uint8_t i, count, x, y, tile, copied, offset_x, offset_y;
-	static uint16_t data, low, high;
-	static const uint8_t *sprite, *id;
-	static int16_t sx, sy;
+	/* static, and bytes: SDCC's locals are IX's, 19 cycles a byte, and its 16-bit work on statics goes through them
+	   too (the loop was 1,800 cycles a sprite, its first line 450) */
+	static uint8_t i, count, x, y, tile, copied, offset_x, offset_y, flags;
+	static uint16_t low, high;
+	static const uint8_t *sprite;
+	static uint8_t *ys, *xns;
 
 	count = x = y = 0;
 	SMS_enableSRAMBank(VIDEO_BANK);
@@ -888,16 +889,21 @@ static void draw_act_sprites(void)
 	copied = SLOT2[SPRITE_TILE_COUNT];
 	if (copied > 64)
 		copied = 64;
-	for (i = 0, id = SLOT2 + SPRITE_TILE_IDS; i < copied; i++, id += 2)
-		cache.act.rom_tile[i] = id[0] | (id[1] << 8);
+	memcpy(cache.act.rom_tile, SLOT2 + SPRITE_TILE_IDS, (uint16_t)copied << 1);  /* (little-endian words) */
+	ys = sat_y;
+	xns = sat_xn;
 	for (i = 0, sprite = SLOT2 + SPRITE_RAM; i < 64; i++, sprite += 4)
 	{
-		data = sprite[0] | (sprite[1] << 8);
-		x = data & 0x0400 ? x + sprite[2] : offset_x + sprite[2];
-		y = data & 0x0200 ? y + sprite[3] : offset_y + sprite[3];
-		if (!(data & 0x1800))
+		/* the K2GE's sprite: its tile's low 8 bits, then 80 H flip, 40 V flip, 18 the priority (0: not shown), 04 x
+		   after the last's, 02 y after the last's, 01 the tile's bit 8; then x and y */
+		flags = sprite[1];
+		x = (flags & 0x04 ? x : offset_x) + sprite[2];
+		y = (flags & 0x02 ? y : offset_y) + sprite[3];
+		if (!(flags & 0x18))
 			continue;
-		low = data & 0x1FF;
+		low = sprite[0];
+		if (flags & 0x01)
+			low |= 0x100;
 		high = ACT_VALID;
 		if (low >= FIRST_COPIED)
 		{
@@ -909,9 +915,11 @@ static void draw_act_sprites(void)
 		else if (TILE_BIT(tile_empty, low))
 			continue;
 		tile = SLOT2[SPRITE_PALETTE_IDS + i] & 15;
-		high |= (cache.act.palette_seen[tile] ? cache.act.palette_map[tile] : palette_entries(tile))
-		        | (data & 0x8000 ? ACT_HFLIP : 0)
-		        | (data & 0x4000 ? ACT_VFLIP : 0);
+		high |= cache.act.palette_seen[tile] ? cache.act.palette_map[tile] : palette_entries(tile);
+		if (flags & 0x80)
+			high |= ACT_HFLIP;
+		if (flags & 0x40)
+			high |= ACT_VFLIP;
 		tile = sprite_last_slot[i];
 		if (sprite_last_code[i] != low || cache.act.last_high[i] != high || sprite_key[tile] != low
 		    || cache.act.key_high[tile] != high)
@@ -923,13 +931,13 @@ static void draw_act_sprites(void)
 		}
 		if (TILE_BIT(cache.act.empty, tile))
 			continue;
-		sx = 48 + (int16_t)x;
-		sy = 20 + (int16_t)(y >= 0xF8 ? (int8_t)y : y);
-		if (x >= 160 || sy < 24 - 8 || sy >= 24 + 144)
+		/* on the GG's screen: x + 48 for x below 160; y + 20, y F8-FF being -8 to -1, shown from 16 to 167 (y
+		   below 148 or from FC), the SAT's y one less */
+		if (x >= 160 || (y >= 148 && y < 0xFC))
 			continue;
-		sat_y[count] = (uint8_t)(sy - 1);
-		sat_xn[count << 1] = (uint8_t)sx;
-		sat_xn[(count << 1) + 1] = tile;
+		*ys++ = (uint8_t)(y + 19);
+		*xns++ = (uint8_t)(x + 48);
+		*xns++ = tile;
 		count++;
 	}
 	if (lines_over(count))

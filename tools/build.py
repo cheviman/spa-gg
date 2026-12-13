@@ -143,7 +143,7 @@ SPA_VIDEO = ("ApplyWindow", "CopySprToVDP", "RefreshScrReg", "ApplyPalettes", "C
 # and spa's functions the act spends the most in, written by hand in src/spa_hand.c (checked against spa's by
 # tools/check_hand.py)
 SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject", "BGCollChk1", "BGCollChk2",
-            "BGCollChk3", "BGCollChk4")
+            "BGCollChk3", "BGCollChk4", "WaitSomeFrames")
 
 
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
@@ -174,12 +174,19 @@ WIDEN = HERE / "build" / "widen"
 WIDENED_PORT = {"tlcs900"}
 
 
-def widened(paths, flags, group):
-    """the copies of `paths` widen_int.py writes in build/widen/GROUP, compiled in their place: {path: copy}"""
+def widened(paths, flags, group, low=False):
+    """the copies of `paths` widen_int.py writes in build/widen/GROUP, compiled in their place: {path: copy}. low:
+    its rule of the low 16 bits (spa's C)"""
     folder = WIDEN / group
     shutil.rmtree(folder, ignore_errors=True)
-    run([sys.executable, "-u", HERE / "tools" / "widen_int.py", "--out", folder, *paths, "--", *flags])
+    run([sys.executable, "-u", HERE / "tools" / "widen_int.py", "--out", folder, *(["--low"] if low else []),
+         *paths, "--", *flags])
     return {path: folder / f"{path.stem}.c" for path in paths}
+
+
+# SDCC's options for spa's C: none (13-12-2026: --opt-code-speed --max-allocs-per-node 20000 gave the act 1% and
+# the build twice the time)
+SPA_OPTIMIZE = []
 
 
 def spa_code(sdcc, build, first_code, left_out=()):
@@ -195,9 +202,12 @@ def spa_code(sdcc, build, first_code, left_out=()):
              "--left-out", ",".join(left_out), *(["--renamed", "spa_"] if left_out else [])])
         code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
                                     first_code))
-        copies = widened([path for _, path in code_banks], spa_include, "spa_c")
-        run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", "--codeseg", f"BANK{number}", *spa_include,
-                  "-o", build / f"{path.stem}.rel", copies[path]] for number, path in code_banks])
+        copies = widened([path for _, path in code_banks], spa_include, "spa_c", low=True)
+        # spa's merges into a byte or a word of its 32-bit registers, as stores of that part (SDCC did them on the
+        # whole 4 bytes: a byte at bits 8-15 was ~860 cycles)
+        run([sys.executable, "-u", HERE / "tools" / "narrow_stores.py", spa_c / "spa_program.h", *copies.values()])
+        run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", *SPA_OPTIMIZE, "--codeseg", f"BANK{number}",
+                  *spa_include, "-o", build / f"{path.stem}.rel", copies[path]] for number, path in code_banks])
         objects = [path for _, path in code_banks if path.stem.startswith("spa_objects_")]
         sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
         over = [(name, size) for name, size in areas if size > BANK_SIZE]

@@ -10,6 +10,9 @@
 #ifdef SPA
 #include <string.h>
 #include "spa_program.h"
+#ifdef __SDCC
+#include "board.h"
+#endif
 
 #define PAL_LINES 0x32u                 /* RefreshPalettes: PalObj_Sprite's slots, PaletteRAM's lines */
 
@@ -718,5 +721,36 @@ void AddSpriteObject(uint16_t spr_key, uint16_t spr_frame, uint32_t *p_spr_attr,
 		}
 	}
 	*p_xbc0 = (*p_xbc0 & 0xFFFF0000u) | check;
+}
+#endif
+
+#ifdef __SDCC
+/* spa's frame loop's wait (spa's WaitSomeFrames, its logic as it is): FrameWaitCnt of spa's VBlanks, then one more.
+   Only the first is the port's whole frame (the Game Gear's VBlank, the act drawn from spa's RAM); between the rest
+   spa runs nothing but FrameInc = 0, so they are spa's VBlank interrupt alone (board_vblank): its RAM the same, the
+   Game Gear's screen the same, without waiting for the GG's VBlank and drawing it again (11% of a step) */
+void WaitSomeFrames(void) __banked
+{
+	static uint8_t waited;
+
+	waited = 0;
+	xwa0 = (xwa0 & ~0xFF00u) | ((uint32_t)FrameWaitCnt << 8);
+	while (FrameInc < (uint8_t)(xwa0 >> 8))
+	{
+		if (waited)
+			board_vblank();
+		else
+			ngp_frame_wait();
+		waited = 1;
+	}
+	FrameInc = 0u;
+	while (FrameInc == 0u)
+	{
+		if (waited)
+			board_vblank();
+		else
+			ngp_frame_wait();
+		waited = 1;
+	}
 }
 #endif
