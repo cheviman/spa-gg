@@ -447,6 +447,20 @@ The milestones, each measured on the bench of M0:
 M1 runs in spa-decomp and M0 and M2 here, side by side: M2's first piece, stages 3 and 4's code, does not wait for
 the typed C.
 
+How a function goes to the Z80 by hand (M2 and M3): the typed C is the specification, the one checked frame by
+frame; spa's disassembly (the TLCS-900's code the C comes from) is the reference, not something to translate an
+instruction at a time (that is the CPU emulated again, 32-bit loads with an index become several Z80 instructions
+and IX). From the disassembly: each value's width (every TLCS-900 instruction says byte, word or long), what the
+programmers kept in registers through a routine, their tables; and from tools/cpu_load.py each routine's cycles on
+the Pocket, the Z80's budget being about 2 to 2.5 times them (docs/cuts.md). The function is written in C or Z80
+assembly with its values in the Z80's registers and checked against spa's with tools/check_hand.py.
+
+The data reshaped when the ROM is built (as tools/convert.py does with the graphics): spa's tables of objects,
+scripts and pointers hold 32-bit pointers to 24-bit addresses that the Game Gear reads as a bank and an offset.
+Packed by the build as a bank byte and a 16-bit offset, and laid out for the Z80 (the fields a loop reads together,
+a byte where a byte is enough), the hand-ported code reads less and computes less. Each table packed is checked by
+reading it back against spa's.
+
 ## 6. The game's flow
 
 The HUD, an act's start and end (the tally), lives, the title and its menu (Start, then Sonic or Tails; Continue;
@@ -470,6 +484,15 @@ The 78 tube pictures streamed into a double name table over 2 frames, the rings,
 
 A PSG driver that plays the T6W28's music and effects (spa-decomp's sound data), the SEGA jingle.
 
+- spa's own driver first (13-12-2026): the Pocket's sound CPU is a Z80 and its T6W28 is the Game Gear's PSG with a
+  volume each side, so the driver (SoundDriver.bin at 3E85AE in the cartridge, which LoadSoundDriver copies to the
+  Z80's 4 KB; spa-decomp's build/decompiled_sound has it as C and listing.s as assembly, assets/pieces/z80_code.txt
+  where its code is) can run on the Game Gear's Z80 almost as it is, instead of a driver written again. What
+  changes: its addresses (its RAM at 0000 on the Pocket, somewhere in the Game Gear's 8 KB here), the commands from
+  the game (spa's main CPU writes them to a byte the two CPUs share, WriteZ80CmdWait waiting for it to be taken: a
+  call here), the T6W28's two writes, a side each, become one write and the stereo register 06h, and the time it
+  takes: on the Pocket it has its CPU to itself, here it runs from the frame interrupt inside the step's 119,472
+  cycles, so its cycles a frame are measured first.
 - Check: the channels' registers per frame against the reference's T6W28 writes for the same scenario; by ear.
 
 ## 10. Endings and the cartridge
