@@ -85,3 +85,8 @@ node tools/ggrun.mjs build/spa-gg.gg --frames 2400 --png-every 300 --png-dir sho
 - [spa-decomp](https://github.com/cheviman/spa-decomp): the decompilation this port runs.
 - [console-decomp](https://github.com/cheviman/console-decomp): the Neo Geo Pocket reference and runtime it is
   checked against.
+
+## License
+
+The code of this repository is BSD 3-Clause (`LICENSE`). Sonic the Hedgehog and the game belong to Sega; the
+Neo Geo Pocket Color to SNK.
