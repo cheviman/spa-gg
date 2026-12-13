@@ -411,6 +411,42 @@ enemies, lampposts, the signpost.
   next dump; putting a step together from two dumps does not work (the records before LoadObjects take and give
   back pool records in the step, and the list closes into a loop).
 
+### The speed's objectives (13-12-2026)
+
+The goal is 30 fps, as on the Pocket (Sebas: "yo quiero llegar a 30"): a spa step every 2 VBLANKs, 119,472 cycles,
+1,000 steps in the 2,000-frame measure (`--play` from dump 865, holding right). The ROM does 85: about 1.4 million
+cycles a step, 12 times over.
+
+What the numbers say:
+
+- spa's decompiled C is still the TLCS-900's registers lifted (spa-decomp's `docs/notes-typed-c.md`): six of them
+  stay globals in ~1,660 functions reached by address, because 47 entries read what the routine before left. Its
+  typed C (a batch a register, then each variable split into the parts it uses; ~18 days) gives back the work done
+  only to keep the CPU's state. XHL alone: 85 -> 97 (a run that drifts with the speed: +5% in its first 400 frames).
+  Its ceiling: spa's generated C, with what it costs in SDCC's runtime and the layer's reads, is ~57% of the time;
+  all of it gone would be ~2.3 times, ~195 steps.
+- Stages 3 and 4 ported the player, the collision, the camera, the level's window and Sonic's sprites by hand in C
+  and assembly, checked step by step against spa: 78,756 cycles a step (median), all but the objects and the HUD.
+  30 fps is in reach only that way: each frame's work in 8 and 16 bits, ~40,000 cycles left for the objects, the
+  rings and the HUD.
+- The Pocket spends 20-25% of its CPU in an act and 39-70% at an act's start or a life lost: those steps run over
+  on the Game Gear whatever is done.
+
+The milestones, each measured on the bench of M0:
+
+- M0, the bench: cycles per spa step on the same game state (inputs given per spa step, not per GG frame, so a
+  faster ROM plays the same game), and an inclusive budget per part of the step against 119,472.
+- M1, spa's typed C (in spa-decomp, its plan's batches): each batch built here with `SPA_DECOMPILED` and measured.
+  Expected ~2 times (170-195 steps); it also gives readable C with real parameters for M2's ports.
+- M2, 20 fps (667 steps): the hottest per-frame code ported by hand to 8 and 16 bits, each function checked against
+  spa's with tools/check_hand.py. First stages 3 and 4's player.c, collision.c, camera.c and anim.c, already
+  checked against spa, in place of spa's own in the `--spa` ROM; then the object loop, the HUD and the sprites.
+- M3, 30 fps (1,000 steps): assembly in the hottest of what is left; the steps still over 119,472 listed (spa's
+  peaks) for Sebas to decide.
+
+M1 runs in spa-decomp and M0 and M2 here, side by side: M2's first piece, stages 3 and 4's code, does not wait for
+the typed C.
+
 ## 6. The game's flow
 
 The HUD, an act's start and end (the tally), lives, the title and its menu (Start, then Sonic or Tails; Continue;
