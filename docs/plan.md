@@ -493,6 +493,16 @@ A PSG driver that plays the T6W28's music and effects (spa-decomp's sound data),
   call here), the T6W28's two writes, a side each, become one write and the stereo register 06h, and the time it
   takes: on the Pocket it has its CPU to itself, here it runs from the frame interrupt inside the step's 119,472
   cycles, so its cycles a frame are measured first.
+  What was found (13-12-2026): its C (the test ROM's, compiled by SDCC, each memory access a call) costs ~327,000
+  cycles a Pocket frame in act 1-1's frames 455-520, 5 times the Game Gear's whole frame: the driver goes as its
+  own Z80 code or not at all. The original's work is estimated at 2,700-2,900 cycles a frame (269 ticks of the
+  music, ~650 cycles each; the 33,064 turns of its idle loop, 95 cycles each, taken from the Pocket Z80's cycles in
+  those frames; no sound effect in them): 4.5-4.8% of a Game Gear frame. To run it here, it has to be relocated:
+  it lives in RAM from 0000 (the Game Gear's 0000 is the cartridge), it writes into its own code (ld ($02D3),hl),
+  ~140 of its 16-bit operands are addresses (42 calls, 5 jps, ~90 loads and stores, the ld rr,nn ones told apart
+  from constants), it jumps through tables, and the sound groups name Z80 addresses (0A01h, 0FD8h; the sequences'
+  pointers to be seen). With its music it takes up to 4 KB, which the Game Gear's 8 KB do not have: a bank of the
+  cartridge's RAM of its own, paged in by its interrupt and back out.
 - Check: the channels' registers per frame against the reference's T6W28 writes for the same scenario; by ear.
 
 ## 10. Endings and the cartridge
