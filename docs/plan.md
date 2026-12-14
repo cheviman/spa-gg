@@ -437,7 +437,11 @@ The milestones, each measured on the bench of M0:
 - M0, the bench: cycles per spa step on the same game state (inputs given per spa step, not per GG frame, so a
   faster ROM plays the same game), and an inclusive budget per part of the step against 119,472.
 - M1, spa's typed C (in spa-decomp, its plan's batches): each batch built here with `SPA_DECOMPILED` and measured.
-  Expected ~2 times (170-195 steps); it also gives readable C with real parameters for M2's ports.
+  Expected ~2 times (170-195 steps); it also gives readable C with real parameters for M2's ports. Batches 0-8 take
+  the registers out; 9-15 (14-12-2026, Sebas: "tenemos que quitar la dependencia de la arquitectura") take out the
+  rest of the TLCS-900: the RAM as C variables, the objects and states as pointers, the ROM's data as C data, the
+  widths, the hardware behind an interface, checked by the Pocket's RAM written from the C. With them `layer.c`'s
+  `ram_at` and `data_at` go (spa-decomp's `docs/notes-typed-c.md`, "Past the registers").
 - M2, 20 fps (667 steps): the hottest per-frame code ported by hand to 8 and 16 bits, each function checked against
   spa's with tools/check_hand.py. First stages 3 and 4's player.c, collision.c, camera.c and anim.c, already
   checked against spa, in place of spa's own in the `--spa` ROM; then the object loop, the HUD and the sprites.
