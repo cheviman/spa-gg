@@ -60,6 +60,16 @@ def main():
 
     assert len(palette_data) == 64, "palette.bin must be 64 bytes"
 
+    # the entries 9-15 of line 1 (the sprites' line) that the level's cells use: the sprites' colours it shares
+    # (convert.py's "line 1 shared", at the first entry of that colour); screen.c keeps them for the level instead
+    # of giving them to the sprites' palettes (bit e - 8, as its entries_taken)
+    line1 = [palette_data[32 + i * 2] | palette_data[33 + i * 2] << 8 for i in range(16)]
+    kept_entries = 0
+    for colour in info.get("line 1 shared", []):
+        entry = line1.index(int(colour, 16), 1)
+        if entry >= 9:
+            kept_entries |= 1 << (entry - 8)
+
     # Calculate bank assignments
     tiles_bank_start = first_bank
     tiles_banks_needed = (total_tiles + 511) // 512
@@ -176,6 +186,7 @@ def main():
                 f.write("    ")
             f.write(f"0x{b:02X}")
         f.write("\n};\n")
+        f.write(f"const unsigned char level_kept_entries = 0x{kept_entries:02X};\n")
 
     # Write level_data.h
     with open(os.path.join(out_dir, "level_data.h"), "w", newline="\n") as f:
@@ -191,6 +202,7 @@ def main():
         f.write(f"#define LEVEL_MAP_ROWS_PER_BANK {rows_per_bank}\n")
         f.write(f"#define LEVEL_LAST_BANK {last_bank}\n")
         f.write("extern const unsigned char level_palette[64];\n")
+        f.write("extern const unsigned char level_kept_entries;   /* line 1's entries 9-15 the level uses (bit e - 8) */\n")
         f.write("#endif\n")
 
     # Print summary

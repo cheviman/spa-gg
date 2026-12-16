@@ -512,6 +512,8 @@ void screen_start(void) __banked
 
 extern const unsigned char spa_bank_gg[0x80];
 extern const unsigned char level_palette[64];            /* the act's CRAM (level.c): the sprites' 16 from 32 */
+extern const unsigned char level_kept_entries;          /* its entries 9-15 the level's cells use too (pack.py; bit
+                                                           e - 8): the sprites' colours it shares, never given away */
 uint8_t screen_sprites_new;                             /* spa_video.c's CopySprToVDP: spa has a new frame's sprites */
 static uint8_t act_tombs;
 static uint8_t rom_bytes[16];
@@ -680,12 +682,12 @@ static uint16_t palette_entries(uint8_t id)
 	return cache.act.palette_map[id] = map;
 }
 
-/* the entries 9-15 that the palettes this frame used keep; the other palettes' maps are made again when used */
+/* the entries 9-15 that the palettes this frame used keep (and the level's, always); the other palettes' maps are made again when used */
 static void free_entries(void)
 {
 	uint8_t id, c, e;
 
-	cache.act.entries_taken = 0;
+	cache.act.entries_taken = level_kept_entries;
 	for (id = 0; id < 16; id++)
 	{
 		if (!cache.act.palette_seen[id])
@@ -963,8 +965,10 @@ void screen_act_start(void) __banked
 	memset(&cache.act, 0, sizeof(cache.act));
 	memset(cache.act.rom_tile, 0xFF, sizeof(cache.act.rom_tile));
 	screen_line_sprites = cache.act.line_sprites;
-	for (i = 1; i < FIRST_FREE_ENTRY; i++)
-		cache.act.entry_colour[i] = level_palette[32 + (i << 1)] | (level_palette[33 + (i << 1)] << 8);
+	for (i = 1; i < 16; i++)
+		if (i < FIRST_FREE_ENTRY || level_kept_entries & bit_of[i - 8])
+			cache.act.entry_colour[i] = level_palette[32 + (i << 1)] | (level_palette[33 + (i << 1)] << 8);
+	cache.act.entries_taken = level_kept_entries;
 	act_tombs = 0;
 	sprite_next = 0;
 	memset(sprite_key, 0, sizeof(sprite_key));

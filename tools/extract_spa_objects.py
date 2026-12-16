@@ -19,7 +19,7 @@ import object_routines                     # noqa: E402  (the decompiled functio
 
 SPA = object_routines.SPA
 DECOMPILED = object_routines.DECOMPILED
-PROTOTYPE = re.compile(r"^[A-Za-z_][\w \*]*?\b\w+\([^;]*\);\s*$")
+PROTOTYPE = re.compile(r"^[A-Za-z_][\w \*]*?\b\w+\([^;]*\);\s*(/\*.*\*/\s*)?$")
 
 
 def table_names(path):
@@ -31,13 +31,15 @@ def table_names(path):
 
 def banked(line):
     """a prototype line with SDCC's __banked before its ';', any other line unchanged"""
-    if not PROTOTYPE.match(line):
+    if not PROTOTYPE.match(line) or line.startswith(("typedef", "return")):
         return line
-    return line.rstrip()[:-2] + ") __banked;"
+    at = line.index(");", line.index("("))           # (a comment may follow it)
+    return line[:at] + ") __banked;" + line[at + 2:]
 
 
-# program.h's struct of spa's ROM by address: ((const struct X *)data_at(address))
-ROM_STRUCT = re.compile(r"\(\(const struct (\w+) \*\)data_at\(address\)\)")
+# program.h's struct of spa's ROM by address: ((const struct X *)ref_at(address)) (ref.h's ref_at is data_at here: the
+# port builds spa's C without NGP_REF_PORT, its references the Pocket's addresses)
+ROM_STRUCT = re.compile(r"\(\(const struct (\w+) \*\)(?:data_at|ref_at)\(address\)\)")
 
 
 # program.h's tables of spa's ROM by name, over the pointer spa's runtime sets to its copy of the assets' piece
@@ -71,26 +73,55 @@ def program_header():
 # a ROM struct's macro (#define NAME(address) ((const struct X *)data_at(address)), or program_header's data_copy
 # form of it) and its fields
 STRUCT_MACRO = re.compile(r"^#define (\w+)\(address\) \(\(const struct (\w+) \*\)"
-                          r"(data_at\(address\)|data_copy\(address, sizeof\(struct \w+\)\))\)$")
+                          r"(data_at\(address\)|ref_at\(address\)|data_copy\(address, sizeof\(struct \w+\)\))\)$")
 FIELD = re.compile(r"^\s+(u?int(8|16|32)_t) (\w+)(\[(0x[0-9A-Fa-f]+|\d+)\])?;")
 
 
+# a field's C type and its bytes, as program.h's structs have them (RomRef and RoutineRef 32 bits, ObjRef 16)
+FIELD_TYPES = {"uint8_t": 1, "int8_t": 1, "uint16_t": 2, "int16_t": 2, "uint32_t": 4, "int32_t": 4, "RomRef": 4,
+               "RoutineRef": 4, "ObjRef": 2}
+FIELD = re.compile(r"^\s+(\w+) (\w+)(\[(0x[0-9A-Fa-f]+|\d+)\])?;")
+
+
+def struct_body(lines, at, base, union):
+    """the members from lines[at] (after a '{') to its '};': ({field: (type, bits, offset) or None for an array},
+    size, the line after), or None where a member is of another kind"""
+    fields, size = {}, 0
+    while True:
+        line = lines[at].strip()
+        if line in ("};", "}"):
+            return fields, size, at + 1
+        offset = base if union else base + size
+        if line in ("union", "struct"):
+            inner = struct_body(lines, at + 2, offset, line == "union")
+            if inner is None:
+                return None
+            members, bytes_, at = inner
+            fields.update(members)
+        elif (match := FIELD.match(lines[at])) and match.group(1) in FIELD_TYPES:
+            kind, field, _, count = match.groups()
+            bytes_ = FIELD_TYPES[kind] * (int(count, 0) if count else 1)
+            fields[field] = None if count else (kind, FIELD_TYPES[kind] * 8, offset)
+            at += 1
+        elif line in ("{", ""):
+            at += 1
+            continue
+        else:
+            return None
+        size = max(size, bytes_) if union else size + bytes_
+        # (a union's members start at its own place: 'offset' is the same for each)
+
+
 def struct_sizes(lines):
-    """the size of each struct of program.h whose fields are all stdint values or arrays of them, and its fields'
-    type and bits (None for an array, which is not read as one value): {struct: (size, {field: (type, bits)})}"""
-    structs, name = {}, None
-    for line in lines:
-        if match := re.match(r"^struct (\w+)$", line):
-            name, size, fields = match.group(1), 0, {}
-        elif name and line.startswith("};"):
-            structs[name] = (size, fields)
-            name = None
-        elif name and (match := FIELD.match(line)):
-            kind, bits, field, _, count = match.groups()
-            fields[field] = None if count else (kind, int(bits))
-            size += int(bits) // 8 * (int(count, 0) if count else 1)
-        elif name and line.strip() not in ("{", ""):
-            name = None                                      # a field of another kind: not measured
+    """the size of each struct of program.h whose members are stdint values (or RomRef, ObjRef), arrays of them and
+    unions and structs of them, and its fields' type, bits and offset (None for an array, which is not read as one
+    value): {struct: (size, {field: (type, bits, offset)})}"""
+    structs = {}
+    for at, line in enumerate(lines):
+        if (match := re.match(r"^struct (\w+)$", line)) and at + 1 < len(lines) and lines[at + 1] == "{":
+            body = struct_body(lines, at + 2, 0, False)
+            if body is not None:
+                structs[match.group(1)] = (body[1], body[0])
     return structs
 
 
@@ -127,14 +158,136 @@ def struct_fields(lines, texts):
                         raise SystemExit(f"{match.group(1)} used other than by a field of its: {line.strip()}")
                     start = match.end()                       # (this use keeps the copy)
                     continue
-                kind, bits = kind_bits
+                kind, bits, offset = kind_bits
                 address = line[match.end():at - 1]
-                read = f"(({kind})data{bits}(({address}) + offsetof(struct {name}, {field.group(1)})))"
+                read = f"(({kind})data{bits}(({address}) + 0x{offset:X}u))"
                 line = line[:match.start()] + read + line[at + field.end():]
                 start = match.start()                         # (a use inside the address is read next)
                 count += 1
             text[index] = line
     return count
+
+
+def struct_returns(texts):
+    """in a function that hands back a struct, return CALL(...); as a block that keeps the call's struct in a local
+    and returns that: SDCC 4.5 fails inside (z80/gen.c line 5106, a SIGSEGV) on a struct-returning function's return
+    of a call's struct. The texts changed in place; gives the count"""
+    count = 0
+    for text in texts:
+        header = next((line for line in text if re.match(r"^struct \w+ \w+\(", line)), None)
+        if header is None:
+            continue
+        kind = re.match(r"^struct (\w+) ", header).group(1)
+        for index, line in enumerate(text):
+            match = re.match(r"^(\s*)return (\w+\(.*\));$", line)
+            if match:
+                text[index] = f"{match.group(1)}{{ struct {kind} returned = {match.group(2)}; return returned; }}"
+                count += 1
+    return count
+
+
+def out_pointers(header, texts, names=None):
+    """a struct a function hands back, as a pointer it is given instead: SDCC 4.5 reads a __banked function's hidden
+    pointer to its result 3 bytes off (at IX+4, where ___sdcc_bcall_ehl left the bank and its own return; the
+    arguments it reads at IX+7 on), so the result goes to a stray address and the caller's struct keeps what was
+    there (CheckPauseBtn's "paused" every frame). struct K f(PARAMS) becomes void f(struct K *result_out, PARAMS);
+    its return X; *result_out = X; return;, x = f(ARGS); f(&x, ARGS);, and struct_returns' block
+    { struct K returned = f(ARGS); return returned; } f(result_out, ARGS); return;. The header and the texts
+    changed in place (the header when names, the functions so changed, is not given); gives the count of calls and
+    those names"""
+    if names is not None:
+        header = []
+    names = {} if names is None else names
+    for index, line in enumerate(header):
+        match = re.match(r"^struct (\w+) (\w+)\((.*)\) __banked;$", line)
+        if match:
+            kind, name, params = match.groups()
+            names[name] = kind
+            header[index] = f"void {name}(struct {kind} *result_out{'' if params == 'void' else ', ' + params}) __banked;"
+    alternatives = "|".join(sorted(names, key=len, reverse=True))
+    assign = re.compile(rf"^(\s*)([\w.\->\[\]]+) = ({alternatives})\((.*)\);$")
+    returned = re.compile(rf"^(\s*)\{{ struct \w+ returned = ({alternatives})\((.*)\); return returned; \}}$")
+    count = 0
+    for text in texts:
+        definition = next((i for i, line in enumerate(text) if re.match(r"^struct \w+ \w+\(.*\)( __banked)?$", line)),
+                          None)
+        if definition is not None:
+            match = re.match(r"^struct (\w+) (\w+)\((.*)\)( __banked)?$", text[definition])
+            kind, name, params, banked_ = match.groups()
+            if name in names:
+                text[definition] = (f"void {name}(struct {kind} *result_out{'' if params == 'void' else ', ' + params})"
+                                    f"{banked_ or ''}")
+            else:
+                definition = None
+        for index, line in enumerate(text):
+            if (match := returned.match(line)):
+                arguments = match.group(3)
+                text[index] = (f"{match.group(1)}{{ {match.group(2)}(result_out{', ' + arguments if arguments else ''});"
+                               " return; }")
+                count += 1
+                continue
+            if (match := assign.match(line)):
+                arguments = match.group(4)
+                line = (f"{match.group(1)}{match.group(3)}(&{match.group(2)}"
+                        f"{', ' + arguments if arguments else ''});")
+                text[index] = line
+                count += 1
+            if definition is not None and index > definition:
+                text[index] = re.sub(r"\breturn ([^;]+);", r"{ *result_out = \1; return; }", text[index])
+    return count, names
+
+
+def held_struct_pointers(lines, texts):
+    """a pointer to a ROM struct a routine keeps in a variable (const struct X *v = 0; v = MACRO(expr); v->Field):
+    the copy MACRO makes (layer.c's data_copy) is one of a few buffers in turn, and a later copy would take its place
+    while the variable still points there. Where every assignment of v is such a MACRO and every other use one value
+    of a field, v becomes the struct's address and each field a read of its own (data8/16/32 at v + offsetof, as
+    struct_fields). The texts changed in place; gives the variables so kept, and those left as copies"""
+    structs = struct_sizes(lines)
+    macros = {match.group(2): match.group(1) for line in lines if (match := STRUCT_MACRO.match(line))
+              and match.group(2) in structs}
+    kept, left = 0, []
+    for text in texts:
+        body = "\n".join(text)
+        for declared in re.findall(r"^\tconst struct (\w+) \*(\w+) = 0;$", body, re.M):
+            name, variable = declared
+            match = re.search(rf"^\tconst struct {name} \*{variable} = 0;$", body, re.M)   # (in the body as it is now)
+            if name not in macros:
+                continue
+            macro, fields = macros[name], structs[name][1]
+            uses = list(re.finditer(rf"(?<![\w.>]){variable}\b", body))
+            good = True
+            for use in uses[1:]:                             # (the first is the declaration)
+                after = body[use.end():]
+                if re.match(rf"\s*=\s*{macro}\(", after):
+                    at = closing(body, use.end() + after.index("(") + 1, "(", ")")
+                    good = good and body[at + 1:at + 2] == ";"
+                elif (field := re.match(r"->(\w+)", after)) and fields.get(field.group(1)):
+                    good = good and not re.search(r"(&|\bA[ST](8|16|32)\()\s*$", body[:use.start()])
+                else:
+                    good = False
+            if not good:
+                left.append(f"{variable} ({name})")
+                continue
+
+            def rewrite(use):
+                after = body[use.end():]
+                if (assign := re.match(rf"\s*=\s*{macro}\(", after)):
+                    at = closing(body, use.end() + assign.end(), "(", ")")
+                    return f"{variable} = ({body[use.end() + assign.end():at]})", at + 1
+                field = re.match(r"->(\w+)", after).group(1)
+                kind, bits, offset = fields[field]
+                return f"(({kind})data{bits}({variable} + 0x{offset:X}u))", \
+                    use.end() + 2 + len(field)
+            pieces, at = [body[:match.start()], f"\tuint32_t {variable} = 0;"], match.end()
+            for use in uses[1:]:
+                text_of, end = rewrite(use)
+                pieces += [body[at:use.start()], text_of]
+                at = end
+            body = "".join(pieces) + body[at:]
+            kept += 1
+        text[:] = body.split("\n")
+    return kept, left
 
 
 def table_indexes(header, texts):
@@ -156,6 +309,245 @@ def table_indexes(header, texts):
                     wrong.append(line.strip())
     if wrong:
         sys.exit("tables read as a copy past its bytes, or not by a number: " + "; ".join(wrong[:5]))
+
+
+# ---- spa-decomp's typed C (its rounds 3-5, 15-12-2026): the RAM as C variables, the ROM as C arrays ----
+
+# a value's bytes by its C type (rom_data.h's arrays)
+TYPE_BYTES = {"uint8_t": 1, "int8_t": 1, "uint16_t": 2, "int16_t": 2, "uint32_t": 4, "int32_t": 4, "RomRef": 4}
+
+
+def rom_array_types():
+    """{name: C type} of rom_data.h's arrays and of the names over them (#define NAME (&Array[0x..]))"""
+    text = (DECOMPILED / "rom_data.h").read_text(encoding="utf-8", errors="replace")
+    types = {m.group(2): m.group(1) for m in re.finditer(r"^extern const (\w+) (\w+)\[", text, re.M)}
+    for m in re.finditer(r"^#define (\w+) \(&(\w+)\[0x[0-9A-Fa-f]+\]\)$", text, re.M):
+        types[m.group(1)] = types[m.group(2)]
+    return types
+
+
+def closing(line, at, opener, closer):
+    """the place of the bracket that closes the one before 'at'"""
+    depth = 1
+    while depth:
+        if at >= len(line):
+            raise SystemExit(f"no closing {closer}: {line.strip()}")
+        depth += {opener: 1, closer: -1}.get(line[at], 0)
+        at += 1
+    return at - 1
+
+
+def rom_reads(texts, types):
+    """spa's C reads its ROM's arrays as C arrays (NAME[i], rom_data.h's ROM_AT8/16/32(NAME, i)): the port has no such
+    array, its ROM being spa's cartridge in the Game Gear's banks at spa's addresses (tools/pack_spa_rom.py), which a
+    read pages in slot 2 for the time it takes (layer.c's data8/16/32). Each such read becomes one of those by the
+    element's address, NAME_ADDRESS (rom_refs.h: the Pocket's address without NGP_REF_PORT) and the index times the
+    element's bytes. The texts changed in place; gives the count"""
+    names = sorted(types, key=len, reverse=True)
+    use = re.compile(r"\bROM_AT(?:8|16|32)\(\s*(\w+)\s*,|(?<![\w.>])(" + "|".join(names) + r")\s*\[")
+    count = 0
+    for text in texts:
+        for index, line in enumerate(text):
+            if line.lstrip().startswith(("/*", "*")):
+                continue
+            start = 0
+            while match := use.search(line, start):
+                name = match.group(1) or match.group(2)
+                if name not in types or types[name] not in TYPE_BYTES:
+                    raise SystemExit(f"{name}: not an array of rom_data.h of stdint values: {line.strip()}")
+                end = closing(line, match.end(), "(", ")") if match.group(1) else closing(line, match.end(), "[", "]")
+                element = line[match.end():end].strip()
+                size = TYPE_BYTES[types[name]]
+                scaled = f"(uint32_t)({element})" + (f" * {size}u" if size > 1 else "")
+                read = f"(({types[name]})data{size * 8}({name}_ADDRESS + {scaled}))"
+                line = line[:match.start()] + read + line[end + 1:]
+                start = match.start() + len(f"(({types[name]})data")     # (a read inside the index is next)
+                count += 1
+            text[index] = line
+    return count
+
+
+def rom_data_header():
+    """rom_data.h for the port: what spa's C uses of it but the arrays (rom_reads reads them by address): the counts,
+    ROM_REF; a use left of an array's name fails to build"""
+    lines = (DECOMPILED / "rom_data.h").read_text(encoding="utf-8", errors="replace").splitlines()
+    kept = [line for line in lines if re.match(r"#define \w+_COUNT ", line)]
+    # object_def: ObjectPtrList's 4 bytes at the type's index, read where the cartridge has them as spa's program
+    # does (past the table's end the cartridge's bytes after it; type 0 FFF8FFE8h, OBJECT_DEF_NONE, which reads 0s
+    # through the board, as spa-decomp's ObjectDef_None)
+    object_def = ["#define OBJECT_DEF_NONE ROM_REF(ObjectDef_None)",
+                  "static inline RomRef object_def(uint8_t type)", "{",
+                  "\treturn data32(ObjectPtrList_ADDRESS + (uint16_t)((type - 1u) * 4u));", "}"]
+    return ["/* tools/extract_spa_objects.py: spa's rom_data.h for the port: its arrays are read by address (rom_reads) */",
+            "#ifndef ROM_DATA_H", "#define ROM_DATA_H", "", "#define ROM_REF(name) name##_ADDRESS", "", *kept, "",
+            *object_def, "", "#endif"]
+
+
+# ram.c's variable definitions at the margin: "type name;" or "type name[N];"
+RAM_VARIABLE = re.compile(r"^((?:struct )?\w+) (\w+)(\[\w+\])?;$")
+RAM_REGION = re.compile(r"\{0x([0-9A-Fa-f]+)u, 0x[0-9A-Fa-f]+u, \(uint8_t \*\)&?(\w+), \d+u\}")
+
+
+def ram_source():
+    """spa's ram.c for the port: each of its variables at its own Pocket address in spa's work RAM, which is the
+    cartridge's RAM at 8000 (layer.c, ngp/game.h's ram_at: 8000 + address - 4000), so that the RAM is spa's byte for
+    byte as before the typed C (the records by address, spa_rec's regions, the port's reads of spa's RAM by address,
+    the dumps the ROM starts from); its functions __banked. The address is ram_variables.txt's (a variable the
+    typed C moved out of the RAM) or the first of the region spa_regions gives it"""
+    places = {}
+    for line in (DECOMPILED / "ram_variables.txt").read_text(encoding="utf-8").splitlines():
+        words = line.split()
+        if len(words) >= 4 and words[3] == "moved":
+            places[words[1]] = int(words[0], 16)
+    lines = (DECOMPILED / "ram.c").read_text(encoding="utf-8", errors="replace").splitlines()
+    for match in RAM_REGION.finditer("\n".join(lines)):
+        places.setdefault(match.group(2), int(match.group(1), 16))
+    out, missing, placed = [], [], {}
+    for number, line in enumerate(lines):
+        if (match := RAM_VARIABLE.match(line)) and match.group(1) != "return":
+            if match.group(2) not in places:
+                missing.append(match.group(2))
+                out.append(line)
+                continue
+            place = places[match.group(2)]
+            if not 0x4000 <= place < 0x7000:
+                raise SystemExit(f"ram.c's {match.group(2)} at {place:04X}: not the work RAM's")
+            out.append(f"/* {line} spa_program.h's, at {0x8000 + place - 0x4000:04X} (ram_placed) */")
+            placed[match.group(2)] = place
+        elif re.match(r"^[A-Za-z_][\w \*]*\b\w+\([^;]*\)\s*$", line) and not line.startswith("static") \
+                and number + 1 < len(lines) and lines[number + 1] == "{":
+            out.append(banked_header(line))
+        else:
+            out.append(line)
+    if missing:
+        raise SystemExit(f"ram.c's variables with no address: {missing}")
+    return out, placed
+
+
+def ram_placed(header, placed):
+    """program.h's declarations of ram.c's variables (extern T name; extern T name[N];) as SDCC's absolute ones at
+    their place in the cartridge's RAM (static __at, as ngp/game.h's spa_ram: no storage, the address a constant), for
+    every file; ram.c's definitions go (ram_source). The header changed in place; gives the count"""
+    count = 0
+    for index, line in enumerate(header):
+        if (match := re.match(r"^extern ((?:struct )?\w+) (\w+)(\[\w+\])?;$", line)) and match.group(2) in placed:
+            kind, name, size = match.groups()
+            header[index] = f"static __at(0x{0x8000 + placed[name] - 0x4000:04X}) {kind} {name}{size or ''};"
+            count += 1
+    return count
+
+
+def struct_members(header):
+    """{struct: [member names in order]} of program.h's structs that a function hands back (NAME_Result)"""
+    members, name = {}, None
+    for line in header:
+        if (match := re.match(r"^struct (\w+_Result)$", line)):
+            name, members[match.group(1)] = match.group(1), []
+        elif name and line.startswith("};"):
+            name = None
+        elif name and (match := re.match(r"^\t[\w ]+?\b(\w+);$", line)):
+            members[name].append(match.group(1))
+    return members
+
+
+def top_level_split(text):
+    """the pieces of 'text' between its commas outside brackets"""
+    pieces, depth, start = [], 0, 0
+    for at, char in enumerate(text):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(char, 0)
+        if char == "," and not depth:
+            pieces.append(text[start:at].strip())
+            start = at + 1
+    return pieces + [text[start:].strip()]
+
+
+def compound_literals(header, texts):
+    """return (struct NAME_Result){a, b, ...}; (a compound literal, which SDCC does not have) as a block that sets
+    a local of the struct member by member and returns it. The texts changed in place; gives the count"""
+    members = struct_members(header)
+    count = 0
+    for text in texts:
+        for index, line in enumerate(text):
+            if not (match := re.match(r"^(\s*)return \(struct (\w+)\)\{", line)):
+                continue
+            end = closing(line, match.end(), "{", "}")
+            if line[end + 1:].strip() != ";":
+                raise SystemExit(f"a compound literal not alone in its return: {line.strip()}")
+            values = top_level_split(line[match.end():end])
+            names = members[match.group(2)]
+            if len(values) != len(names):
+                raise SystemExit(f"{match.group(2)}: {len(values)} values for {len(names)} members: {line.strip()}")
+            sets = " ".join(f"literal.{name} = {value};" for name, value in zip(names, values))
+            text[index] = f"{match.group(1)}{{ struct {match.group(2)} literal; {sets} return literal; }}"
+            count += 1
+    return count
+
+
+def object_refs_port(header):
+    """program.h's obj_from_ref and obj_ref ("a port gives its own of the three functions"): spa's work RAM is at 8000
+    (ram_at), so an ObjRef of it is its place there less 4000; a value that is no address of the work RAM has a place
+    apart, as in spa's (obj_none, there 64 KB): here one record for 0 and one for any other (the free list's FFFFh),
+    which keeps that value for obj_ref"""
+    first = header.index("extern uint8_t obj_none[0x10000 + 0x4C];")
+    last = next(i for i in range(first, len(header)) if header[i].startswith("static inline uint32_t obj_addr("))
+    port = ["/* (tools/extract_spa_objects.py: the port's, object_refs_port) */",
+            "extern uint8_t obj_none[2][0x4C];",
+            "extern ObjRef obj_none_ref;",
+            "static inline struct Object *obj_from_ref(ObjRef ref)",
+            "{",
+            "\tif ((uint16_t)(ref - 0x4000u) < 0x4000u)",
+            "\t\treturn (struct Object *)(uint16_t)(ref + 0x4000u);",
+            "\tif (!ref)",
+            "\t\treturn (struct Object *)obj_none[0];",
+            "\tobj_none_ref = ref;",
+            "\treturn (struct Object *)obj_none[1];",
+            "}",
+            "static inline ObjRef obj_ref(const struct Object *object)",
+            "{",
+            "\tif ((const uint8_t *)object == obj_none[1])",
+            "\t\treturn obj_none_ref;",
+            "\tif ((const uint8_t *)object == obj_none[0])",
+            "\t\treturn 0u;",
+            "\treturn object ? (ObjRef)((uint16_t)object - 0x4000u) : 0u;",
+            "}",
+            "/* the Pocket's address of an object, where the program takes it as a number */"]
+    end = last - 1 if header[last - 1].startswith("/*") else last
+    return header[:first] + port + header[end:]
+
+
+# program.h's routines by number: "\tName_ROUTINE,   /* 2000A0 */" in the enum's order (NO_ROUTINE first, 0)
+ROUTINE_ROW = re.compile(r"^\t(\w+)_ROUTINE,\s+/\* ([0-9A-Fa-f]{6}) \*/")
+
+
+def routine_addresses(header):
+    """[(name, address)] of the routines by their numbers, from 1"""
+    return [(m.group(1), int(m.group(2), 16)) for line in header if (m := ROUTINE_ROW.match(line))]
+
+
+def routines_source(routines):
+    """spa_routines.c: what table.c's ngp_game_code gave routine_stored and routine_of (table.c's code table is the
+    pieces of ngp_game_call here, table_source): the routines' addresses by number, in one bank with the two"""
+    lines = ["/* tools/extract_spa_objects.py: the routines' Pocket addresses by number (program.h's enum), "
+             "routine_stored and routine_of */", '#include "spa_program.h"', "",
+             "static const uint32_t routine_address[ROUTINE_COUNT] =", "{", "\t0x000000u,"]
+    lines += [f"\t0x{address:06X}u,    /* {name} */" for name, address in routines]
+    lines += ["};", "", "uint32_t routine_stored(unsigned number) __banked", "{",
+              "\treturn routine_address[number];", "}", "",
+              "/* (the rows are by address, and the top byte of what is kept is not part of it) */",
+              "unsigned routine_of(uint32_t stored) __banked", "{", "\tunsigned low = 1, high = ROUTINE_COUNT;", "",
+              "\tstored &= 0xFFFFFFu;", "\twhile (low < high)", "\t{",
+              "\t\tconst unsigned middle = (low + high) / 2;", "\t\tif (routine_address[middle] < stored)",
+              "\t\t\tlow = middle + 1;", "\t\telse", "\t\t\thigh = middle;", "\t}",
+              "\treturn low < ROUTINE_COUNT && routine_address[low] == stored ? low : NO_ROUTINE;", "}"]
+    return lines
+
+
+def routine_constants(routines):
+    """ROUTINE(name) as its address, a constant (spa's is routine_stored(number), a call): the lines that put it so,
+    for the end of spa_program.h"""
+    return ["/* (tools/extract_spa_objects.py) ROUTINE(name): the routine's Pocket address, a constant */",
+            "#undef ROUTINE", "#define ROUTINE(name) ((uint32_t)name##_RADDR)",
+            *[f"#define {name}_RADDR 0x{address:06X}u" for name, address in routines]]
 
 
 def comment_above(lines, header):
@@ -228,15 +620,17 @@ def table_source():
     lines = (DECOMPILED / "table.c").read_text(encoding="utf-8", errors="replace").splitlines()
     first = lines.index("const ngp_code_entry ngp_game_code[] =")
     last = lines.index("};", first)
+    # (a row of NULL: a number whose routine the runtime does not call by address, the BIOS's vectors' jumps)
     entries = sorted((int(m.group(1), 16), m.group(2)) for m in
-                     (re.match(r"\s*\{ 0x([0-9A-Fa-f]+)u, (\w+) \},", line) for line in lines[first + 2:last]))
+                     (re.match(r"\s*\{ 0x([0-9A-Fa-f]+)u, (\w+) \},", line) for line in lines[first + 2:last])
+                     if m and m.group(2) != "NULL")
     pieces = []
     for address, name in entries:
         if not pieces or len(pieces[-1]) == CALLS_PER_PIECE or pieces[-1][0][0] >> 16 != address >> 16:
             pieces.append([])
         pieces[-1].append((address, name))
     statics = {m.group(1) for m in (re.match(r"static void (\w+)\(void\)", line) for line in lines) if m}
-    files, dispatch = [], []
+    files, dispatch, file_of = [], [], {}
     for number, piece in enumerate(pieces, 1):
         function = f"ngp_game_call_{number:02d}"
         if (number - 1) % PIECES_PER_FILE == 0:
@@ -249,22 +643,49 @@ def table_source():
                  f"int {function}(uint16_t low) __banked", "{", "\tswitch (low)", "\t{"]
         for address, name in piece:
             body += [f"\tcase 0x{address & 0xFFFF:04X}u:", f"\t\t{name}();", "\t\treturn 1;"]
+            if name in statics:
+                file_of[name] = len(files) - 1
         body += ["\t}", "\treturn 0;", "}"]
         dispatch += [f"\tif (address >= 0x{piece[0][0]:06X}u && address <= 0x{piece[-1][0]:06X}u)",
                      f"\t\treturn {function}((uint16_t)address);"]
-    # table.c's static helpers in its code table (a call with fixed arguments) stay in table.c, in bank 0 where any
-    # bank sees them, no longer static, and the pieces declare them
-    helpers = sorted({name for piece in pieces for _, name in piece} & statics)
-    lines = [f"void {m.group(1)}(void)" if (m := re.match(r"static void (\w+)\(void\)$", line)) and m.group(1) in helpers
-             else line for line in lines]
-    for name, body in files:
-        body[2:2] = [f"void {helper}(void);" for helper in helpers]
+    # table.c's static helpers in its code table (a call with fixed arguments: 185 of them, ~4.6 KB, more than bank
+    # 0 has room for) go, still static, with their comments, to the file of the piece that calls them
+    helpers = {}
+    for name in sorted(file_of):
+        at = lines.index(f"static void {name}(void)")
+        start = at
+        if lines[at - 1].endswith("*/"):
+            start = next(i for i in range(at - 1, -1, -1) if lines[i].startswith("/*"))
+        end = lines.index("}", at)
+        helpers[name] = [""] + lines[start:end + 1]
+        lines[start:end + 1] = []
+    for number, (name, body) in enumerate(files):
+        body[2:2] = [line for helper in sorted(helpers) if file_of[helper] == number for line in helpers[helper]]
+    first = lines.index("const ngp_code_entry ngp_game_code[] =")
+    last = lines.index("};", first)
     switch = ["/* (tools/extract_spa_objects.py) the code the runtime calls by address: the interrupts' handlers and the",
               "   objects' routines, in the pieces spa_calls_NN.c. 1, or 0 when none is there */"]
     switch += [f"int ngp_game_call_{n:02d}(uint16_t low) __banked;" for n in range(1, len(pieces) + 1)]
     switch += ["", "int ngp_game_call(uint32_t address)", "{"] + dispatch + ["\treturn 0;", "}"]
     count = next(i for i in range(last, len(lines)) if lines[i].startswith("const unsigned ngp_game_code_count"))
-    return lines[:first] + switch + lines[count + 1:], files
+    table = lines[:first] + switch + lines[count + 1:]
+    # what reads ngp_game_code goes with it: its check against ROUTINE_COUNT, and routine_stored and routine_of
+    # (spa_routines.c's); obj_none is the port's (object_refs_port: two records, not 64 KB)
+    table = [line for line in table if not line.startswith("_Static_assert(sizeof ngp_game_code")]
+    start = table.index("#ifndef NGP_ROUTINE_NUMBERS")
+    end = table.index("#endif", start)
+    table[start:end + 1] = []
+    # the tables the runtime would load from spa's assets by name (game_tables and their *_data pointers): the port
+    # reads spa's ROM by address (layer.c's data8/16/32), and bank 0 has no room for their ~900 bytes
+    start = table.index("const game_table game_tables[] =")
+    if table[start - 1].startswith("/*"):
+        start -= 1
+    end = next(i for i in range(start, len(table)) if table[i].startswith("const size_t game_table_count"))
+    table[start:end + 1] = []
+    table = [line for line in table if not re.fullmatch(r"const void \*\w+_data;", line)]
+    at = table.index("uint8_t obj_none[0x10000 + 0x4C];")
+    table[at:at + 1] = ["uint8_t obj_none[2][0x4C];", "ObjRef obj_none_ref;"]
+    return table, files
 
 
 def main():
@@ -288,7 +709,9 @@ def main():
         parser.error("give --routines or --all")
     # table.c (the registers, the tables of code by address and its static helpers) is built whole, as it comes,
     # with program.h giving it spa_program.h's prototypes
-    wanted = [n for n in code if code[n][0] != "table.c"] if args.all else table_names(args.routines)
+    # (ram.c is built whole too, spa_ram.c; ram_image.c is spa-decomp's check's, not the game's)
+    whole = ("table.c", "ram.c", "ram_image.c")
+    wanted = [n for n in code if code[n][0] not in whole] if args.all else table_names(args.routines)
     left_out = {name for name in args.left_out.split(",") if name}
     if left_out - set(wanted):
         parser.error(f"--left-out: not spa's functions: {sorted(left_out - set(wanted))}")
@@ -314,20 +737,58 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for old in sorted(out.glob("spa_objects_*.c")):
         old.unlink()
-    header = program_header()
+    header = object_refs_port(program_header())
+    routines = routine_addresses(header)
+    # the records of ram.c are declared before their structs are (an array of an incomplete type, which MSVC takes
+    # and clang and SDCC do not): they go to the end, with ROUTINE's constants
+    ram, placed = ram_source()
+    # ram.c's spa_rec looks an address up in its regions of C storage (~1,200 cycles, a quarter of the act's): here
+    # every region is at its Pocket address (ram_placed), so the record is the RAM's byte, ram_at
+    start = ram.index("void *spa_rec(uint32_t address) __banked")
+    ram[start:ram.index("}", start) + 1] = ["/* (spa_rec: spa_program.h's macro, ram_at) */"]
+    at = header.index("void *spa_rec(uint32_t address) __banked;")
+    header[at] = "#define spa_rec(address) ((void *)ram_at(address))   /* the port's: its regions are at their addresses */"
+    records = [line for line in header if re.match(r"^extern struct \w+ \w+\[\w+\];$", line)]
+    header = [line for line in header if line not in records]
+    guard_end = len(header) - 1 - header[::-1].index("#endif")
+    header[guard_end:guard_end] = records + [""] + routine_constants(routines) + [""]
+    variables = ram_placed(header, placed)
+    literals = compound_literals(header, texts) + struct_returns(texts)
+    outs, out_names = out_pointers(header, texts)
+    held, copies = held_struct_pointers(header, texts)
     fields = struct_fields(header, texts)
     table_indexes(header, texts)
+    if copies:
+        print(f"ROM structs kept by pointer as copies (layer.c's data_copy): {', '.join(copies)}")
+    types = rom_array_types()
+    reads = rom_reads(texts, types)
     if renamed:
         header += ["", f"/* spa's functions the port writes, kept under their names with {args.renamed} "
                    "(extract_spa_objects.py --renamed) */", *renamed]
     (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"
                                    '#include "spa_program.h"\n', encoding="utf-8", newline="\n")
+    # program.h's headers: ref.h's prototypes __banked (ram.c's functions), rom_refs.h as it comes, rom_data.h the
+    # port's; ram.c and the routines by number
+    write = lambda name, lines: (out / name).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    write("ref.h", [banked(line) for line in (DECOMPILED / "ref.h").read_text(encoding="utf-8").splitlines()])
+    write("rom_refs.h", (DECOMPILED / "rom_refs.h").read_text(encoding="utf-8").splitlines())
+    write("rom_data.h", rom_data_header())
+    reads += rom_reads([ram], types)
+    literals += compound_literals(header, [ram])
+    outs += out_pointers(header, [ram], out_names)[0]
+    write("spa_ram.c", ram)
+    write("spa_routines.c", routines_source(routines))
 
     for old in sorted(out.glob("spa_calls_*.c")):
         old.unlink()
     if args.all:
         table, calls = table_source()
+        reads += rom_reads([table], types)
+        literals += compound_literals(header, [table])
+        outs += out_pointers(header, [table], out_names)[0]
+        for _, body in calls:
+            outs += out_pointers(header, [body], out_names)[0]
         (out / "spa_table.c").write_text("\n".join(table) + "\n", encoding="utf-8", newline="\n")
         for name, body in calls:
             (out / name).write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
@@ -344,7 +805,9 @@ def main():
     for number, (names, pack) in enumerate(packs, 1):
         write_pack(out, number, names, pack)
     print(f"{out}: {len(chosen)} routines in {len(packs)} files, {len(missing)} names not in the C, "
-          f"{fields} fields of ROM structs read by themselves")
+          f"{fields} fields of ROM structs read by themselves ({held} pointers kept as addresses), {reads} reads of "
+          f"ROM arrays by address, {variables} RAM variables at their places, {literals} compound literals as blocks, "
+          f"{outs} calls of {len(out_names)} struct-returning functions with a pointer to the result")
 
 
 if __name__ == "__main__":

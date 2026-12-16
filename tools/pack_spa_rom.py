@@ -19,6 +19,7 @@ build spa_bank_data[], each bank's bytes), spa_rom_map.h (SPA_ROM_LAST_BANK).
 """
 import argparse
 import re
+import sys
 from pathlib import Path
 
 CARTRIDGE = 0x200000
@@ -50,6 +51,61 @@ def without_z80_code(rom):
     return bytes(rom), zeroed
 
 
+PIECES = SPA / "assets" / "pieces"
+ROM_REFS = SPA / "build" / "decompiled" / "rom_refs.h"
+
+
+def piece_bytes(name):
+    """a piece of spa-decomp's assets/pieces: (its address, its bytes)"""
+    rows = (PIECES / "pieces.txt").read_text(encoding="utf-8").splitlines()
+    address, group = next((int(words[1], 16), words[2]) for words in (row.split() for row in rows)
+                          if len(words) == 3 and words[0] == name)
+    data, inside = bytearray(), False
+    for row in (PIECES / f"{group}.txt").read_text(encoding="utf-8").splitlines():
+        if row.startswith("["):
+            inside = row == f"[{name}]"
+        elif inside and row.startswith("hex "):
+            data += bytes.fromhex(row[4:])
+    return address, bytes(data)
+
+
+def apply_edits(rom, path):
+    """the port's changes to spa's data (assets/gg_edits.txt says how they are written): the ROM with them, and what
+    was changed"""
+    sys.path.insert(0, str(SPA / "tools"))
+    from forms import sprite                    # spa-decomp's converter of sprite frames
+    tiles = int(re.search(r"#define SpriteTiles_ADDRESS ROM_DATA\(SpriteTiles, 0x0u, 0x([0-9A-F]+)u\)",
+                          ROM_REFS.read_text(encoding="utf-8")).group(1), 16)
+    rom, done = bytearray(rom), []
+    sections, current = [], None
+    for row in Path(path).read_text(encoding="utf-8").splitlines():
+        if not row.strip() or row.startswith("#"):
+            continue
+        if row.startswith("["):
+            current = (row.strip("[] \n").split(), [])
+            sections.append(current)
+        else:
+            current[1].append(row.strip())
+    for (kind, name), rows in sections:
+        if kind == "tile":
+            if len(rows) != 8 or any(len(r) != 8 or set(r) - set(".123") for r in rows):
+                raise SystemExit(f"{path}: [tile {name}]: 8 rows of 8 of . 1 2 3")
+            words = [sum(".123".index(r[p]) << (14 - 2 * p) for p in range(8)) for r in rows]
+            at = tiles + 16 * int(name, 16) - CARTRIDGE
+            rom[at:at + 16] = b"".join(word.to_bytes(2, "little") for word in words)
+            done.append(f"tile {name}")
+        elif kind == "sprite":
+            address, old = piece_bytes(name)
+            new = sprite.sprite_from_text(rows)
+            if new is None or len(new) > len(old):
+                raise SystemExit(f"{path}: [sprite {name}]: not a frame, or longer than its {len(old)} bytes")
+            rom[address - CARTRIDGE:address - CARTRIDGE + len(new)] = new
+            done.append(f"sprite {name}")
+        else:
+            raise SystemExit(f"{path}: [{kind} {name}]: not a kind of change it knows")
+    return bytes(rom), done
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
@@ -58,8 +114,12 @@ def main():
     which.add_argument("--all", action="store_true", help="the whole cartridge, 200000-3FFFFF")
     parser.add_argument("--out", required=True)
     parser.add_argument("--first-bank", type=int, required=True)
+    parser.add_argument("--edits", help="the port's changes to spa's data (assets/gg_edits.txt), applied first")
     args = parser.parse_args()
     rom, zeroed = without_z80_code(Path(args.rom).read_bytes())
+    if args.edits:
+        rom, done = apply_edits(rom, args.edits)
+        print(f"{args.edits}: {', '.join(done)}")
 
     if args.all:
         layout, banks = None, list(range(CARTRIDGE // BANK, CARTRIDGE // BANK + 0x80))

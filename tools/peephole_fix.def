@@ -1,0 +1,9 @@
+// SDCC 4.5's peephole optimizer, pushing two byte arguments that are both A, can write `ld hl, a`, which the Z80
+// does not have (sdasz80: "Invalid Addressing Mode"); this rule, run after it, makes it the two loads it meant.
+// tools/build.py compiles a file again with it (--peep-file) when the assembler refused the file.
+replace restart {
+	ld	hl, a
+} by {
+	ld	l, a
+	ld	h, a
+}

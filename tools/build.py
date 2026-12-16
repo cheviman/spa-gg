@@ -73,6 +73,19 @@ def run_all(commands, threads=16):
     headers = header_hashes(commands)
 
     def one(command):
+        result = compiled(command)
+        # SDCC 4.5's peephole optimizer can write an instruction the Z80 does not have (`ld hl, a`, from byte
+        # arguments that are both A after a test of a byte: Knux_ChkHit(0u, ...) in spa's objects); that file again
+        # with tools/peephole_fix.def's rule, which makes it two loads (without the peephole pass the file grew ~4%
+        # and its bank went over 16 KB)
+        if result.returncode and "Invalid Addressing Mode" in result.stdout + result.stderr:
+            retried = compiled([*command[:1], "--peep-file", HERE / "tools" / "peephole_fix.def", *command[1:]])
+            retried.stdout = ("(assembly refused SDCC's peephole output: compiled again with "
+                              "tools/peephole_fix.def)\n" + retried.stdout)
+            return retried
+        return result
+
+    def compiled(command):
         key, output = cache_key(command, headers), Path(command[command.index("-o") + 1])
         cached = CACHE / f"{key}.rel"
         if cached.exists():                     # the same command, source and headers: the object as it came out
@@ -136,14 +149,18 @@ PORT_BANKED = ("player", "camera", "collision", "anim")
 # their own after the port's
 SCREEN_BANKED = ("screen", "flash", "spa_video")
 # spa's functions written by hand (src/spa_hand.c, SPA_HAND), in a bank of their own after the screens'
-HAND_BANKED = ("spa_hand",)
+# (none since spa-decomp's typed C, 15-12-2026: src/spa_hand.c is written against the C before it, whose prototypes
+# took and gave back registers; it is left out of the build until it is ported to the new ones)
+HAND_BANKED = ()
+LEFT_OUT_SOURCES = ("spa_hand",)                 # src's files not compiled (spa_hand.c, as above)
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
 SPA_VIDEO = ("ApplyWindow", "CopySprToVDP", "RefreshScrReg", "ApplyPalettes", "CopyReqTiles", "CopyScr1Buf",
              "CopyScr2Buf", "DrawMapColumn", "DrawMapRow", "DrawLvlBlock")
 # and spa's functions the act spends the most in, written by hand in src/spa_hand.c (checked against spa's by
 # tools/check_hand.py)
-SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject", "BGCollChk1", "BGCollChk2",
+SPA_HAND_BEFORE_TYPED_C = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject", "BGCollChk1", "BGCollChk2",
             "BGCollChk3", "BGCollChk4", "WaitSomeFrames")
+SPA_HAND = ()
 
 
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
@@ -165,6 +182,7 @@ def first_dump(act):
 
 
 SPA_C = HERE / "build" / "spa_c"
+SPA_WHOLE = ("spa_ram", "spa_routines")     # extract_spa_objects.py's files of spa's built whole, a bank each
 SPA_INCLUDE = ["-I", SPA_C, "-I", HERE / "src"]
 
 
@@ -195,18 +213,23 @@ def spa_code(sdcc, build, first_code, left_out=()):
     packed again when there was no measure yet or a bank came out over 16 KB (a function grew). Returns
     [(bank, source)]; spa_table.c is left to the fixed code. left_out: functions the port writes instead"""
     spa_c, spa_include = SPA_C, SPA_INCLUDE
-    for attempt in range(2):
+    # (three tries: a function's bytes move a little with the file it lands in, and spa's typed C of 15-12-2026
+    # needed a second measure after its first packing)
+    for attempt in range(3):
         shutil.rmtree(spa_c, ignore_errors=True)
         packing = ["--sizes", SPA_CODE_SIZES] if SPA_CODE_SIZES.exists() else ["--lines", "850"]
         run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing,
              "--left-out", ",".join(left_out), *(["--renamed", "spa_"] if left_out else [])])
-        code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c")),
-                                    first_code))
+        # (spa_ram.c, spa's work RAM's variables and functions, and spa_routines.c, the routines by number: each in
+        # a bank of its own with its tables)
+        code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c"))
+                                    + [spa_c / f"{name}.c" for name in SPA_WHOLE], first_code))
         copies = widened([path for _, path in code_banks], spa_include, "spa_c", low=True)
         # spa's merges into a byte or a word of its 32-bit registers, as stores of that part (SDCC did them on the
         # whole 4 bytes: a byte at bits 8-15 was ~860 cycles)
         run([sys.executable, "-u", HERE / "tools" / "narrow_stores.py", spa_c / "spa_program.h", *copies.values()])
         run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", *SPA_OPTIMIZE, "--codeseg", f"BANK{number}",
+                  *(["--constseg", f"BANK{number}"] if path.stem in SPA_WHOLE else []),
                   *spa_include, "-o", build / f"{path.stem}.rel", copies[path]] for number, path in code_banks])
         objects = [path for _, path in code_banks if path.stem.startswith("spa_objects_")]
         sizes, areas = code_sizes(objects, [build / f"{path.stem}.rel" for path in objects])
@@ -351,6 +374,8 @@ def main():
                         "spa's recordings (build/ref/dumps/RECORDING; tools/make_campath.py; main.c's CAMPATH)")
     parser.add_argument("--free-camera", action="store_true", help="stage 2's ROM: the camera moved by the pad, 8 "
                         "pixels a step, from --start (tools/check_acts.py)")
+    parser.add_argument("--no-edits", action="store_true", help="spa's ROM as it is, without assets/gg_edits.txt's "
+                        "changes (the Game Gear's texts: Press 1, Options): to compare")
     parser.add_argument("--play", metavar="DUMP", help="the RAM dump (ngpref --dump) the normal ROM starts from: "
                         "spa's player and camera there (tools/make_play.py); default the act's first dump")
     parser.add_argument("--spa", action="store_true", help="the playable ROM with spa's decompiled C as the game (plan "
@@ -420,7 +445,7 @@ def main():
     data_last = max(int(match.group(1)) for path in generated.glob("*.c")
                     if (match := re.fullmatch(r"\w+_bank(\d+)", path.stem)))
     run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
-         "--first-bank", str(data_last + 1)])
+         "--first-bank", str(data_last + 1), *([] if args.no_edits else ["--edits", HERE / "assets" / "gg_edits.txt"])])
     first_code = data_last + 1 + SPA_ROM_BANKS
     code_banks = spa_code(sdcc, build, first_code, SPA_VIDEO + SPA_HAND if args.spa else ())
     port_bank = code_banks[-1][0] + 1
@@ -431,7 +456,8 @@ def main():
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
-                     and path.stem not in SCREEN_BANKED and path.stem not in HAND_BANKED)
+                     and path.stem not in SCREEN_BANKED and path.stem not in HAND_BANKED
+                     and path.stem not in LEFT_OUT_SOURCES)
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED]
     screen_banked = [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
     hand_banked = [HERE / "src" / f"{module}.c" for module in HAND_BANKED]
@@ -458,7 +484,7 @@ def main():
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
          f"-Wl-b_BANK{screen_bank}=0x{screen_bank * 0x10000 + 0x4000:X}",
-         f"-Wl-b_BANK{hand_bank}=0x{hand_bank * 0x10000 + 0x4000:X}",
+         *([f"-Wl-b_BANK{hand_bank}=0x{hand_bank * 0x10000 + 0x4000:X}"] if hand_banked else []),
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
          *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked],

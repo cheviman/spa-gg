@@ -20,14 +20,15 @@
 #define OBJ_STACK_PTR 0x4016UL          /* ObjStackPtr: spa's stack at the object loop */
 #define OBJECT_NEXT 6                   /* struct Object's Next: the next record's address in the page */
 
-void Gbl_FrameLoop(void) __banked;      /* spa's: the global object's frame end (WaitSomeFrames, the joypad, ...) */
+void Gbl_FrameLoop(uint32_t carried) __banked;     /* spa's: the global object's frame end (WaitSomeFrames, the joypad, ...) */
 
 void flash_start(void) __banked;
 
 /* 'size' bytes of a bank of the dump to a bank of the cartridge's RAM, through the system's RAM (both are slot 2's) */
 static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank, uint16_t size)
 {
-	static uint8_t piece[256];
+	uint8_t piece[256];                 /* on the stack: it runs once, at the start, when the stack is shallow, and
+	                                       spa's typed C needs the RAM for its deeper frames */
 	uint16_t offset;
 
 	for (offset = 0; offset < size; offset += sizeof(piece))
@@ -69,8 +70,7 @@ void spa_play_run(void)
 	hand_over[17] = ENTRY_XIY;
 	hand_over[18] = ENTRY_XIZ;
 	hand_over[19] = ENTRY_XSSP;
-	xiz = ENTRY_XIZ;
-	xiy = ENTRY_XIY;
+	ngp_game_set_object(ENTRY_XIZ);
 	sr_rest = ENTRY_SR & ~0xD7u;
 	f_alt_rest = 0;
 	memory_sp = ENTRY_XSSP;
@@ -82,13 +82,17 @@ void spa_play_run(void)
 void spa_play_run(void)
 {
 	SMS_enableSRAMBank(WORK_RAM_BANK);      /* spa's RAM in slot 2 for good (ram_at's array at 8000) */
+	uint32_t object = ROOT_OBJECT;
+
 	memory_sp = RAM32(OBJ_STACK_PTR);
-	xiz = ROOT_OBJECT;
-	Gbl_FrameLoop();
-	for (;;)
+	ngp_game_set_object(object);
+	Gbl_FrameLoop(0);
+	for (;;)                                /* (EntryPoint's last loop: the routine may move 'self') */
 	{
-		xiz = LINKED(xiz, RAM16(xiz + OBJECT_NEXT));
-		call_code(RAM32(xiz));
+		object = LINKED(object, RAM16(object + OBJECT_NEXT));
+		ngp_game_set_object(object);
+		call_code(RAM32(object));
+		object = ngp_game_object();
 	}
 }
 #endif

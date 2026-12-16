@@ -23,6 +23,10 @@
 
 #define NGP_NORETURN
 
+/* the console's hardware as spa's typed C reaches it (spa-decomp's rounds 3-5): the console-decomp's interface, which
+   src/hardware.c gives over the layer's bus (the Pocket's addresses the console's own src/hardware.c writes) */
+#include "ngp/hardware.h"
+
 /* ---- spa's memories by address ---- */
 
 /* spa's work RAM: the byte of spa's address in the cartridge's RAM, paged in slot 2 while spa's C runs (layer.c):
@@ -103,6 +107,9 @@ void ngp_swi(unsigned number, uint32_t next);
 void ngp_code_copied(uint32_t to, uint32_t length);
 void ngp_unknown_call(uint32_t address, uint32_t at);
 void ngp_control_write16(unsigned number, uint32_t value);
+/* the running object's address (spa's table.c: its 'self' pointer, which the dump's start sets) */
+void ngp_game_set_object(uint32_t address);
+uint32_t ngp_game_object(void);
 void ngp_power_off(void);
 void ngp_restart(void);
 void ngp_restart_marked(void);

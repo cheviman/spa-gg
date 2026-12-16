@@ -1,0 +1,113 @@
+# spa-gg: the port's changes to spa's data for the Game Gear, which tools/pack_spa_rom.py --edits applies to the
+# cartridge's bytes it packs (the test ROM, build.py --test-spa, keeps spa's as they are). A section a change:
+#   [tile XXXX] and 8 rows of 8 pixels (. 1 2 3: the colour's index, 0 the clear one): sprite tile XXXX of
+#       SpriteTiles (spa-decomp's sprites/tiles.png), as spa-decomp's tools/forms/sprite.py reads tiles
+#   [sprite NAME] and a sprite frame as spa-decomp's sprites/*.txt write it (tools/forms/sprite.py's text, built by
+#       its sprite_from_text): the piece NAME of spa-decomp's assets/pieces, no longer than it was
+
+# The title's PRESS "A" BUTTON: the Game Gear's buttons are 1 and 2, so the A (only this frame has the tile,
+# title_f0) is a 1, in the font's way: its body colour 3, its shadow 1 to the right and below
+[tile 1E24]
+..3331..
+.33331..
+333331..
+113331..
+..3331..
+..3331..
+..3331..
+..1111..
+
+# and the frame PRESS 1, centred where PRESS "A" BUTTON was (-16 to 111, its middle 48; the 1, 22 to 71): the Game Gear's VDP shows 8
+# sprites on a line, so the 14 letters showed as PRESS "1" and no more; 6 show whole (P R E S S, a space, the 1)
+[sprite title_f0]
+tiles 6
+tile 1E1F 22 -7
+tile 1E20 30 -7
+tile 1E21 38 -7
+tile 1E22 46 -7
+tile 1E22 54 -7
+tile 1E24 66 -7
+
+# The title menu's GO TO ROOM is OPTIONS (Sebas, 15-12-2026). The menu's font is proportional (a letter can
+# start in one tile and end in the next), so OPTIONS is drawn whole from the game's own letters (O, P and T of the
+# title's PRESS "A" BUTTON, I and N of CONTINUE, S of START), 52 pixels, and cut in 7 tiles: GO TO ROOM's 5 (only
+# its frame has them) and the 2 of the title's quotes, which PRESS 1 above no longer shows
+[tile 1E37]
+.333331.
+33313331
+33313331
+33313331
+33313331
+33313331
+13333311
+.111111.
+
+[tile 1E38]
+3333331.
+33313331
+33313331
+33313331
+33333311
+3331111.
+3331....
+1111....
+
+[tile 1E39]
+33333331
+11333111
+..3331..
+..3331..
+..3331..
+..3331..
+..3331..
+..1111..
+
+[tile 1E3A]
+3331.333
+33313331
+33313331
+33313331
+33313331
+33313331
+33311333
+1111.111
+
+[tile 1E3B]
+331.3331
+33313333
+33313333
+33313333
+33313133
+33313113
+331131.1
+111.11..
+
+[tile 1E23]
+..31.333
+1.313331
+31313333
+33311333
+3331.111
+3331....
+33313333
+11111111
+
+[tile 1E25]
+3331....
+1111....
+331.....
+3331....
+3331....
+3331....
+3311....
+111.....
+
+[sprite TitleMenu_f1]
+tiles 7
+tile 1E37 8 -7
+tile 1E38 16 -7
+tile 1E39 24 -7
+tile 1E3A 32 -7
+tile 1E3B 40 -7
+tile 1E23 48 -7
+tile 1E25 56 -7
