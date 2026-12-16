@@ -531,14 +531,56 @@ def routines_source(routines):
              "routine_stored and routine_of */", '#include "spa_program.h"', "",
              "static const uint32_t routine_address[ROUTINE_COUNT] =", "{", "\t0x000000u,"]
     lines += [f"\t0x{address:06X}u,    /* {name} */" for name, address in routines]
+    # routine_of's search by halves was ~9,400 cycles on the Z80 (11 steps of 32-bit compares across the bank), 5% of
+    # the act: the cartridge's routines (200000-3FFFFF) are searched only among those of their 4 KB (the row each
+    # starts from), by halves on their low 16 bits (a table of their own, as the Z80 compares 16 bits at a time);
+    # the BIOS's (FFxxxx, the rows past the cartridge's: SYSTEM_CALL's) the same way among themselves, the copied
+    # code's (below the cartridge: a few rows) one by one
+    addresses = [0] + [address for _, address in routines]
+    assert addresses == sorted(addresses), "routine_of: the rows are not by address"
+    assert all(address >> 16 == 0xFF for address in addresses if address >= 0x400000), "routine_of: rows past the BIOS's page"
+    buckets = [next((row for row in range(1, len(addresses)) if addresses[row] >= 0x200000 + bucket * 0x1000),
+                    len(addresses)) for bucket in range(0x201)]
+    lines += ["};", "", "/* each row's low 16 bits */", "static const uint16_t routine_low[ROUTINE_COUNT] =", "{"]
+    lines += ["\t" + " ".join(f"0x{address & 0xFFFF:04X}u," for address in addresses[at:at + 8])
+              for at in range(0, len(addresses), 8)]
+    lines += ["};", "", "/* the first row of each 4 KB of the cartridge (200000 on), and past the last */",
+              "static const uint16_t routine_bucket[0x201] =", "{"]
+    lines += ["\t" + " ".join(f"{row}," for row in buckets[at:at + 16]) for at in range(0, len(buckets), 16)]
     lines += ["};", "", "uint32_t routine_stored(unsigned number) __banked", "{",
               "\treturn routine_address[number];", "}", "",
+              "/* the rows found last, by a byte of the address: a row is used only if its address is the one asked",
+              "   for, so what is there before the first is no matter. On the Game Gear in the cartridge's RAM, at the",
+              "   Pocket's 7A00-7BFF (the Z80's RAM past its sound driver, which nothing reaches here: spa_hand.c's)",
+              "   (most of the calls are an object's state, the same few each frame) */",
+              "#ifdef __SDCC", "static __at(0xBA00u) uint16_t routine_found[0x100];", "#else",
+              "static uint16_t routine_found[0x100];", "#endif", "",
+              "static unsigned routine_search(uint32_t stored, uint8_t page);", "",
               "/* (the rows are by address, and the top byte of what is kept is not part of it) */",
-              "unsigned routine_of(uint32_t stored) __banked", "{", "\tunsigned low = 1, high = ROUTINE_COUNT;", "",
-              "\tstored &= 0xFFFFFFu;", "\twhile (low < high)", "\t{",
-              "\t\tconst unsigned middle = (low + high) / 2;", "\t\tif (routine_address[middle] < stored)",
-              "\t\t\tlow = middle + 1;", "\t\telse", "\t\t\thigh = middle;", "\t}",
-              "\treturn low < ROUTINE_COUNT && routine_address[low] == stored ? low : NO_ROUTINE;", "}"]
+              "unsigned routine_of(uint32_t stored) __banked", "{",
+              "\tconst uint8_t page = (uint8_t)(stored >> 16);",
+              "\tconst uint8_t at = (uint8_t)stored ^ (uint8_t)((uint16_t)stored >> 8) ^ page;",
+              "\tunsigned row = routine_found[at];", "",
+              "\tstored &= 0xFFFFFFu;",
+              "\tif (row < ROUTINE_COUNT && routine_address[row] == stored)", "\t\treturn row;",
+              "\trow = routine_search(stored, page);",
+              "\tif (row != NO_ROUTINE)", "\t\troutine_found[at] = row;", "\treturn row;", "}", "",
+              "static unsigned routine_search(uint32_t stored, uint8_t page)", "{",
+              "\tuint16_t first, past, middle, key = (uint16_t)stored;", "",
+              "\tif ((uint8_t)(page - 0x20u) < 0x20u)", "\t{",
+              "\t\tmiddle = (uint16_t)((uint16_t)(uint8_t)(page - 0x20u) << 4) | (uint16_t)(key >> 12);",
+              "\t\tfirst = routine_bucket[middle];", "\t\tpast = routine_bucket[(uint16_t)(middle + 1u)];", "\t}",
+              "\telse if (page == 0xFFu)          /* the BIOS's, the rows past the cartridge's */", "\t{",
+              "\t\tfirst = routine_bucket[0x200];", "\t\tpast = ROUTINE_COUNT;", "\t}",
+              "\telse                             /* the copied code's, the rows before (or none) */", "\t{",
+              "\t\tfor (first = 1; first < routine_bucket[0]; first++)",
+              "\t\t\tif (routine_address[first] == stored)", "\t\t\t\treturn first;",
+              "\t\treturn NO_ROUTINE;", "\t}",
+              "\tmiddle = past;", "\twhile (first < middle)", "\t{",
+              "\t\tconst uint16_t at = (uint16_t)((uint16_t)(first + middle) >> 1);",
+              "\t\tif (routine_low[at] < key)", "\t\t\tfirst = (uint16_t)(at + 1u);", "\t\telse",
+              "\t\t\tmiddle = at;", "\t}",
+              "\treturn first < past && routine_low[first] == key ? first : NO_ROUTINE;", "}"]
     return lines
 
 
@@ -748,7 +790,15 @@ def main():
     ram[start:ram.index("}", start) + 1] = ["/* (spa_rec: spa_program.h's macro, ram_at) */"]
     at = header.index("void *spa_rec(uint32_t address) __banked;")
     header[at] = "#define spa_rec(address) ((void *)ram_at(address))   /* the port's: its regions are at their addresses */"
-    records = [line for line in header if re.match(r"^extern struct \w+ \w+\[\w+\];$", line)]
+    # and spa_rec_addr, the other way (a banked call of ~740 cycles, 5,000 a second of the act): every region is in
+    # the work RAM (4000-6FFF), so a record's address is its GG address less 4000h, a null pointer 0 (no argument of
+    # rec_addr has a side effect, so the macro may name it twice)
+    start = ram.index("uint32_t spa_rec_addr(const void *record) __banked")
+    ram[start:ram.index("}", start) + 1] = ["/* (spa_rec_addr: spa_program.h's macro) */"]
+    at = header.index("uint32_t spa_rec_addr(const void *record) __banked;")
+    header[at] = ("#define spa_rec_addr(record) ((record) ? (uint32_t)(uint16_t)((uint16_t)(const void *)(record) - 0x4000u)"
+                  " : 0u)   /* the port's */")
+    records =[line for line in header if re.match(r"^extern struct \w+ \w+\[\w+\];$", line)]
     header = [line for line in header if line not in records]
     guard_end = len(header) - 1 - header[::-1].index("#endif")
     header[guard_end:guard_end] = records + [""] + routine_constants(routines) + [""]

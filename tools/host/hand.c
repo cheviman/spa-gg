@@ -3,10 +3,10 @@
 
    hand ASSETS DUMPS FUNCTION FRAME... [--fuzz N SEED]       (a FRAME may be FIRST:LAST, every second frame)
 
-   A state is DUMPS/FRAME_main_ram.bin (the work RAM, 4000-6FFF) and random registers (xwa0, xbc0, xde0, xhl0, xix,
-   xiy, xiz). Each FRAME gives 1 + N cases: the dump's own, then N with the function's inputs changed at random (its
+   A state is DUMPS/FRAME_main_ram.bin (the work RAM, 4000-6FFF, into spa's variables by ram_image.c) and random
+   values of the registers the typed C still keeps (left_ix, left_iy, ...). Each FRAME gives 1 + N cases: the dump's own, then N with the function's inputs changed at random (its
    `fuzz`). spa's runs, its RAM and registers and result are kept, the state is put back, the hand's runs; then all of
-   the work RAM, the registers and the result must be the same. tools/check_hand.py builds it and runs it.
+   the work RAM, those registers and the result (field by field) must be the same. tools/check_hand.py builds it and runs it.
 
    Prints a line for each case that differs (the first 8 bytes or registers that do), then a summary. Exit 1 if any
    case differs. */
@@ -18,25 +18,28 @@
 
 #define RAM_SIZE 0x3000
 
-uint32_t hand_RefreshPalettes(uint32_t xix);
-uint32_t hand_GetLevelTileXY(uint32_t xwa0, uint16_t pos_y, uint16_t plane_select, uint32_t header);
-uint32_t hand_GetCollValue(uint32_t xwa0, uint32_t pos_y, uint16_t plane_select);
-void hand_GetCollDataPtr(uint32_t *p_point_x, uint32_t *p_point_y, uint32_t *p_horiz_map, uint32_t *p_tile_coll);
-void hand_CopySprites(uint32_t *p_xwa0, uint32_t *p_xbc0, uint32_t *p_xde0, uint32_t *p_xhl0, uint32_t *p_xix,
-                      uint32_t *p_xiy);
-void hand_BGCollChk1(uint32_t *p_point_x, uint32_t *p_point_y, uint32_t *p_angle, uint32_t *p_tile_coll);
-void hand_BGCollChk2(uint32_t *p_point_x, uint32_t *p_point_y, uint32_t *p_angle, uint32_t *p_tile_coll);
-void hand_BGCollChk3(uint32_t point_x, uint32_t *p_point_y, uint32_t *p_angle, uint32_t *p_tile_coll);
-void hand_BGCollChk4(uint32_t *p_point_x, uint32_t *p_point_y, uint32_t *p_angle, uint32_t *p_tile_coll);
-void hand_AddSpriteObject(uint16_t spr_key, uint16_t spr_frame, uint32_t *p_spr_attr, uint32_t *p_xbc0,
-                          uint32_t *p_xix, uint32_t *p_xiy);
+/* spa-decomp's ram_image.c: the typed C's variables from the RAM's bytes, and back */
+void ngp_ram_image_load(void);
+void ngp_ram_image_write(void);
+
+/* the hand's, as src/spa_hand.c defines them (a struct result through an out pointer, as on the Game Gear) */
+uint32_t hand_RefreshPalettes(uint8_t c0, uint8_t b0, uint16_t qbc0);
+uint16_t hand_GetLevelTileXY(uint16_t level_tile_xy, uint16_t pos_y, uint16_t plane_select, uint32_t header);
+uint32_t hand_GetCollValue(uint16_t level_tile_xy, uint16_t pos_y, uint16_t plane_select);
+void hand_GetCollDataPtr(struct GetCollDataPtr_Result *result_out, uint16_t point_x, uint16_t point_y_in);
+void hand_AddSpriteObject(struct AddSpriteObject_Result *result_out, uint32_t spr_entry_2, uint16_t spr_key,
+                          uint16_t spr_frame, uint16_t ix, uint16_t qix, uint16_t pos_y, uint16_t spr_attr_lo,
+                          uint16_t spr_attr_hi);
+void hand_CopySprites(struct CopySprites_Result *result_out, uint16_t rem_sprite_tiles, uint16_t qbc0, uint16_t palette_lo,
+                      uint16_t palette_hi);
 
 /* spa's own, as src/spa_hand.c calls them (the GG's build keeps them under these names) */
-uint32_t spa_RefreshPalettes(uint32_t xix_in) { return RefreshPalettes(xix_in); }
+uint32_t spa_RefreshPalettes(uint8_t c0, uint8_t b0, uint16_t qbc0) { return RefreshPalettes(c0, b0, qbc0); }
 
 static uint32_t seed = 1;
-static uint32_t outs[4];                /* a function's results through its pointers, compared too */
-static uint32_t args[4];                /* the arguments of a case (random, the fuzz's) */
+static uint32_t outs[8];                /* a function's result, field by field, compared too */
+static uint32_t args[8];                /* the arguments of a case (random, the fuzz's) */
+static int fuzz_round;                  /* 0: the dump's own state (its arguments still random) */
 
 static uint32_t next_random(void)
 {
@@ -46,8 +49,11 @@ static uint32_t next_random(void)
 
 /* ---- the functions ---- */
 
-static uint32_t run_spa_RefreshPalettes(void) { return RefreshPalettes(xix); }
-static uint32_t run_hand_RefreshPalettes(void) { return hand_RefreshPalettes(xix); }
+static void run_spa_RefreshPalettes(void) { outs[0] = RefreshPalettes((uint8_t)args[0], (uint8_t)args[1], (uint16_t)args[2]); }
+static void run_hand_RefreshPalettes(void)
+{
+	outs[0] = hand_RefreshPalettes((uint8_t)args[0], (uint8_t)args[1], (uint16_t)args[2]);
+}
 
 /* the palettes' refresh asked, some slots' users and fades changed, now and then a global fade */
 static void fuzz_RefreshPalettes(void)
@@ -83,51 +89,62 @@ static void random_point(void)
 		x = (uint16_t)((x + next_random() % 81u - 40u) % size_x);
 		y = (uint16_t)((y + next_random() % 81u - 40u) % size_y);
 	}
-	args[0] = (next_random() << 16) | x;
-	args[1] = (next_random() << 16) | y;
+	args[0] = x;
+	args[1] = y;
 	if (next_random() % 8 == 0)                 /* now and then past the level's edges (a probe above its top) */
-		args[1] = (args[1] & 0xFFFF0000u) | (uint16_t)(size_y + next_random() % 64u - 32u);
+		args[1] = (uint16_t)(size_y + next_random() % 64u - 32u);
 	args[2] = next_random() % 2 ? 0x100u : 0u;
 	args[3] = next_random();
 }
 
-static uint32_t run_spa_GetLevelTileXY(void)
+static void run_spa_GetLevelTileXY(void)
 {
-	return GetLevelTileXY(args[0], (uint16_t)args[1], (uint16_t)args[2], curLevelHdrOfs);
+	outs[0] = GetLevelTileXY((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2] | (uint8_t)args[3], curLevelHdrOfs);
 }
-static uint32_t run_hand_GetLevelTileXY(void)
+static void run_hand_GetLevelTileXY(void)
 {
-	return hand_GetLevelTileXY(args[0], (uint16_t)args[1], (uint16_t)args[2], curLevelHdrOfs);
+	outs[0] = hand_GetLevelTileXY((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2] | (uint8_t)args[3],
+	                              curLevelHdrOfs);
 }
-static uint32_t run_spa_GetCollValue(void) { return GetCollValue(args[0], args[1], (uint16_t)args[2] | (uint8_t)args[3]); }
-static uint32_t run_hand_GetCollValue(void)
+static void run_spa_GetCollValue(void)
 {
-	return hand_GetCollValue(args[0], args[1], (uint16_t)args[2] | (uint8_t)args[3]);
+	outs[0] = GetCollValue((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2] | (uint8_t)args[3]);
 }
-static uint32_t run_spa_GetCollDataPtr(void)
+static void run_hand_GetCollValue(void)
 {
-	outs[0] = args[0], outs[1] = args[1], outs[2] = args[3], outs[3] = ~args[3];
-	Coll_CurPlane = (uint8_t)(args[2] >> 8);
-	GetCollDataPtr(&outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
-}
-static uint32_t run_hand_GetCollDataPtr(void)
-{
-	outs[0] = args[0], outs[1] = args[1], outs[2] = args[3], outs[3] = ~args[3];
-	Coll_CurPlane = (uint8_t)(args[2] >> 8);
-	hand_GetCollDataPtr(&outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
+	outs[0] = hand_GetCollValue((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2] | (uint8_t)args[3]);
 }
 
-static uint32_t run_spa_CopySprites(void)
+static void colldata_outs(const struct GetCollDataPtr_Result *r)
 {
-	CopySprites(&xwa0, &xbc0, &xde0, &xhl0, &xix, &xiy);
-	return 0;
+	outs[0] = r->ret, outs[1] = r->point_y_in, outs[2] = r->horiz_map_lo, outs[3] = r->horiz_map_hi;
+	outs[4] = r->wall_map_lo, outs[5] = r->wall_map_hi, outs[6] = r->xix, outs[7] = r->tile_coll_in;
 }
-static uint32_t run_hand_CopySprites(void)
+static void run_spa_GetCollDataPtr(void)
 {
-	hand_CopySprites(&xwa0, &xbc0, &xde0, &xhl0, &xix, &xiy);
-	return 0;
+	Coll_CurPlane = (uint8_t)(args[2] >> 8);
+	struct GetCollDataPtr_Result r = GetCollDataPtr((uint16_t)args[0], (uint16_t)args[1]);
+	colldata_outs(&r);
+}
+static void run_hand_GetCollDataPtr(void)
+{
+	struct GetCollDataPtr_Result r;
+	memset(&r, 0xA5, sizeof(r));
+	Coll_CurPlane = (uint8_t)(args[2] >> 8);
+	hand_GetCollDataPtr(&r, (uint16_t)args[0], (uint16_t)args[1]);
+	colldata_outs(&r);
+}
+
+static void run_spa_CopySprites(void)
+{
+	struct CopySprites_Result r = CopySprites((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3]);
+	outs[0] = r.ret, outs[1] = r.xhl0_in;
+}
+static void run_hand_CopySprites(void)
+{
+	struct CopySprites_Result r;
+	hand_CopySprites(&r, (uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3]);
+	outs[0] = r.ret, outs[1] = r.xhl0_in;
 }
 
 /* the sprite objects moved (some near the screen's edges), mirrored, given another object's layout; the camera's
@@ -137,6 +154,9 @@ static void fuzz_CopySprites(void)
 	uint16_t layouts[30];
 	int n;
 
+	args[0] = next_random(), args[1] = next_random(), args[2] = next_random(), args[3] = next_random();
+	if (!fuzz_round)
+		return;
 	for (n = 0; n < 30; n++)
 		layouts[n] = SPRENTRY(SPRENTRY_ADDRESS(n))->Layout;
 	for (n = 0; n < 30; n++)
@@ -158,116 +178,71 @@ static void fuzz_CopySprites(void)
 		CamShakeOfsY = (uint8_t)(next_random() % 9u - 4u);
 }
 
-/* AddSpriteObject: a key, a frame, the attributes and a place (near the screen and off it), in args */
+/* AddSpriteObject: a key (half of them one the list has), a frame, the attributes and a place (near the screen
+   and off it); now and then no objects left */
 static void fuzz_AddSpriteObject(void)
 {
 	uint32_t r = next_random();
 
-	args[0] = next_random();                                     /* spr_key (low half), the frame (high half) */
-	if (r % 2)                                                   /* half of them a key the list has */
+	args[0] = next_random() << 8 ^ next_random();               /* spr_entry_2 */
+	args[1] = next_random();                                     /* spr_key */
+	if (r % 2)
 	{
 		uint16_t entry = SprObjRAM, steps = (uint16_t)(next_random() % 8u);
 		while (steps-- && entry != 0xFFFFu && SPRENTRY(entry)->Next != 0xFFFFu)
 			entry = SPRENTRY(entry)->Next;
 		if (entry != 0xFFFFu)
-			args[0] = (args[0] & 0xFFFF0000u) | SPRENTRY(entry)->SortKey;
+			args[1] = SPRENTRY(entry)->SortKey;
 	}
-	args[1] = next_random() << 8 ^ next_random();                /* spr_attr */
-	xix = next_random() << 16 | (uint16_t)(next_random() % 0x200u - 0x80u);
-	xiy = next_random() << 16 | (uint16_t)(next_random() % 0x200u - 0x80u);
-	xbc0 = next_random() << 8 ^ next_random();
+	args[2] = next_random();                                     /* spr_frame */
+	args[3] = (uint16_t)(next_random() % 0x200u - 0x80u);        /* ix */
+	args[4] = next_random();                                     /* qix */
+	args[5] = (uint16_t)(next_random() % 0x200u - 0x80u);        /* pos_y */
+	args[6] = next_random();                                     /* spr_attr_lo */
+	args[7] = next_random();                                     /* spr_attr_hi */
 	if (r % 8 == 0)
 		RemSpriteObjs = 0;
 	else if (r % 8 == 1)
 		RemSpriteObjs = (uint8_t)(1 + r % 3);
 }
-static uint32_t run_spa_AddSpriteObject(void)
+static void run_spa_AddSpriteObject(void)
 {
-	outs[0] = args[1];
-	AddSpriteObject((uint16_t)args[0], (uint16_t)(args[0] >> 16), &outs[0], &xbc0, &xix, &xiy);
-	return 0;
+	struct AddSpriteObject_Result r = AddSpriteObject(args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3],
+	                                                  (uint16_t)args[4], (uint16_t)args[5], (uint16_t)args[6],
+	                                                  (uint16_t)args[7]);
+	outs[0] = r.ret, outs[1] = r.spr_attr_lo, outs[2] = r.spr_attr_hi;
 }
-static uint32_t run_hand_AddSpriteObject(void)
+static void run_hand_AddSpriteObject(void)
 {
-	outs[0] = args[1];
-	hand_AddSpriteObject((uint16_t)args[0], (uint16_t)(args[0] >> 16), &outs[0], &xbc0, &xix, &xiy);
-	return 0;
+	struct AddSpriteObject_Result r;
+	hand_AddSpriteObject(&r, args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3], (uint16_t)args[4],
+	                     (uint16_t)args[5], (uint16_t)args[6], (uint16_t)args[7]);
+	outs[0] = r.ret, outs[1] = r.spr_attr_lo, outs[2] = r.spr_attr_hi;
 }
 
-/* the player's sensors (BGCollChk1-4): a point of the act on plane 1 or 2, a reach (xhl0's low byte) of 1-24
-   pixels; outs the point, the plane (the angle's high byte) and the tile's entry */
-static void fuzz_sensor(void)
+/* RefreshPalettes' arguments, then its state's fuzz */
+static void fuzz_palettes(void)
 {
-	random_point();
-	if (next_random() % 4 != 0)                 /* most of them near Sonic, where the walls and the floor are */
-	{
-		args[0] = (args[0] & 0xFFFF0000u) | (uint16_t)(PlayerPosX + (int)(next_random() % 49u) - 24);
-		args[1] = (args[1] & 0xFFFF0000u) | (uint16_t)(PlayerPosY + (int)(next_random() % 49u) - 24);
-	}
-	xhl0 = next_random() << 8 | (1u + next_random() % 24u);
+	args[0] = next_random(), args[1] = next_random(), args[2] = next_random();
+	if (fuzz_round)
+		fuzz_RefreshPalettes();
 }
-#define SENSOR_OUTS() (outs[0] = args[0], outs[1] = args[1], outs[2] = args[2] | (args[3] & 0xFFFF00FFu), \
-                       outs[3] = ~args[3])
-static uint32_t run_spa_BGCollChk1(void) { SENSOR_OUTS(); BGCollChk1(&outs[0], &outs[1], &outs[2], &outs[3]); return 0; }
-static uint32_t run_hand_BGCollChk1(void)
-{
-	SENSOR_OUTS();
-	hand_BGCollChk1(&outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
-}
-#ifdef HAND_BGCollChk2
-static uint32_t run_spa_BGCollChk2(void) { SENSOR_OUTS(); BGCollChk2(&outs[0], &outs[1], &outs[2], &outs[3]); return 0; }
-static uint32_t run_hand_BGCollChk2(void)
-{
-	SENSOR_OUTS();
-	hand_BGCollChk2(&outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
-}
-#endif
-#ifdef HAND_BGCollChk3
-static uint32_t run_spa_BGCollChk3(void) { SENSOR_OUTS(); BGCollChk3(outs[0], &outs[1], &outs[2], &outs[3]); return 0; }
-static uint32_t run_hand_BGCollChk3(void)
-{
-	SENSOR_OUTS();
-	hand_BGCollChk3(outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
-}
-#endif
-#ifdef HAND_BGCollChk4
-static uint32_t run_spa_BGCollChk4(void) { SENSOR_OUTS(); BGCollChk4(&outs[0], &outs[1], &outs[2], &outs[3]); return 0; }
-static uint32_t run_hand_BGCollChk4(void)
-{
-	SENSOR_OUTS();
-	hand_BGCollChk4(&outs[0], &outs[1], &outs[2], &outs[3]);
-	return 0;
-}
-#endif
 
 typedef struct
 {
 	const char *name;
-	uint32_t (*spa)(void);
-	uint32_t (*hand)(void);
+	void (*spa)(void);
+	void (*hand)(void);
 	void (*fuzz)(void);
 } hand_function;
 
 static const hand_function functions[] = {
-	{ "RefreshPalettes", run_spa_RefreshPalettes, run_hand_RefreshPalettes, fuzz_RefreshPalettes },
+	{ "RefreshPalettes", run_spa_RefreshPalettes, run_hand_RefreshPalettes, fuzz_palettes },
 	{ "GetLevelTileXY", run_spa_GetLevelTileXY, run_hand_GetLevelTileXY, random_point },
 	{ "GetCollValue", run_spa_GetCollValue, run_hand_GetCollValue, random_point },
 	{ "GetCollDataPtr", run_spa_GetCollDataPtr, run_hand_GetCollDataPtr, random_point },
 	{ "CopySprites", run_spa_CopySprites, run_hand_CopySprites, fuzz_CopySprites },
 	{ "AddSpriteObject", run_spa_AddSpriteObject, run_hand_AddSpriteObject, fuzz_AddSpriteObject },
-	{ "BGCollChk1", run_spa_BGCollChk1, run_hand_BGCollChk1, fuzz_sensor },
-#ifdef HAND_BGCollChk2
-	{ "BGCollChk2", run_spa_BGCollChk2, run_hand_BGCollChk2, fuzz_sensor },
-#endif
-#ifdef HAND_BGCollChk3
-	{ "BGCollChk3", run_spa_BGCollChk3, run_hand_BGCollChk3, fuzz_sensor },
-#endif
-#ifdef HAND_BGCollChk4
-	{ "BGCollChk4", run_spa_BGCollChk4, run_hand_BGCollChk4, fuzz_sensor },
-#endif
 };
 
 /* ---- the check ---- */
@@ -287,68 +262,63 @@ static int read_dump(const char *dumps, int frame, uint8_t *ram)
 typedef struct
 {
 	uint8_t ram[RAM_SIZE];
-	uint32_t regs[7];
-	uint32_t result;
-	uint32_t outs[4];
+	uint32_t regs[5];
+	uint32_t outs[8];
 } state;
 
-static void take(state *s, uint32_t result)
+/* the registers the typed C still keeps (program.h's), what a function may leave in them */
+static const char *reg_names[5] = { "sr_rest", "f_alt_rest", "memory_sp", "left_ix", "left_iy" };
+
+static void take(state *s)
 {
+	ngp_ram_image_write();                  /* the typed C's variables to the RAM's bytes */
 	memcpy(s->ram, ram_at(0x4000), RAM_SIZE);
-	s->regs[0] = xwa0; s->regs[1] = xbc0; s->regs[2] = xde0; s->regs[3] = xhl0;
-	s->regs[4] = xix; s->regs[5] = xiy; s->regs[6] = xiz;
-	s->result = result;
+	s->regs[0] = sr_rest; s->regs[1] = f_alt_rest; s->regs[2] = memory_sp; s->regs[3] = left_ix; s->regs[4] = left_iy;
 	memcpy(s->outs, outs, sizeof(outs));
 }
 
 /* a side run, its state taken; 0 if it stopped (an access violation: the PC's data holds no byte at an address a
    point past the level's edge reads, where the Game Gear reads what is there) */
-static int guarded(uint32_t (*run)(void), state *after)
+static int guarded(void (*run)(void), state *after)
 {
-	uint32_t result;
-
+	memset(outs, 0, sizeof(outs));
 	__try
 	{
-		result = run();
+		run();
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{
 		return 0;
 	}
-	take(after, result);
+	take(after);
 	return 1;
 }
 
 static void put(const state *s)
 {
 	memcpy(ram_at(0x4000), s->ram, RAM_SIZE);
-	xwa0 = s->regs[0]; xbc0 = s->regs[1]; xde0 = s->regs[2]; xhl0 = s->regs[3];
-	xix = s->regs[4]; xiy = s->regs[5]; xiz = s->regs[6];
+	ngp_ram_image_load();                   /* and the bytes to the variables */
+	sr_rest = s->regs[0]; f_alt_rest = s->regs[1]; memory_sp = s->regs[2]; left_ix = s->regs[3]; left_iy = s->regs[4];
 }
 
 /* the differences of spa's state and the hand's, the first 8 printed; 1 if any */
 static int differ(int frame, int number, const state *spa, const state *hand)
 {
-	static const char *names[7] = { "xwa0", "xbc0", "xde0", "xhl0", "xix", "xiy", "xiz" };
 	int shown = 0, any = 0;
 
-	if (spa->result != hand->result)
-	{
-		printf("frame %d case %d: result hand=%08X spa=%08X\n", frame, number, hand->result, spa->result);
-		shown++, any = 1;
-	}
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < 8; i++)
 		if (spa->outs[i] != hand->outs[i])
 		{
 			if (shown++ < 8)
-				printf("frame %d case %d: out %d hand=%08X spa=%08X\n", frame, number, i, hand->outs[i], spa->outs[i]);
+				printf("frame %d case %d: result %d hand=%08X spa=%08X\n", frame, number, i, hand->outs[i], spa->outs[i]);
 			any = 1;
 		}
-	for (int i = 0; i < 7; i++)
+	for (int i = 0; i < 5; i++)
 		if (spa->regs[i] != hand->regs[i])
 		{
 			if (shown++ < 8)
-				printf("frame %d case %d: %s hand=%08X spa=%08X\n", frame, number, names[i], hand->regs[i], spa->regs[i]);
+				printf("frame %d case %d: %s hand=%08X spa=%08X\n", frame, number, reg_names[i], hand->regs[i],
+				       spa->regs[i]);
 			any = 1;
 		}
 	for (int i = 0; i < RAM_SIZE; i++)
@@ -425,14 +395,13 @@ int main(int argc, char **argv)
 		for (int number = 0; number <= fuzz; number++)
 		{
 			memcpy(ram_at(0x4000), ram, RAM_SIZE);
-			xwa0 = next_random() << 8 ^ next_random(); xbc0 = next_random() << 8 ^ next_random();
-			xde0 = next_random() << 8 ^ next_random(); xhl0 = next_random() << 8 ^ next_random();
-			xix = next_random() << 8 ^ next_random(); xiy = next_random() << 8 ^ next_random();
-			xiz = next_random() << 8 ^ next_random();
+			ngp_ram_image_load();
+			sr_rest = next_random(); f_alt_rest = next_random(); memory_sp = next_random();
+			left_ix = next_random() << 8 ^ next_random(); left_iy = next_random() << 8 ^ next_random();
 			memset(outs, 0, sizeof(outs));
-			if (number || function->fuzz == random_point)
-				function->fuzz();
-			take(&before, 0);
+			fuzz_round = number;
+			function->fuzz();
+			take(&before);
 			if (trace)
 				fprintf(stderr, "frame %d case %d: spa\n", frames[f], number), fflush(stderr);
 			if (!guarded(function->spa, &after_spa))

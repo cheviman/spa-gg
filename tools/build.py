@@ -149,18 +149,16 @@ PORT_BANKED = ("player", "camera", "collision", "anim")
 # their own after the port's
 SCREEN_BANKED = ("screen", "flash", "spa_video")
 # spa's functions written by hand (src/spa_hand.c, SPA_HAND), in a bank of their own after the screens'
-# (none since spa-decomp's typed C, 15-12-2026: src/spa_hand.c is written against the C before it, whose prototypes
-# took and gave back registers; it is left out of the build until it is ported to the new ones)
-HAND_BANKED = ()
-LEFT_OUT_SOURCES = ("spa_hand",)                 # src's files not compiled (spa_hand.c, as above)
+HAND_BANKED = ("spa_hand",)
+LEFT_OUT_SOURCES = ()                           # src's files not compiled
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
 SPA_VIDEO = ("ApplyWindow", "CopySprToVDP", "RefreshScrReg", "ApplyPalettes", "CopyReqTiles", "CopyScr1Buf",
              "CopyScr2Buf", "DrawMapColumn", "DrawMapRow", "DrawLvlBlock")
 # and spa's functions the act spends the most in, written by hand in src/spa_hand.c (checked against spa's by
 # tools/check_hand.py)
-SPA_HAND_BEFORE_TYPED_C = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject", "BGCollChk1", "BGCollChk2",
-            "BGCollChk3", "BGCollChk4", "WaitSomeFrames")
-SPA_HAND = ()
+# (written again for spa-decomp's typed C, 15-12-2026: the C before it's BGCollChk1-4 are not ported yet)
+SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject",
+            "WaitSomeFrames")
 
 
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
