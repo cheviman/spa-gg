@@ -23,6 +23,18 @@
 #include "camera.h"
 #include "sprites.h"
 #include "screen.h"
+#ifndef SPA
+#include "acts.h"
+#endif
+#if defined(PLAY) && !defined(SPA)
+#include "anim.h"
+#ifndef SPA
+#include "sound.h"
+#endif
+#include "game.h"
+#include "objects.h"
+#include "pictures.h"
+#endif
 
 volatile unsigned char steps;
 volatile unsigned char vblanks;             /* counted by the frame interrupt */
@@ -53,7 +65,7 @@ Player test_shot;
 
 #ifdef PLAY
 #include "level_data.h"
-/* tools/make_play.py's: spa's player and camera in the reference's dump the act starts from */
+/* spa's player and camera in the reference's dump the act starts from (acts.c; --spa: tools/make_play.py's) */
 extern void play_start(void);
 extern uint8_t player_timer;
 
@@ -83,12 +95,18 @@ void spa_play_run(void);
 unsigned int campath_step;                      /* the path's steps made (tools/make_campath.py) */
 #endif
 
+#ifndef SPA
+__sfr __at 0x7E vdp_line;                       /* the V counter: VBLANK is its C0 to DA, D5 to FF */
+#endif
 volatile unsigned char step_running;            /* the step has not ended */
+volatile unsigned char step_ready;              /* a step has ended and is not on the screen yet */
 volatile unsigned char flushed;                 /* vblanks at the last flush */
 
-/* The frame interrupt sends tiles in every VBLANK but the one the main loop flushes in (the second since the last
-   flush, once the step has ended): the middle one, and those a step that overruns runs through; the player's new
-   frame first (PLAY), then the level's */
+/* A step is on the screen for 2 VBLANKs. The game does not wait for its step to be shown: it goes on with the next one,
+   and waits only when that one ends too before the first is out. So a step that takes more than 2 frames is not seen
+   when the ones around it take less: only the average counts. The frame interrupt shows the steps (step_ready), and
+   sends tiles in every other VBLANK: the player's new frame first (PLAY), then the level's.
+   (--spa: the main loop flushes, in the second VBLANK since the last flush once the step has ended) */
 static void count_vblank(void)
 {
 #ifdef SPA
@@ -100,17 +118,43 @@ static void count_vblank(void)
 	SMS_disableSRAM();
 #endif
 	vblanks++;
+#if defined(PLAY) && !defined(SPA)
+	if (picture_shown)                          /* pictures.c's screens write the VDP themselves */
+	{
+		sound_frame();
+		return;
+	}
+#endif
 #ifdef SPA
 	if (mode != MODE_ACT)                       /* the screens' layer writes the VDP itself */
 		goto done;
 #endif
+#ifndef SPA
+	/* the step that waits, 2 VBLANKs after the last one or as soon as it is ready (a VBLANK this late, held off by the
+	   step's di, cannot take it) */
+	if (step_ready && (unsigned char)(vblanks - flushed) >= 2 && (unsigned char)(vdp_line - 0xC0) < 12)
+	{
+		flushed = vblanks;
+		level_flush();
+#ifdef PLAY
+		sprites_flush();
+#endif
+		level_flush_rest();
+		step_ready = 0;
+	}
+	else
+#else
 	if (step_running || (unsigned char)(vblanks - flushed) < 2)
+#endif
 	{
 #ifdef PLAY
 		sprites_flush_isr();
 #endif
 		level_flush_isr();
 	}
+#if defined(PLAY) && !defined(SPA)
+	sound_frame();
+#endif
 #ifdef SPA
 done:
 	*(volatile unsigned char *)0xFFFF = bank;
@@ -206,6 +250,78 @@ void play_frame(void)
 }
 #endif
 
+#if defined(PLAY) && !defined(SPA)
+#define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
+static unsigned char death_steps;
+
+/* What follows an act's end: after a death the act again, with a life less; after the signpost the next act, and after the ROM's
+   last one, or with no lives left, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
+   pictures: the acts go round. The screen is off, and the frame interrupt held off until level_start has the whole window
+   in: it writes to the VDP too */
+static void act_again(void)
+{
+	unsigned char next = act_number, over = 0, card = 0;
+	if (act_cleared)
+	{
+		card = 1;
+		next++;
+		if (next == acts_count)
+		{
+			next = 0;
+			over = 1;
+		}
+	}
+	else if (!life_count)
+	{
+		card = 1;
+		next = 0;
+		over = 1;
+	}
+	step_ready = 0;                             /* (the step before: not shown any more) */
+	sound_stop();
+#ifndef DIRECT
+	if (over)
+		pictures_opening();
+	if (card)
+		pictures_card(next);
+#endif
+	__asm
+		di
+	__endasm;
+	SMS_displayOff();
+	if (over)
+		cur_player_chr = option_tails << 2;
+	if (over || next != act_number)
+		act_load(next);
+	if (over)
+		game_start();
+	else
+		game_restart();
+	play_start();
+	if (game_lamp_passed)                       /* from the lamppost: the player and the camera moved to it together */
+	{
+		const int dx = lamp_x - player.x, dy = lamp_y - player.y;
+		player.x += dx;
+		player.y += dy;
+		cam.pos_x += dx;
+		cam.pos_y += dy;
+		if (cam.pos_x < cam.min_x)
+			cam.pos_x = cam.min_x;
+		if (cam.pos_x > cam.max_x)
+			cam.pos_x = cam.max_x;
+		if (cam.pos_y < cam.min_y)
+			cam.pos_y = cam.min_y;
+		if (cam.pos_y > cam.max_y)
+			cam.pos_y = cam.max_y;
+	}
+	objects_start();
+	level_rings_start();
+	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));     /* (its end lets the interrupts in) */
+	coll_start();
+	SMS_displayOn();
+}
+#endif
+
 void main(void)
 {
 #if !defined(TEST) && !defined(CAMPATH)
@@ -216,6 +332,9 @@ void main(void)
 #endif
 	SMS_mapROMBank(255);
 	bank_check = last_bank_mark[0];
+#if !defined(SPA) && !defined(PLAY)
+	act_load(0);
+#endif
 #ifdef CAMPATH
 	level_start(CAMPATH_START_X, CAMPATH_START_Y);
 #elif defined(SPA)
@@ -223,9 +342,21 @@ void main(void)
 	spa_play_start();
 	SMS_disableSRAM();                          /* (play_frame's first frame starts the act's layer or the screens') */
 #elif defined(PLAY)
+#ifndef DIRECT
+	SMS_setFrameInterruptHandler(count_vblank);
+	__asm__("ei");
+	pictures_opening();
+	pictures_card(0);
+#endif
+	cur_player_chr = option_tails << 2;
+	act_load(0);
 	play_start();
+	level_rings_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+	game_start();
+	objects_start();
 	sprites_prepare();                          /* nothing yet: the first step's frame comes with its VBLANK */
+	sprites_end();
 #else
 	level_start(START_X, START_Y);              /* tools/build.py --start */
 #endif
@@ -236,18 +367,16 @@ void main(void)
 #endif
 #ifdef SPA
 	spa_play_run();                             /* for good */
-#endif
+#else
 	for (;;)
 	{
-		do
-			SMS_waitForVBlank();
-		while ((unsigned char)(vblanks - flushed) < 2);
-		flushed = vblanks;
-		level_flush();
+		while (step_ready)
+			__asm__("halt");
+		level_commit();
 #ifdef PLAY
-		sprites_flush();
+		sprites_commit();
 #endif
-		step_running = 1;
+		step_ready = 1;
 #ifdef TEST
 		if (test_step < test_steps)
 		{
@@ -286,21 +415,34 @@ void main(void)
 		hold = (keys & PORT_A_KEY_UP ? PAD_UP : 0) | (keys & PORT_A_KEY_DOWN ? PAD_DOWN : 0)
 		       | (keys & PORT_A_KEY_LEFT ? PAD_LEFT : 0) | (keys & PORT_A_KEY_RIGHT ? PAD_RIGHT : 0)
 		       | (keys & PORT_A_KEY_1 ? PAD_A : 0) | (keys & PORT_A_KEY_2 ? PAD_B : 0);
+		if (act_cleared)                        /* he stops by the signpost */
+			hold = 0;
 		pad_press = hold & ~pad_hold;
 		pad_hold = hold;
 		player_timer++;
 		player_step();
 		cam_refresh();                          /* the global object's RefreshCameras, after the player */
+		if (act_cleared == ACT_CLEAR_STEPS)
+			act_again();
+		if (!death_mode)
+			death_steps = 0;
+		else if (++death_steps == DEATH_STEPS)
+			act_again();
 		level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+		game_step();
+		game_sounds();
 		sprites_prepare();
+		tails_draw();
+		objects_step();
+		sprites_end();
 #else
 		keys = SMS_getKeysStatus();
 		level_scroll((keys & PORT_A_KEY_RIGHT ? 8 : 0) - (keys & PORT_A_KEY_LEFT ? 8 : 0),
 		             (keys & PORT_A_KEY_DOWN ? 8 : 0) - (keys & PORT_A_KEY_UP ? 8 : 0));
 #endif
 		steps++;
-		step_running = 0;
 	}
+#endif
 }
 
 SMS_EMBED_SEGA_ROM_HEADER(9999, 0);

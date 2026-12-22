@@ -1,0 +1,246 @@
+/* spa-gg: the act's counters (rings, lives, time), the rings in the level's tiles that the player takes, and the HUD.
+   Ported from spa's player_status.c (AddRings, SomePlrCollChk), player.c (Plr_GetTileRing) and hud.c (ShowHUD_Time,
+   ShowHUD_Rings, ShowHUDLifes: the story mode's HUD).
+
+   The HUD is the SAT's first HUD_SPRITES sprites, whose places never change (sprites.c's hud_start): each step only
+   the tiles that change are written. */
+#define TARGET_GG
+#include "SMSlib.h"
+#include "game.h"
+#include "acts.h"
+#include "anim.h"
+#include "camera.h"
+#include "collision.h"
+#include "level.h"
+#include "level_data.h"
+#include "objects.h"
+#include "player.h"
+#include "sound.h"
+#include "sprites.h"
+#include "object_sprites.h"
+
+uint16_t ring_count;
+uint8_t life_count;
+uint16_t level_time;
+uint8_t option_easy, option_no_time_out, option_lives = 3;
+#ifdef TAILS_FIRST
+uint8_t option_tails = 1;
+#else
+uint8_t option_tails;
+#endif
+static unsigned char tails_held;
+
+#define TIME_OUT 17999                  /* spa's 464Fh: 10 minutes less a step */
+
+extern uint8_t player_timer;
+
+static uint8_t time_sub, time_sec, time_ten, time_min;     /* level_time as the HUD shows it: steps, seconds, minutes */
+
+static void show_rings(void)
+{
+	uint16_t left = ring_count;
+	uint8_t hundreds = 0, tens = 0;
+	while (left >= 100)
+	{
+		left -= 100;
+		hundreds++;
+	}
+	while (left >= 10)
+	{
+		left -= 10;
+		tens++;
+	}
+	HUD_TILE(HUD_RINGS) = HUD_DIGIT(hundreds);
+	HUD_TILE(HUD_RINGS + 1) = HUD_DIGIT(tens);
+	HUD_TILE(HUD_RINGS + 2) = HUD_DIGIT((uint8_t)left);
+}
+
+static void show_lives(void)            /* the ones left after this one, as spa's */
+{
+	HUD_TILE(HUD_LIVES + 1) = HUD_DIGIT(life_count > 10 ? 9 : life_count - 1);
+}
+
+static uint8_t song_back;           /* BGMRestartCntr: the steps until the act's song is back, after the extra life's */
+static uint8_t was_invincible;
+
+void game_add_life(void)                /* DoExtraLife */
+{
+	life_count++;
+	show_lives();
+	sound_song = 0x22;
+	sound_fast = 0;
+	song_back = 0x78;
+}
+
+static void act_song(void)              /* RestoreBGM: the act's (Neo South Island's are 32h and 33h) or the invincibility's */
+{
+	sound_song = was_invincible ? 0x23 : 0x32 + act_number;
+	song_back = 0;
+}
+
+void game_sounds(void)
+{
+	const uint8_t invincible = player.flags & 0x40;
+	if (death_mode || act_cleared)
+		return;
+	if (invincible != was_invincible)
+	{
+		was_invincible = invincible;
+		act_song();
+	}
+	else if (song_back && !--song_back)
+		act_song();
+	if (!song_back)
+		sound_fast = player.speed_up_tmr;
+}
+
+uint8_t game_lamp_passed;
+int16_t lamp_x, lamp_y;
+
+void game_lamp_post(int16_t x, int16_t y)      /* ActivateLmpPost */
+{
+	game_lamp_passed = 1;
+	lamp_x = x;
+	lamp_y = y;
+}
+
+/* AddRings: 0 to 999, and a life at each new hundred */
+void game_add_rings(int16_t rings)
+{
+	const uint16_t before = ring_count;
+	uint16_t hundred;
+	int16_t now = (int16_t)(ring_count + rings);
+	if (now < 0)
+		now = 0;
+	if (now > 999)
+		now = 999;
+	ring_count = now;
+	for (hundred = 100; hundred <= ring_count; hundred += 100)
+		if (before < hundred)
+			game_add_life();
+	show_rings();
+}
+
+static uint16_t last_x, last_y;     /* take_rings' last cells */
+static uint8_t turn_due;            /* the rings' next frame is still to send */
+
+static void counters_start(void)
+{
+	ring_count = 0;
+	level_time = 0;
+	time_sub = time_sec = time_ten = time_min = 0;
+	last_x = last_y = 0xFFFF;
+	tails_held = SPRITE_NONE;
+	was_invincible = 0;
+	act_song();
+	hud_start();
+	show_lives();
+	show_rings();
+}
+
+void game_start(void)
+{
+	life_count = option_lives;
+	game_lamp_passed = 0;
+	counters_start();
+}
+
+void game_restart(void)
+{
+	if (act_cleared)                        /* the next act */
+		game_lamp_passed = 0;
+	else
+		life_count--;                       /* (with none left main.c starts a new game) */
+	counters_start();
+}
+
+/* 1 when there was a ring at the point (y down); it goes in a sparkle */
+static uint8_t take_ring(uint16_t x, uint16_t y)
+{
+	if (!level_take_ring(x, y))
+		return 0;
+	objects_sparkle((x & 0xFFF0) + 8, LEVEL_HEIGHT * 32 - 8 - (y & 0xFFF0));
+	return 1;
+}
+
+/* SomePlrCollChk: the rings in the tiles at the player's four corners. The four cells are looked for only when one of
+   them is not the last step's */
+static uint8_t take_rings(void)
+{
+	const uint16_t top = LEVEL_HEIGHT * 32 - 1 - 8 - player.y, bottom = top + 12;
+	const uint16_t left = player.x - 7, right = player.x + 7;
+	uint8_t taken;
+	const uint16_t cells_x = (left >> 4 << 1) + (((uint8_t)(left ^ right) & 0x10) != 0);
+	const uint16_t cells_y = (top >> 4 << 1) + (((uint8_t)(top ^ bottom) & 0x10) != 0);
+	if (!player.body_box || cells_x == last_x && cells_y == last_y)
+		return 0;
+	last_x = cells_x;
+	last_y = cells_y;
+	taken = take_ring(right, top);
+	if (cells_x & 1)
+		taken += take_ring(left, top);
+	if (cells_y & 1)
+	{
+		taken += take_ring(right, bottom);
+		if (cells_x & 1)
+			taken += take_ring(left, bottom);
+	}
+	if (taken)
+	{
+		OBJECT_SOUND(0x9A);
+		game_add_rings(taken);
+	}
+	return taken;
+}
+
+/* ShowTailsTails: as he rolls or goes in a pipe, turned to where he goes, a frame every 2 steps */
+void tails_draw(void)
+{
+	enum { UPRIGHT = 0, ACROSS = 16, SLANTED = 32 };     /* TailsTailsSpr's lists: 4 frames of 4 flips each */
+	static const uint8_t turned[8] = { ACROSS + 2, SLANTED + 2, UPRIGHT, SLANTED, ACROSS, SLANTED + 1, UPRIGHT + 1, SLANTED + 3 };
+	uint8_t angle = 0xC0;
+	if (!cur_player_chr || !anim_draw_count
+	    || !(player.state == ST_PATH_MOVING ? player.param & 1 : player.body_box == BOX_ROLL))
+		return;
+	if (player.speed_x | player.speed_y)
+		angle = coll_atan(player.speed_x, player.speed_y);
+	SMS_saveROMBank();
+	sprites_draw(FRAME_TailsTails_0 * 4 + turned[(uint8_t)(angle + 0x10) >> 5] + ((player_timer & 6) << 1), anim_draws[0].x,
+	             anim_draws[0].y, &tails_held);
+	SMS_restoreROMBank();
+}
+
+/* A step of the act, after the player's and the camera's */
+void game_step(void)
+{
+	if (!(player_timer & 3))
+		turn_due = 1;
+	if (!take_rings() && turn_due)          /* (both in a step are long: the turn waits for the next) */
+	{
+		turn_due = 0;
+		level_turn_rings(player_timer);
+	}
+	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE + (player_timer >> 2 & 3);
+	if (death_mode || act_cleared)          /* the time stops with him */
+		return;
+	if (level_time == TIME_OUT)
+		return;
+	if (++level_time == TIME_OUT && !option_no_time_out)
+		player_kill();
+	if (++time_sub == 30)
+	{
+		time_sub = 0;
+		if (++time_sec == 10)
+		{
+			time_sec = 0;
+			if (++time_ten == 6)
+			{
+				time_ten = 0;
+				time_min++;
+				HUD_TILE(HUD_TIME) = HUD_DIGIT(time_min > 9 ? 9 : time_min);
+			}
+			HUD_TILE(HUD_TIME + 2) = HUD_DIGIT(time_ten);
+		}
+		HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(time_sec);
+	}
+}

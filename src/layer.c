@@ -148,11 +148,18 @@ static const uint8_t *rom_paged(uint32_t address, uint8_t size)
 	return SLOT2 + offset;
 }
 
+/* (spa's references, ref.h's ref_read8/16/32, come to data8, data16 and data32 too: its work RAM is read here) */
+#define IN_WORK_RAM(address, size) ((uint8_t)((address) >> 16) == 0 \
+                                    && (uint16_t)(address) - 0x4000u <= 0x4000u - (size))
+
 static uint32_t data8_c(uint32_t address)
 {
-	const uint8_t *paged = rom_paged(address, 1);
+	const uint8_t *paged;
 	uint8_t value;
 
+	if (IN_WORK_RAM(address, 1))
+		return SLOT2[(uint16_t)address - 0x4000];
+	paged = rom_paged(address, 1);
 	if (!paged)
 		return read_far(address & 0xFFFFFFUL);
 	value = *paged;
@@ -162,9 +169,12 @@ static uint32_t data8_c(uint32_t address)
 
 static uint32_t data16_c(uint32_t address)
 {
-	const uint8_t *paged = rom_paged(address, 2);
+	const uint8_t *paged;
 	uint16_t value;
 
+	if (IN_WORK_RAM(address, 2))
+		return *(const uint16_t *)(SLOT2 + ((uint16_t)address - 0x4000));
+	paged = rom_paged(address, 2);
 	if (!paged)
 	{
 		if ((uint8_t)(address >> 16) == 0xFFu && (paged = bios_bytes(address & 0xFFFFFFUL, 2)))  /* the BIOS's tables */
@@ -178,9 +188,12 @@ static uint32_t data16_c(uint32_t address)
 
 static uint32_t data32_c(uint32_t address)
 {
-	const uint8_t *paged = rom_paged(address, 4);
+	const uint8_t *paged;
 	uint32_t value;
 
+	if (IN_WORK_RAM(address, 4))
+		return *(const uint32_t *)(SLOT2 + ((uint16_t)address - 0x4000));
+	paged = rom_paged(address, 4);
 	if (!paged)
 	{
 		if ((uint8_t)(address >> 16) == 0xFFu && (paged = bios_bytes(address & 0xFFFFFFUL, 4)))
@@ -192,6 +205,73 @@ static uint32_t data32_c(uint32_t address)
 	return value;
 }
 
+
+/* a sprite layout of spa's (a word, its pieces' count, and 4 bytes a piece) for spa_sprites.c's copy_sprites, in
+   assembly: HL its offset in its 64 KB of the ROM, A those's first bank in spa_bank_gg, DE where its pieces go (not in
+   slot 2). The count comes back in BC, and the pieces copied for 1 to 48 of them; BC FF00 when they are not all in one
+   bank, or the flash is not reading */
+void gg_rom_layout(void) __naked
+{
+	__asm
+	ld	c, a
+	ld	a, (_board_flash_reading)
+	or	a, a
+	jr	z, 3$
+	ld	a, h
+	rlca
+	rlca
+	and	a, #0x03
+	add	a, c
+	ld	c, a
+	ld	b, #0
+	push	hl
+	ld	hl, #_spa_bank_gg
+	add	hl, bc
+	xor	a, a
+	ld	(_SRAM_bank_to_be_mapped_on_slot2), a
+	ld	a, (hl)
+	ld	(_ROM_bank_to_be_mapped_on_slot2), a
+	pop	hl
+	ld	a, h
+	and	a, #0x3F
+	or	a, #0x80
+	ld	h, a
+	ld	c, (hl)
+	inc	hl
+	ld	b, (hl)
+	inc	hl
+	ld	a, b
+	or	a, a
+	jr	nz, 2$
+	ld	a, c
+	dec	a
+	cp	a, #48
+	jr	nc, 2$
+	ld	a, c
+	add	a, a
+	add	a, a
+	push	bc
+	ld	c, a
+	add	a, l
+	ld	a, h
+	adc	a, #0
+	cp	a, #0xC0
+	jr	nc, 1$
+	ldir
+	pop	bc
+	jr	2$
+1$:
+	pop	bc
+	ld	bc, #0xFF00
+2$:
+	ld	a, #0x08
+	ld	(_SRAM_bank_to_be_mapped_on_slot2), a
+	ret
+3$:
+	ld	bc, #0xFF00
+	ret
+	__endasm;
+}
 
 /* data8, data16 and data32: spa's ROM in one of its banks, the flash reading, in assembly (the C above for the rest:
    the bank's end, the save area, the mirror, the BIOS, the board). The address comes in HL:DE (L its bits 16-23,
@@ -286,9 +366,7 @@ const uint8_t *data_at(uint32_t address)
 /* ---- the bus ---- */
 
 /* the TMP95C061's bus (24 bits): the work RAM here, the rest as data8 (the ROM, then read_far); a word or a long
-   whole in the work RAM or in a bank of the ROM in one read */
-#define IN_WORK_RAM(address, size) ((uint8_t)((address) >> 16) == 0 \
-                                    && (uint16_t)(address) - 0x4000u <= 0x4000u - (size))
+   whole in the work RAM or in a bank of the ROM in one read (IN_WORK_RAM, above) */
 uint32_t ngp_read8(uint32_t address)
 {
 	if (IN_WORK_RAM(address, 1))
@@ -301,9 +379,9 @@ void ngp_write8(uint32_t address, uint32_t data)
 {
 	address &= 0xFFFFFFUL;
 #ifdef SPA
-	/* the playable ROM keeps the flash's save at 7400-7FFF (flash.c), where spa copies its sound driver's program
-	   and data for the Z80, which nothing runs (board.c): those writes are lost */
-	if ((uint16_t)address >= 0x7400u && address < 0x8000UL)
+	/* the playable ROM keeps the flash's save and the port's tables at 7100-7FFF (flash.c), where spa copies its
+	   sound driver's program and data for the Z80, which nothing runs (board.c): those writes are lost */
+	if ((uint16_t)address >= 0x7100u && address < 0x8000UL)
 		return;
 #endif
 	if (address - 0x4000UL < 0x4000UL)

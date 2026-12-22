@@ -15,7 +15,8 @@ bytes from 398726 (SkidDust_Ani) to 39939E (Plr_AngledAni's end), the animation 
 walk, run and roll and Plr_AngledAni's pointers to them, which src/anim.c reads at their spa addresses; and
 player_frames[fid * 4 + flip / 40h], each frame's bank, address and tile count. The next banks are the frames: each
 frame's tiles, then its pieces (two signed bytes each, from the point spa draws at); a frame never crosses a bank.
-player_sprites.h: the banks, PLAYER_MOST_TILES and the declarations.
+player_sprites.h: the banks, PLAYER_MOST_TILES and the declarations. Tails' (--character 1) are tails_sprites_bankN.c, laid out the
+same: with his data bank (tails_sprites.h) mapped, player_frames is his.
 """
 import argparse
 import os
@@ -120,6 +121,7 @@ def main():
     palette_map = [int(x) for x in args.map.split(",")]
     rom = Path(args.rom).read_bytes()
     os.makedirs(args.out, exist_ok=True)
+    who = "tails" if args.character else "player"
     data_bank = args.first_bank                 # the scripts, the frame tables and player_frames
     banks, entries, most = [bytearray()], [], 0
     for fid in range(0x85):
@@ -135,11 +137,16 @@ def main():
             banks[-1] += data
     for n, data in enumerate(banks):
         number = data_bank + 1 + n
-        Path(args.out, f"player_sprites_bank{number}.c").write_text(
-            f"/* tools/convert_player.py: the player's frames, bank {number} */\n"
-            + c_array(f"player_sprites_{number}", data), encoding="utf-8", newline="\n")
+        Path(args.out, f"{who}_sprites_bank{number}.c").write_text(
+            f"/* tools/convert_player.py: {who}'s frames, bank {number} */\n"
+            + c_array(f"{who}_sprites_{number}", data), encoding="utf-8", newline="\n")
     last = data_bank + len(banks)
-    Path(args.out, "player_sprites.h").write_text(
+    header = Path(args.out, f"{who}_sprites.h")
+    if args.character:
+        header.write_text(f"/* tools/convert_player.py: Tails' frames, as player_sprites.h's */\n#define TAILS_DATA_BANK {data_bank}\n"
+                          f"#define TAILS_LAST_BANK {last}\n", encoding="utf-8", newline="\n")
+    else:
+        header.write_text(
         "/* tools/convert_player.py: the player's frames and animation data (src/anim.c, src/sprites.c) */\n"
         "#ifndef PLAYER_SPRITES_H\n#define PLAYER_SPRITES_H\n"
         f"#define PLAYER_DATA_BANK {data_bank}\n#define PLAYER_LAST_BANK {last}\n#define PLAYER_MOST_TILES {most}\n"
@@ -152,12 +159,12 @@ def main():
     body = [f"/* tools/convert_player.py: the player's data, bank {data_bank}: spa's bytes {ANIM_START:06X} to "
             f"{ANIM_END:06X} (the animation scripts and the frame tables), then each frame's bank, tiles and count */",
             '#include "player_sprites.h"']
-    body += [f"extern const unsigned char player_sprites_{data_bank + 1 + n}[];" for n in range(len(banks))]
-    body.append(c_array("player_anim", rom[ANIM_START - CARTRIDGE_BASE:ANIM_END - CARTRIDGE_BASE]).rstrip("\n"))
-    body.append("const PlayerFrame player_frames[0x85 * 4] = {")
-    body += [f"\t{{ {bank}, player_sprites_{bank} + {offset}, {count} }}," for bank, offset, count in entries]
+    body += [f"extern const unsigned char {who}_sprites_{data_bank + 1 + n}[];" for n in range(len(banks))]
+    body.append(c_array("player_anim" if who == "player" else "tails_anim", rom[ANIM_START - CARTRIDGE_BASE:ANIM_END - CARTRIDGE_BASE]).rstrip("\n"))
+    body.append(f"const PlayerFrame {who}_frames[0x85 * 4] = {{")
+    body += [f"\t{{ {bank}, {who}_sprites_{bank} + {offset}, {count} }}," for bank, offset, count in entries]
     body.append("};")
-    Path(args.out, f"player_sprites_bank{data_bank}.c").write_text("\n".join(body) + "\n", encoding="utf-8",
+    Path(args.out, f"{who}_sprites_bank{data_bank}.c").write_text("\n".join(body) + "\n", encoding="utf-8",
                                                                     newline="\n")
     print(f"{len(entries)} frames, {sum(e[2] for e in entries)} tiles, at most {most} in a frame, banks "
           f"{data_bank} (data) to {last}")

@@ -17,6 +17,8 @@
 #include "program.h"
 
 #define RAM_SIZE 0x3000
+#define PLAYER_X (*(uint16_t *)ram_at(0x671Au))    /* the player's place in the dump (his record at 6708) */
+#define PLAYER_Y (*(uint16_t *)ram_at(0x671Eu))
 
 /* spa-decomp's ram_image.c: the typed C's variables from the RAM's bytes, and back */
 void ngp_ram_image_load(void);
@@ -33,8 +35,51 @@ void hand_AddSpriteObject(struct AddSpriteObject_Result *result_out, uint32_t sp
 void hand_CopySprites(struct CopySprites_Result *result_out, uint16_t rem_sprite_tiles, uint16_t qbc0, uint16_t palette_lo,
                       uint16_t palette_hi);
 
+void hand_BGCollChk1(struct BGCollChk1_Result *result_out, uint16_t point_x, uint16_t point_y, uint8_t coll_reach_left,
+                     uint8_t angle_b0, uint8_t angle_b1);
+void hand_BGCollChk2(struct BGCollChk1_Result *result_out, uint16_t point_x, uint16_t point_y, uint8_t coll_reach_left,
+                     uint8_t angle_b0, uint8_t angle_b1);
+void hand_BGCollChk3(struct BGCollChk3_Result *result_out, uint16_t point_x, uint16_t point_y, uint8_t coll_reach_left,
+                     uint8_t angle_b0, uint8_t angle_b1);
+void hand_BGCollChk4(struct BGCollChk4_Result *result_out, uint16_t point_x, uint16_t point_y, uint16_t reach_left,
+                     uint8_t angle_b0, uint8_t angle_b1, uint32_t tile_coll);
+
+void hand_ChkFloorSens(struct ChkFloorSens_Result *result_out, uint16_t input_sensor_offset, uint16_t sensor_offset);
+uint16_t hand_Plr_GroundColl(void);
+bool hand_Plr_ProbeGround(uint8_t e0, uint8_t d0, uint8_t qde0);
+bool hand_CheckBG1(void);
+bool hand_CheckBG2(void);
+void hand_SomePlrCollChk(void);
+uint16_t hand_PixPos2LvlBlock(uint16_t block, uint16_t pos_x, uint16_t pos_y);
+bool hand_IsInObjectRange(void);
+
+void hand_AddSprObjFromIZ(uint16_t spr_frame);
+void hand_AddObjectSprA(uint8_t digit);
+void hand_AddPlrSprObjXIZ(uint16_t sprite_id);
+void hand_ShowHUD_Time(void);
+void hand_ShowHUD_Rings(void);
+void hand_ShowHUDLifes(void);
+void hand_DoSineLookup(struct DoSineLookup_Result *result_out, uint16_t scale, uint32_t passed32);
+
+void hand_GetHitBoxCoords(struct GetHitBoxCoords_Result *result_out, uint16_t hitbox_x, uint16_t qwa0, uint8_t flip_flags,
+                          uint32_t box);
+void hand_CheckCollision(struct CheckCollision_Result *result_out, uint32_t pos1, uint32_t pos2, RomRef hitbox1,
+                         uint32_t hitbox2, uint16_t bottom_left_lo_2_2, uint16_t qbc0, uint32_t passed32);
+void hand_as_AddSprFlgPos(struct as_AddSprFlgPos_Result *result_out, uint32_t ani_script, uint32_t script,
+                          uint16_t ani_timer, uint16_t qwa0, uint8_t cmd_spr_key);
+void hand_as_AddSpriteFlg(struct as_AddSprFlgPos_Result *result_out, uint32_t command_word, uint32_t script,
+                          uint16_t cmd_flags, uint16_t qwa0, uint8_t cmd_spr_key);
+
+void hand_DoAnimScript(struct DoAnimScript_Result *result_out, uint8_t cmd_byte, uint16_t qwa0, uint16_t angle_lo,
+                       uint16_t qbc0);
+void hand_DoSpriteAnimat(struct asJA_CondJump_Result *result_out, uint8_t pos_y, uint16_t pos_x_lo, uint16_t qwa0,
+                         uint16_t pos_x_hi, uint16_t qbc0);
+
 /* spa's own, as src/spa_hand.c calls them (the GG's build keeps them under these names) */
 uint32_t spa_RefreshPalettes(uint8_t c0, uint8_t b0, uint16_t qbc0) { return RefreshPalettes(c0, b0, qbc0); }
+void spa_AddPlrSprObjXIZ(uint16_t sprite_id) { AddPlrSprObjXIZ(sprite_id); }
+void spa_ShowHUD_Time(void) { ShowHUD_Time(); }
+void spa_ShowHUD_Rings(void) { ShowHUD_Rings(); }
 
 static uint32_t seed = 1;
 static uint32_t outs[8];                /* a function's result, field by field, compared too */
@@ -133,6 +178,467 @@ static void run_hand_GetCollDataPtr(void)
 	Coll_CurPlane = (uint8_t)(args[2] >> 8);
 	hand_GetCollDataPtr(&r, (uint16_t)args[0], (uint16_t)args[1]);
 	colldata_outs(&r);
+}
+
+/* a probe: a point (random_point's, half of them by the player), a reach (the game's 4, 8, 10h, the player's, any), the
+   angle and tile it comes with; some solid boxes about it, some of them the dump's */
+static void fuzz_probe(void)
+{
+	static const uint8_t reaches[] = { 4, 8, 0x10, 0x10, 0x18, 1 };
+	uint32_t r = next_random();
+
+	random_point();
+	if (r % 2)
+	{
+		args[0] = (uint16_t)(PLAYER_X + next_random() % 65u - 32u);
+		args[1] = (uint16_t)(PLAYER_Y + next_random() % 65u - 32u);
+	}
+	args[3] = r % 16 == 2 ? (uint8_t)next_random() : reaches[(r >> 4) % 6u];
+	args[4] = next_random();
+	args[5] = next_random();
+	if (!fuzz_round || r % 4 == 0)
+		return;
+	PushHbCount = (uint8_t)(next_random() % 5u);
+	for (int n = 0; n < PushHbCount; n++)
+	{
+		struct PushBox *box = &PushHitboxes_rec[n];
+		box->Left = (int16_t)(args[0] + next_random() % 65u - 48u);
+		box->Right = (int16_t)(box->Left + next_random() % 49u);
+		box->Bottom = (int16_t)(args[1] + next_random() % 65u - 48u);
+		box->Top = (int16_t)(box->Bottom + next_random() % 49u);
+		box->Sides = (uint8_t)next_random();
+	}
+}
+static void run_spa_BGCollChk1(void)
+{
+	struct BGCollChk1_Result r = BGCollChk1((uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_hand_BGCollChk1(void)
+{
+	struct BGCollChk1_Result r;
+	hand_BGCollChk1(&r, (uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_spa_BGCollChk2(void)
+{
+	struct BGCollChk1_Result r = BGCollChk2((uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_hand_BGCollChk2(void)
+{
+	struct BGCollChk1_Result r;
+	hand_BGCollChk2(&r, (uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_spa_BGCollChk3(void)
+{
+	struct BGCollChk3_Result r = BGCollChk3((uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_hand_BGCollChk3(void)
+{
+	struct BGCollChk3_Result r;
+	hand_BGCollChk3(&r, (uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8));
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll;
+}
+static void run_spa_BGCollChk4(void)
+{
+	struct BGCollChk4_Result r = BGCollChk4((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8), args[5]);
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll, outs[3] = r.angle_b1;
+}
+static void run_hand_BGCollChk4(void)
+{
+	struct BGCollChk4_Result r;
+	hand_BGCollChk4(&r, (uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[3], (uint8_t)args[4], (uint8_t)(args[2] >> 8), args[5]);
+	outs[0] = r.ret, outs[1] = r.angle_b0, outs[2] = r.tile_coll, outs[3] = r.angle_b1;
+}
+
+/* the player about his place in the dump (on the ground, in it, over it), at any angle and speed, facing either way, on
+   either plane, standing or rolled; solid boxes about him (fuzz_probe's) */
+static void fuzz_player(void)
+{
+	struct Object *player = PLAYER_OBJECT;
+	uint32_t r = next_random();
+
+	args[0] = PLAYER_X, args[1] = PLAYER_Y;
+	fuzz_probe();
+	self = PLAYER_OBJECT;
+	args[3] = next_random(), args[4] = next_random(), args[5] = next_random();
+	if (!fuzz_round)
+		return;
+	player->PosX = (int16_t)(player->PosX + next_random() % 65u - 32u);
+	player->PosY = (int16_t)(player->PosY + next_random() % 33u - 16u);
+	if (r % 8 == 0)                             /* anywhere in the act */
+	{
+		random_point();
+		player->PosX = (int16_t)args[0], player->PosY = (int16_t)args[1];
+	}
+	if (r % 3)
+		player->Angle = (uint8_t)next_random();
+	player->Plr.GndSpeed = (int16_t)(next_random() % 0x1E01u - 0xF00u);
+	player->SpeedX = (int16_t)(next_random() % 0x1E01u - 0xF00u);
+	player->SpeedY = (int16_t)(next_random() % 0x1E01u - 0xF00u);
+	player->SprFlags ^= (uint8_t)(next_random() & 0x80u);
+	player->CollPlane = (uint8_t)(next_random() % 2u);
+	if (r & 0x100u)
+		player->RadiusY = r & 0x200u ? 0x0D : 0x0A;
+	CollRadiusX = player->RadiusX, CollRadiusY = player->RadiusY;
+	for (int n = 0; n < PushHbCount; n++)       /* the boxes by him, wherever he is now */
+	{
+		struct PushBox *box = &PushHitboxes_rec[n];
+		box->Left = (int16_t)(player->PosX + next_random() % 65u - 48u);
+		box->Right = (int16_t)(box->Left + next_random() % 49u);
+		box->Bottom = (int16_t)(player->PosY + next_random() % 65u - 48u);
+		box->Top = (int16_t)(box->Bottom + next_random() % 49u);
+	}
+}
+
+static void run_spa_ChkFloorSens(void)
+{
+	struct ChkFloorSens_Result r = ChkFloorSens((uint16_t)args[3], (uint16_t)args[4]);
+	outs[0] = r.ret, outs[1] = r.xde0;
+}
+static void run_hand_ChkFloorSens(void)
+{
+	struct ChkFloorSens_Result r;
+	hand_ChkFloorSens(&r, (uint16_t)args[3], (uint16_t)args[4]);
+	outs[0] = r.ret, outs[1] = r.xde0;
+}
+static void fuzz_floor_sens(void)
+{
+	fuzz_player();
+	args[3] = args[3] % 4 ? 9u : (uint8_t)args[3] % 0x20u + 1u;
+}
+static void run_spa_Plr_GroundColl(void) { outs[0] = Plr_GroundColl(); }
+static void run_hand_Plr_GroundColl(void) { outs[0] = hand_Plr_GroundColl(); }
+static void run_spa_Plr_ProbeGround(void) { outs[0] = Plr_ProbeGround((uint8_t)args[3], (uint8_t)args[4], (uint8_t)args[5]); }
+static void run_hand_Plr_ProbeGround(void)
+{
+	outs[0] = hand_Plr_ProbeGround((uint8_t)args[3], (uint8_t)args[4], (uint8_t)args[5]);
+}
+static void run_spa_CheckBG1(void) { outs[0] = CheckBG1(); }
+static void run_hand_CheckBG1(void) { outs[0] = hand_CheckBG1(); }
+static void run_spa_CheckBG2(void) { outs[0] = CheckBG2(); }
+static void run_hand_CheckBG2(void) { outs[0] = hand_CheckBG2(); }
+
+/* plane 1's map (9000-97FF): rings (tiles 1 to 4), nothing and other tiles, the same for both sides (args[6]'s) */
+static void ring_map(void)
+{
+	uint32_t kept = seed;
+	seed = args[6];
+	for (uint32_t cell = 0x9000u; cell < 0x9800u; cell += 2u)
+		video_map_put(cell, next_random() % 4u ? next_random() % 7u : next_random() & 0xFFFFu);
+	seed = kept;
+}
+static uint32_t ring_map_sum(void)
+{
+	uint32_t sum = 0;
+	for (uint32_t cell = 0x9000u; cell < 0x9800u; cell += 2u)
+		sum = sum * 31u + video_map_get(cell);
+	return sum;
+}
+static void fuzz_rings(void)
+{
+	fuzz_player();
+	args[6] = next_random();
+}
+static void run_spa_SomePlrCollChk(void) { ring_map(); SomePlrCollChk(); outs[0] = ring_map_sum(); }
+static void run_hand_SomePlrCollChk(void) { ring_map(); hand_SomePlrCollChk(); outs[0] = ring_map_sum(); }
+
+static void fuzz_place(void)
+{
+	args[0] = next_random(), args[1] = next_random(), args[2] = next_random();
+	self = PLAYER_OBJECT;
+	if (!fuzz_round)
+		return;
+	self->PosX = (int16_t)(fuzz_round % 8 ? Plane2_PosX + next_random() % 0x401u - 0x200u : next_random());
+	self->PosY = (int16_t)(fuzz_round % 8 ? Plane2_PosY + next_random() % 0x401u - 0x200u : next_random());
+}
+static void run_spa_PixPos2LvlBlock(void)
+{
+	outs[0] = PixPos2LvlBlock((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2]);
+}
+static void run_hand_PixPos2LvlBlock(void)
+{
+	outs[0] = hand_PixPos2LvlBlock((uint16_t)args[0], (uint16_t)args[1], (uint16_t)args[2]);
+}
+static void run_spa_IsInObjectRange(void) { outs[0] = IsInObjectRange(); }
+static void run_hand_IsInObjectRange(void) { outs[0] = hand_IsInObjectRange(); }
+
+/* an object (the player's record) as the HUD's, its sprites shown or not, about the screen; the lists' room any */
+static void fuzz_sprite(void)
+{
+	struct Object *object = PLAYER_OBJECT;
+
+	self = object;
+	args[0] = next_random(), args[1] = next_random(), args[2] = next_random();
+	object->ShowHUD.NumSprites = args[2] & 1u ? ROM_REF(HexNumSprites) : ROM_REF(HUDNumbers);
+	if (!fuzz_round)
+		return;
+	object->PosX = (int16_t)(next_random() % 0x180u - 0x60u);
+	object->PosY = (int16_t)(next_random() % 0x180u - 0x60u);
+	object->SprKey = (uint16_t)next_random();
+	object->SprPal = (uint8_t)next_random();
+	object->SprFlags = (uint8_t)(args[2] & 6u ? 0x18u | (next_random() & 0xC0u) : next_random());
+	object->PalSlot[0] = (uint8_t)next_random(), object->PalSlot[1] = (uint8_t)next_random();
+	object->AtkBox = args[2] & 8u ? ROM_REF(Spr_000A_02D2) : ROM_REF(Spr_002B_03D0);
+	object->ShowHUD.FlashPal = (uint8_t)next_random();
+	GlobalTimerLo = (uint8_t)next_random();
+	LevelTime = (uint16_t)(next_random() % 18100u);
+	RingCounter = (uint16_t)(args[2] & 0x10u ? next_random() % 1010u : next_random() % 4u * 33u);
+	LifeCounter = (uint8_t)next_random();
+	if (args[2] & 0x20u)
+		LifeCounter = LifeCounter % 12u;
+	GameMode = (uint8_t)(next_random() % 4u);
+	curPlayerChr = (uint8_t)(next_random() % 2u * 4u);
+	if (args[2] & 0xC0u)
+		return;
+	RemSpriteObjs = (uint8_t)(next_random() % 4u);
+}
+static void fuzz_player_sprite(void)
+{
+	fuzz_sprite();
+	args[0] = args[0] % 0x85u | (args[1] & 0xC000u);
+}
+static void fuzz_sine(void)
+{
+	args[0] = next_random() % 4u ? 0x100u : next_random(), args[1] = next_random();
+}
+static void run_spa_AddSprObjFromIZ(void) { AddSprObjFromIZ((uint16_t)args[0]); }
+static void run_hand_AddSprObjFromIZ(void) { hand_AddSprObjFromIZ((uint16_t)args[0]); }
+static void run_spa_AddObjectSprA(void) { AddObjectSprA((uint8_t)args[0] % 0x11u); }
+static void run_hand_AddObjectSprA(void) { hand_AddObjectSprA((uint8_t)args[0] % 0x11u); }
+static void run_spa_AddPlrSprObjXIZ(void) { AddPlrSprObjXIZ((uint16_t)args[0]); }
+static void run_hand_AddPlrSprObjXIZ(void) { hand_AddPlrSprObjXIZ((uint16_t)args[0]); }
+static void run_spa_ShowHUD_Time(void) { ShowHUD_Time(); }
+static void run_hand_ShowHUD_Time(void) { hand_ShowHUD_Time(); }
+static void run_spa_ShowHUD_Rings(void) { ShowHUD_Rings(); }
+static void run_hand_ShowHUD_Rings(void) { hand_ShowHUD_Rings(); }
+static void run_spa_ShowHUDLifes(void) { ShowHUDLifes(); }
+static void run_hand_ShowHUDLifes(void) { hand_ShowHUDLifes(); }
+static void run_spa_DoSineLookup(void)
+{
+	struct DoSineLookup_Result r = DoSineLookup((uint16_t)args[0], args[1]);
+	outs[0] = r.ret, outs[1] = r.xwa0;
+}
+static void run_hand_DoSineLookup(void)
+{
+	struct DoSineLookup_Result r;
+	hand_DoSineLookup(&r, (uint16_t)args[0], args[1]);
+	outs[0] = r.ret, outs[1] = r.xwa0;
+}
+
+/* a list of 1 to 4 boxes: a box of spa's (8080h after it), and the ROM's bytes before it taken as boxes too */
+static uint32_t box_list(void)
+{
+	static const uint32_t boxes[] = { ROM_REF(Plr_StandBox), ROM_REF(Plr_RollBox), ROM_REF(Plr_SpdashBox),
+	                                  ROM_REF(Plr_CrouchBox), ROM_REF(Boss1_BodyBox), ROM_REF(Boss2_AtkBox),
+	                                  ROM_REF(Obj61_Box1), ROM_REF(Obj61_Box2), ROM_REF(b7_BodyBox) };
+	uint32_t r = next_random();
+	return boxes[r % (sizeof(boxes) / sizeof(boxes[0]))] - (r >> 8) % 4u * 4u;
+}
+static void fuzz_boxes(void)
+{
+	uint32_t near_x = next_random() % 0x2000u, near_y = next_random() % 0x800u;
+	args[0] = (near_x + next_random() % 65u) << 16 | (near_y + next_random() % 65u);
+	args[1] = (near_x + next_random() % 65u) << 16 | (near_y + next_random() % 65u);
+	if (next_random() % 8u == 0u)
+		args[0] = next_random(), args[1] = next_random();
+	args[2] = next_random() % 32u ? box_list() : 0u, args[3] = next_random() % 32u ? box_list() : 0u;
+	args[4] = next_random(), args[5] = next_random(), args[6] = next_random();
+}
+static void run_spa_GetHitBoxCoords(void)
+{
+	struct GetHitBoxCoords_Result r = GetHitBoxCoords((uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[4], args[2]);
+	outs[0] = r.ret, outs[1] = r.bottom_left_lo, outs[2] = r.bottom_left_hi;
+}
+static void run_hand_GetHitBoxCoords(void)
+{
+	struct GetHitBoxCoords_Result r;
+	hand_GetHitBoxCoords(&r, (uint16_t)args[0], (uint16_t)args[1], (uint8_t)args[4], args[2]);
+	outs[0] = r.ret, outs[1] = r.bottom_left_lo, outs[2] = r.bottom_left_hi;
+}
+static void run_spa_CheckCollision(void)
+{
+	struct CheckCollision_Result r = CheckCollision(args[0], args[1], args[2], args[3], (uint16_t)args[4],
+	                                                (uint16_t)args[5], args[6]);
+	outs[0] = r.ret, outs[1] = r.bc0, outs[2] = r.qbc0, outs[3] = r.xde0;
+}
+static void run_hand_CheckCollision(void)
+{
+	struct CheckCollision_Result r;
+	hand_CheckCollision(&r, args[0], args[1], args[2], args[3], (uint16_t)args[4], (uint16_t)args[5], args[6]);
+	outs[0] = r.ret, outs[1] = r.bc0, outs[2] = r.qbc0, outs[3] = r.xde0;
+}
+/* fuzz_sprite's object, and a command read anywhere in the ROM's animations */
+static void fuzz_show(void)
+{
+	fuzz_sprite();
+	args[3] = 0x398000u + next_random() % 0x40000u;
+	args[4] = next_random(), args[5] = next_random();
+	AniWaiting = (uint8_t)(next_random() % 8u == 0u);
+}
+/* whether the 6 bytes are the ROM's: spa's data on the PC are its tables apart, and what is past the end of one is not
+   the ROM's next (no command of a script is there) */
+static bool show_whole(void)
+{
+	uint8_t bytes[6];
+	for (int n = 0; n < 6; n++)
+		bytes[n] = (uint8_t)ref_read8(args[3] + n);
+	return !memcmp(bytes, ANISHOW(args[3]), 6);
+}
+static void run_spa_as_AddSprFlgPos(void)
+{
+	if (!show_whole())
+		return;
+	struct as_AddSprFlgPos_Result r = as_AddSprFlgPos(args[0], args[3], (uint16_t)args[1], (uint16_t)args[4], (uint8_t)args[5]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.xde0;
+}
+static void run_hand_as_AddSprFlgPos(void)
+{
+	struct as_AddSprFlgPos_Result r;
+	if (!show_whole())
+		return;
+	hand_as_AddSprFlgPos(&r, args[0], args[3], (uint16_t)args[1], (uint16_t)args[4], (uint8_t)args[5]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.xde0;
+}
+static void run_spa_as_AddSpriteFlg(void)
+{
+	if (!show_whole())
+		return;
+	struct as_AddSprFlgPos_Result r = as_AddSpriteFlg(args[0], args[3], (uint16_t)args[1], (uint16_t)args[4], (uint8_t)args[5]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.xde0;
+}
+static void run_hand_as_AddSpriteFlg(void)
+{
+	struct as_AddSprFlgPos_Result r;
+	if (!show_whole())
+		return;
+	hand_as_AddSpriteFlg(&r, args[0], args[3], (uint16_t)args[1], (uint16_t)args[4], (uint8_t)args[5]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.xde0;
+}
+
+/* the animations: self one of the dump's objects with a script (else the player's), now and then at a place and with
+   flags of fuzz_sprite's; its time and speed any; its script the object's, or one of the ROM's starting at a command
+   found there (scripts[], those the dumps' objects have been at) with the fields the commands test changed */
+#define SCRIPTS 4096
+static uint32_t scripts[SCRIPTS];
+static int script_count;
+/* whether an animation's command is there (spa's data on the PC are its tables apart: elsewhere there is nothing) */
+static bool script_there(uint32_t script)
+{
+	bool there = false;
+
+	if (script < 0x200000u || script >= 0x3F0000u)
+		return false;
+	__try
+	{
+		there = DATA8(script) >= 1u && DATA8(script) <= 0xEu;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+	}
+	return there;
+}
+/* whether what an object has as its script is one: from it, commands that come to one that waits (a record with
+   something else there may name a loop with no wait, which spa's own never leaves) */
+static bool script_runs(uint32_t script)
+{
+	static const uint8_t sizes[16] = { 0, 4, 0, 2, 6, 3, 4, 6, 0, 0, 0, 3, 4, 4, 4, 0 };
+	bool waits = false;
+
+	for (int n = 0; n < 200; n++)
+	{
+		if (!script_there(script))
+			return waits;
+		uint8_t command = DATA8(script), arg = DATA8(script + 1u);
+		if (command == 1u || command == 3u)
+		{
+			if (arg >= 0x80u)
+				return false;
+			waits = true;
+			if (arg == 0u)
+				return true;
+		}
+		if (command == 2u)
+		{
+			if (waits)
+				return true;
+			script = DATA32(script + 1u) & 0xFFFFFFu;
+		}
+		else if (sizes[command] == 0u)
+			return true;
+		else
+			script += sizes[command];
+	}
+	return false;
+}
+static void script_seen(uint32_t script)
+{
+	for (int n = 0; n < script_count; n++)
+		if (scripts[n] == script)
+			return;
+	if (script_count < SCRIPTS)
+		scripts[script_count++] = script;
+}
+static void fuzz_anim(void)
+{
+	struct Object *found[30];
+	int count = 0, n;
+
+	args[0] = next_random(), args[1] = next_random(), args[2] = next_random(), args[3] = next_random();
+	args[4] = next_random();
+	for (n = 0; n < 30; n++)
+	{
+		struct Object *object = OBJECT(0x4066u + 0x4Cu * n);
+		if (object->State && script_there(object->AniScript) && script_runs(object->AniScript))
+			found[count++] = object;
+	}
+	self = count ? found[next_random() % count] : PLAYER_OBJECT;
+	if (count)
+		script_seen(self->AniScript);
+	if (!fuzz_round)
+		return;
+	if (args[4] & 1u)
+	{
+		self->PosX = (int16_t)(PlrPlane2PosX + next_random() % 0x180u - 0x60u);
+		self->PosY = (int16_t)(PlrPlane2PosY + 0x97u - next_random() % 0x180u + 0x60u);
+		self->SprFlags = (uint8_t)(args[4] & 6u ? 0x18u | (next_random() & 0xC0u) : next_random());
+		self->SprKey = (uint16_t)next_random();
+	}
+	self->AniTimer = (uint16_t)(args[4] & 0x18u ? next_random() % 0x1000u : next_random());
+	self->AniSpeed = (uint16_t)(args[4] & 0x20u ? next_random() % 0x800u : self->AniSpeed);
+	if (script_count && args[4] & 0xC0u)
+		self->AniScript = scripts[next_random() % script_count];
+	if (args[4] & 0x100u)
+		RemSpriteObjs = (uint8_t)(next_random() % 3u);
+}
+static void run_spa_DoAnimScript(void)
+{
+	struct DoAnimScript_Result r = DoAnimScript((uint8_t)args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.bc0, outs[4] = r.qbc0, outs[5] = r.hl0, outs[6] = r.qhl0;
+}
+static void run_hand_DoAnimScript(void)
+{
+	struct DoAnimScript_Result r;
+	hand_DoAnimScript(&r, (uint8_t)args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.bc0, outs[4] = r.qbc0, outs[5] = r.hl0, outs[6] = r.qhl0;
+}
+static void run_spa_DoSpriteAnimat(void)
+{
+	struct asJA_CondJump_Result r = DoSpriteAnimat((uint8_t)args[0], (uint16_t)args[1], (uint16_t)args[2],
+	                                               (uint16_t)args[3], (uint16_t)args[4]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.bc0, outs[4] = r.qbc0, outs[5] = r.jump_table_lo;
+	outs[6] = r.jump_table_hi;
+}
+static void run_hand_DoSpriteAnimat(void)
+{
+	struct asJA_CondJump_Result r;
+	hand_DoSpriteAnimat(&r, (uint8_t)args[0], (uint16_t)args[1], (uint16_t)args[2], (uint16_t)args[3],
+	                    (uint16_t)args[4]);
+	outs[0] = r.ret, outs[1] = r.wa0, outs[2] = r.qwa0, outs[3] = r.bc0, outs[4] = r.qbc0, outs[5] = r.jump_table_lo;
+	outs[6] = r.jump_table_hi;
 }
 
 static void run_spa_CopySprites(void)
@@ -241,6 +747,31 @@ static const hand_function functions[] = {
 	{ "GetLevelTileXY", run_spa_GetLevelTileXY, run_hand_GetLevelTileXY, random_point },
 	{ "GetCollValue", run_spa_GetCollValue, run_hand_GetCollValue, random_point },
 	{ "GetCollDataPtr", run_spa_GetCollDataPtr, run_hand_GetCollDataPtr, random_point },
+	{ "BGCollChk1", run_spa_BGCollChk1, run_hand_BGCollChk1, fuzz_probe },
+	{ "BGCollChk2", run_spa_BGCollChk2, run_hand_BGCollChk2, fuzz_probe },
+	{ "BGCollChk3", run_spa_BGCollChk3, run_hand_BGCollChk3, fuzz_probe },
+	{ "BGCollChk4", run_spa_BGCollChk4, run_hand_BGCollChk4, fuzz_probe },
+	{ "ChkFloorSens", run_spa_ChkFloorSens, run_hand_ChkFloorSens, fuzz_floor_sens },
+	{ "Plr_GroundColl", run_spa_Plr_GroundColl, run_hand_Plr_GroundColl, fuzz_player },
+	{ "Plr_ProbeGround", run_spa_Plr_ProbeGround, run_hand_Plr_ProbeGround, fuzz_player },
+	{ "CheckBG1", run_spa_CheckBG1, run_hand_CheckBG1, fuzz_player },
+	{ "CheckBG2", run_spa_CheckBG2, run_hand_CheckBG2, fuzz_player },
+	{ "SomePlrCollChk", run_spa_SomePlrCollChk, run_hand_SomePlrCollChk, fuzz_rings },
+	{ "PixPos2LvlBlock", run_spa_PixPos2LvlBlock, run_hand_PixPos2LvlBlock, fuzz_place },
+	{ "IsInObjectRange", run_spa_IsInObjectRange, run_hand_IsInObjectRange, fuzz_place },
+	{ "AddSprObjFromIZ", run_spa_AddSprObjFromIZ, run_hand_AddSprObjFromIZ, fuzz_sprite },
+	{ "AddObjectSprA", run_spa_AddObjectSprA, run_hand_AddObjectSprA, fuzz_sprite },
+	{ "AddPlrSprObjXIZ", run_spa_AddPlrSprObjXIZ, run_hand_AddPlrSprObjXIZ, fuzz_player_sprite },
+	{ "ShowHUD_Time", run_spa_ShowHUD_Time, run_hand_ShowHUD_Time, fuzz_sprite },
+	{ "ShowHUD_Rings", run_spa_ShowHUD_Rings, run_hand_ShowHUD_Rings, fuzz_sprite },
+	{ "ShowHUDLifes", run_spa_ShowHUDLifes, run_hand_ShowHUDLifes, fuzz_sprite },
+	{ "DoSineLookup", run_spa_DoSineLookup, run_hand_DoSineLookup, fuzz_sine },
+	{ "GetHitBoxCoords", run_spa_GetHitBoxCoords, run_hand_GetHitBoxCoords, fuzz_boxes },
+	{ "CheckCollision", run_spa_CheckCollision, run_hand_CheckCollision, fuzz_boxes },
+	{ "as_AddSprFlgPos", run_spa_as_AddSprFlgPos, run_hand_as_AddSprFlgPos, fuzz_show },
+	{ "as_AddSpriteFlg", run_spa_as_AddSpriteFlg, run_hand_as_AddSpriteFlg, fuzz_show },
+	{ "DoAnimScript", run_spa_DoAnimScript, run_hand_DoAnimScript, fuzz_anim },
+	{ "DoSpriteAnimat", run_spa_DoSpriteAnimat, run_hand_DoSpriteAnimat, fuzz_anim },
 	{ "CopySprites", run_spa_CopySprites, run_hand_CopySprites, fuzz_CopySprites },
 	{ "AddSpriteObject", run_spa_AddSpriteObject, run_hand_AddSpriteObject, fuzz_AddSpriteObject },
 };

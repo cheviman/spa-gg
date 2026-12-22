@@ -551,9 +551,9 @@ def routines_source(routines):
               "\treturn routine_address[number];", "}", "",
               "/* the rows found last, by a byte of the address: a row is used only if its address is the one asked",
               "   for, so what is there before the first is no matter. On the Game Gear in the cartridge's RAM, at the",
-              "   Pocket's 7A00-7BFF (the Z80's RAM past its sound driver, which nothing reaches here: spa_hand.c's)",
+              "   Pocket's 7E00-7FFF (the Z80's RAM past its sound driver, which nothing reaches here: src/flash.c's table)",
               "   (most of the calls are an object's state, the same few each frame) */",
-              "#ifdef __SDCC", "static __at(0xBA00u) uint16_t routine_found[0x100];", "#else",
+              "#ifdef __SDCC", "static __at(0xBE00u) uint16_t routine_found[0x100];", "#else",
               "static uint16_t routine_found[0x100];", "#endif", "",
               "static unsigned routine_search(uint32_t stored, uint8_t page);", "",
               "/* (the rows are by address, and the top byte of what is kept is not part of it) */",
@@ -736,10 +736,12 @@ def main():
     parser.add_argument("--all", action="store_true", help="every function of spa's decompiled C")
     parser.add_argument("--left-out", default="", help="names, a comma apart: functions the port writes in their "
                         "place (their prototypes stay; tools/build.py's SPA_VIDEO)")
-    parser.add_argument("--renamed", metavar="PREFIX", help="the --left-out functions kept under PREFIX's name "
-                        "(PREFIXName, with its prototype), for the port's to call where it wants spa's")
+    parser.add_argument("--renamed", metavar="PREFIX", help="the --left-out functions of --kept are kept under "
+                        "PREFIX's name (PREFIXName, with its prototype), for the port's to call where it wants spa's")
+    parser.add_argument("--kept", default="", help="those, a comma apart (the others are not in the C at all)")
     parser.add_argument("-o", "--out", required=True)
     parser.add_argument("--lines", type=int, default=1100, help="a file's most lines of routines (no --sizes)")
+    parser.add_argument("--alone", default="", help="functions each in a file of its own, the first ones")
     parser.add_argument("--sizes", help="each function's bytes of code (tools/build.py's build/spa_code_sizes.txt): "
                         "the files cut by bytes, at most --budget, instead of lines")
     parser.add_argument("--budget", type=int, default=15872, help="a file's most bytes of code with --sizes (a bank "
@@ -757,8 +759,8 @@ def main():
     left_out = {name for name in args.left_out.split(",") if name}
     if left_out - set(wanted):
         parser.error(f"--left-out: not spa's functions: {sorted(left_out - set(wanted))}")
-    if not args.renamed:
-        wanted = [name for name in wanted if name not in left_out]
+    kept = {name for name in args.kept.split(",") if name} if args.renamed else set()
+    wanted = [name for name in wanted if name not in left_out or name in kept]
     missing = [name for name in wanted if name not in code]
     chosen = sorted((name for name in wanted if name in code), key=lambda name: code[name][:2])
 
@@ -769,7 +771,7 @@ def main():
             sources[file] = (DECOMPILED / file).read_text(
                 encoding="utf-8", errors="replace").splitlines()
         texts.append(routine(sources[file], first, last))
-        if args.renamed and name in left_out:       # its definition's line: "type Name(...)"
+        if name in left_out:                        # (one of --kept) its definition's line: "type Name(...)"
             text = texts[-1]
             line = len(text) - (last - first) - 1         # routine(): the comment, the header, the body
             text[line] = text[line].replace(f" {name}(", f" {args.renamed}{name}(", 1)
@@ -821,7 +823,9 @@ def main():
     # program.h's headers: ref.h's prototypes __banked (ram.c's functions), rom_refs.h as it comes, rom_data.h the
     # port's; ram.c and the routines by number
     write = lambda name, lines: (out / name).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    write("ref.h", [banked(line) for line in (DECOMPILED / "ref.h").read_text(encoding="utf-8").splitlines()])
+    # (a reference read by data8/16/32: the cartridge in the fixed code's assembly, not a bank call to ram.c)
+    write("ref.h", [re.sub(r"^(#define ref_read(8|16|32)\(ref\)) spa_read\2\(ref\)$", r"\1 data\2(ref)", banked(line))
+                    for line in (DECOMPILED / "ref.h").read_text(encoding="utf-8").splitlines()])
     write("rom_refs.h", (DECOMPILED / "rom_refs.h").read_text(encoding="utf-8").splitlines())
     write("rom_data.h", rom_data_header())
     reads += rom_reads([ram], types)
@@ -843,6 +847,10 @@ def main():
         for name, body in calls:
             (out / name).write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
         print(f"table.c, and its code by address in {len(calls)} files")
+    alone = [name for name in args.alone.split(",") if name in chosen]
+    first = [([name], [texts[chosen.index(name)]]) for name in alone]
+    texts = [text for name, text in zip(chosen, texts) if name not in alone]
+    chosen = [name for name in chosen if name not in alone]
     if args.sizes:
         # a function not measured yet (new in the C) costs its lines at the measured functions' bytes a line
         sizes = read_sizes(args.sizes)
@@ -852,9 +860,10 @@ def main():
                          lambda name, text: sizes[name] if name in sizes else int(len(text) * per_line) + 1)
     else:
         packs = packs_of(chosen, texts, args.lines, lambda name, text: len(text))
+    packs = first + list(packs)
     for number, (names, pack) in enumerate(packs, 1):
         write_pack(out, number, names, pack)
-    print(f"{out}: {len(chosen)} routines in {len(packs)} files, {len(missing)} names not in the C, "
+    print(f"{out}: {len(chosen) + len(alone)} routines in {len(packs)} files, {len(missing)} names not in the C, "
           f"{fields} fields of ROM structs read by themselves ({held} pointers kept as addresses), {reads} reads of "
           f"ROM arrays by address, {variables} RAM variables at their places, {literals} compound literals as blocks, "
           f"{outs} calls of {len(out_names)} struct-returning functions with a pointer to the result")

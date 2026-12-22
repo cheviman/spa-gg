@@ -14,6 +14,10 @@ Where only the low 16 bits of a result are kept (cast to 8 or 16 bits, written o
 a return), + - * & | ^, unary - and ~ and << by a constant below 16 depend only on their operands' low 16 bits:
 there the operands (of 16 or 32 bits) are cast to uint16_t instead, and SDCC works in 16 bits, not 32 (--low:
 spa's C; the runtime's code grew with it).
+And an operation whose values fit in 16 bits is left to SDCC's int (--low): each expression's range on the PC comes from
+its operands' types and the constants (`held`), and where SDCC's int, or its unsigned int, holds the operands and the
+result, the 16 bits give what the 32 would (a comparison of a 16-bit variable with 5u, x & 0x80u, x >> 4). It is checked by
+tools/check_widen.py, on the Z80.
 An operand already 32 bits wide costs nothing cast. The text is not moved: the casts go inside the lines, so SDCC's
 messages keep the lines of the preprocessed file. Not changed: a variable, a field or a parameter declared int or
 unsigned (16 bits on SDCC; spa's C uses the stdint types), and the compound assignments (+= ...: their result is
@@ -36,6 +40,7 @@ SDCC = Path("D:/vs-cheviman/tools/sdcc/bin")
 CLANG_ARGS = ["-x", "c", "-std=c11", "--target=i686-pc-windows-msvc", "-D__banked=", "-D__naked=",
               "-D__critical=", "-D__z88dk_fastcall=", "-D__preserves_regs(...)=", "-D__at(x)=", "-ferror-limit=0", "-Wno-everything"]
 NARROW = {ci.TypeKind.INT: "int32_t", ci.TypeKind.UINT: "uint32_t"}
+LONGS = {ci.TypeKind.LONG: "int32_t", ci.TypeKind.ULONG: "uint32_t"}
 ARITHMETIC = {"+", "-", "*", "/", "%", "&", "|", "^"}
 SHIFTS = {"<<", ">>"}
 COMPARISONS = {"<", ">", "<=", ">=", "==", "!="}
@@ -98,12 +103,167 @@ def small_constant(cursor):
         return False
 
 
+RANGES = {ci.TypeKind.SCHAR: ("int", -128, 127), ci.TypeKind.UCHAR: ("int", 0, 255),
+          ci.TypeKind.SHORT: ("int", -0x8000, 0x7FFF), ci.TypeKind.USHORT: ("unsigned", 0, 0xFFFF)}
+INT_RANGE = {"int": (-0x8000, 0x7FFF), "unsigned": (0, 0xFFFF)}
+
+
+def fits(low, high, name):
+    return INT_RANGE[name][0] <= low and high <= INT_RANGE[name][1]
+
+
+def literal(cursor):
+    """an integer literal: (SDCC's int type for it, its value twice), None when SDCC makes it a long"""
+    spelling = "".join(token.spelling for token in cursor.get_tokens()).lower()
+    digits = spelling.rstrip("ul")
+    if "l" in spelling[len(digits):] or (len(digits) > 1 and digits[0] == "0" and digits[1] != "x"):
+        return None
+    try:
+        value = int(digits, 0)
+    except ValueError:
+        return None
+    if spelling.endswith("u"):
+        return ("unsigned", value, value) if value <= 0xFFFF else None
+    if value <= 0x7FFF:
+        return "int", value, value
+    return ("unsigned", value, value) if digits.startswith("0x") and value <= 0xFFFF else None
+
+
+def result_range(operator, a, b):
+    """the least and the most of an operation over two ranges, as integers with no width; None when not worked out"""
+    (al, ah), (bl, bh) = a, b
+    if operator == "+":
+        return al + bl, ah + bh
+    if operator == "-":
+        return al - bh, ah - bl
+    if operator == "*":
+        products = (al * bl, al * bh, ah * bl, ah * bh)
+        return min(products), max(products)
+    if operator in ("<<", ">>"):
+        if bl != bh or not 0 <= bl < 16 or (operator == "<<" and al < 0):
+            return None
+        return (al << bl, ah << bl) if operator == "<<" else (al >> bl, ah >> bl)
+    if operator == "&" and (al >= 0 or bl >= 0):
+        return 0, min(high for low, high in (a, b) if low >= 0)
+    if operator in ("&", "|", "^"):
+        bits = max(value.bit_length() if value >= 0 else (~value).bit_length() for value in (al, ah, bl, bh))
+        return 0 if al >= 0 and bl >= 0 else -(1 << bits), (1 << bits) - 1
+    if al < 0:
+        return None
+    if operator == "/" and bl > 0:
+        return al // bh, ah // bl
+    if operator == "%" and bl > 0:
+        return 0, min(ah, bh - 1)
+    return None
+
+
+C_NAMES = {"int": "int16_t", "unsigned": "uint16_t"}
+
+
+def in_16(ranges, plain):
+    """how an operation whose operands and result have these ranges is done in SDCC's 16 bits: (its type there, the type
+    its operands are cast to, None: as they are), None: it is not. plain: its type with the operands as they are, None
+    when they have to be cast"""
+    if plain and all(fits(*value, plain) for value in ranges):
+        return plain, None
+    for name in ("int", "unsigned"):
+        if all(fits(*value, name) for value in ranges):
+            return name, C_NAMES[name]
+    return None
+
+
+def held(cursor):
+    """what an expression comes to on SDCC: (its type there: "int" or "unsigned", of 16 bits, "truth" for a comparison's 0
+    or 1, "long" for one done in 32; its least and most on the PC; the type its operands are cast to, None: as they
+    are). None: its range is not known, or it goes round the PC's 32 bits.
+    SDCC 4.5 gets some things wrong as they are written (tools/check_widen.py found them), so those have their operands
+    cast: a truth in arithmetic or compared, a signed byte's & | ^ - ~, the product of two bytes, a byte << a constant,
+    & | ^ of an int and an unsigned int. And in 32 bits its
+    division of a 16-bit value from 8000h on, cast to a long, takes it as a signed one: with the ranges known the
+    division is in 16 bits"""
+    kind = kind_of(cursor)
+    wrapped = cursor.kind in (ci.CursorKind.PAREN_EXPR, ci.CursorKind.UNEXPOSED_EXPR)
+    if not wrapped and kind in RANGES:
+        return (*RANGES[kind], None)
+    children = list(cursor.get_children())
+    signed = kind in (ci.TypeKind.INT, ci.TypeKind.LONG)
+    if cursor.kind == ci.CursorKind.CSTYLE_CAST_EXPR and kind in LONGS and children:
+        inside = held(children[-1])
+        return ("long", inside[1], inside[2], None) if inside and (signed or inside[1] >= 0) else None
+    if wrapped:
+        if len(children) != 1:
+            return (*RANGES[kind], None) if kind in RANGES else None
+        inside = held(children[0]) if kind in NARROW or kind in RANGES or kind in LONGS else None
+        if kind in RANGES:                      # (clang's cast to a narrower type, or a variable read)
+            name, low, high = RANGES[kind]
+            return (name, inside[1], inside[2], None) if inside and low <= inside[1] and inside[2] <= high \
+                and low >= 0 else (name, low, high, None)
+        # clang's own promotion: the value as it is, unless a negative one becomes unsigned
+        return None if inside is None or (not signed and inside[1] < 0) else inside
+    if kind not in NARROW and kind not in LONGS:
+        return None
+    least, most = (-0x80000000, 0x7FFFFFFF) if signed else (0, 0xFFFFFFFF)
+    if cursor.kind == ci.CursorKind.INTEGER_LITERAL:
+        found = literal(cursor)
+        return (*found, None) if found else None
+    if cursor.kind == ci.CursorKind.UNARY_OPERATOR and len(children) == 1:
+        operator, inside = operator_of(cursor, children), held(children[0])
+        if operator == "!":
+            return "truth", 0, 1, None
+        if inside is None or operator not in ("-", "~"):
+            return None
+        low, high = (-inside[2], -inside[1]) if operator == "-" else (-1 - inside[2], -1 - inside[1])
+        if low < least:
+            return None
+        constant = children[0].kind == ci.CursorKind.INTEGER_LITERAL
+        done = in_16([inside[1:3], (low, high)], inside[0] if constant else None)
+        return (done[0], low, high, done[1]) if done else ("long", low, high, None)
+    if cursor.kind == ci.CursorKind.BINARY_OPERATOR and len(children) == 2:
+        operator = operator_of(cursor, children)
+        if operator in ("&&", "||"):
+            return "truth", 0, 1, None
+        compares, shift = operator in COMPARISONS, operator in SHIFTS
+        if not (compares or shift or operator in ARITHMETIC):
+            return None
+        a, b = held(children[0]), held(children[1])
+        if a is None or b is None:
+            return ("long", 0, 1, None) if compares else None
+        types = [a[0]] if shift else [a[0], b[0]]
+        ranges = [a[1:3]] if shift else [a[1:3], b[1:3]]
+        if not compares:
+            found = result_range(operator, a[1:3], b[1:3])
+            if found is None or not least <= found[0] <= found[1] <= most:
+                return None
+            ranges.append(found)
+        plain = None if "truth" in types or "long" in types or operator == "*" else \
+            "unsigned" if "unsigned" in types else "int"
+        if operator in ("&", "|", "^") and (types[0] != types[1]
+                                            or any(-128 <= low < 0 and high <= 127 for low, high in ranges[:2])):
+            plain = None
+        if operator == "<<" and plain == "int":
+            plain = None
+        done = in_16(ranges, plain)
+        if compares:
+            return ("truth", 0, 1, done[1]) if done else ("long", 0, 1, None)
+        return (done[0], *found, done[1]) if done else ("long", *found, None)
+    if cursor.kind == ci.CursorKind.CONDITIONAL_OPERATOR and len(children) == 3:
+        a, b = held(children[1]), held(children[2])
+        if a is None or b is None:
+            return None
+        types, low, high = (a[0], b[0]), min(a[1], b[1]), max(a[2], b[2])
+        plain = None if "truth" in types or "long" in types else "unsigned" if "unsigned" in types else "int"
+        done = in_16([(low, high)], plain)
+        return (done[0], low, high, done[1]) if done else ("long", low, high, None)
+    return None
+
+
 def casts(unit, name, low_rule):
     """the operands to cast in the file `name`: [(start, end, type)], in the order of the walk.
 
     Where only the low 16 bits of an operation's result are kept (it is cast to 8 or 16 bits, or is the operand
     of such an operation), + - * & | ^, unary - and ~, and << by a constant below 16 need only their operands'
-    low 16 bits: those operands are cast to uint16_t instead of 32 bits (SDCC's 16-bit work, not 32)"""
+    low 16 bits: those operands are cast to uint16_t instead of 32 bits (SDCC's 16-bit work, not 32). And where 16
+    bits hold every value (`held`), none is"""
     found = []
     stack = [(unit.cursor, False)]
     cuts = cuts_to_16 if low_rule else (lambda cursor: False)
@@ -126,9 +286,29 @@ def casts(unit, name, low_rule):
         else:
             below = [False] * len(children)
         stack.extend(reversed(list(zip(children, below))))
-        if not (binary or unary):
+        choice = low_rule and cursor.kind == ci.CursorKind.CONDITIONAL_OPERATOR and len(children) == 3
+        if not (binary or unary or choice):
             continue
         if not cursor.location.file or cursor.location.file.name != name:
+            continue
+        if low_rule and not low_here:
+            fit = held(cursor)
+            operands = children[1:] if choice else children[:1] if operator in SHIFTS else children
+            if fit and fit[0] != "long":
+                if fit[3] and (choice or unary or operator in SHIFTS | ARITHMETIC | COMPARISONS):
+                    found.extend((child.extent.start.offset, child.extent.end.offset, fit[3]) for child in operands)
+                continue
+            wide = NARROW.get(kind_of(cursor)) or LONGS.get(kind_of(cursor))
+            if kind_of(cursor) in LONGS:        # (an operand left in 16 bits, to the 32 of this one)
+                found.extend((child.extent.start.offset, child.extent.end.offset, wide) for child in operands
+                             if (inside := held(child)) and inside[0] != "long")
+                continue
+            if choice:                          # (a value below 0 and an unsigned one of 16 bits: SDCC's unsigned int)
+                if kind_of(cursor) in NARROW:
+                    found.extend((child.extent.start.offset, child.extent.end.offset, NARROW[kind_of(cursor)])
+                                 for child in operands)
+                continue
+        elif choice:
             continue
         if low_here:
             operands = children[:1] if operator == "<<" else children

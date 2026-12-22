@@ -12,6 +12,48 @@ same values per game step. Both step every 2 frames, so step n is step n. A stag
 same for the scenarios it covers, and its Z80 cycles per step are logged (the budget: 119,472 T-states a step, less
 the sound and the VDP's copies).
 
+**The game is the hand-written ROM (21-12-2026, Sebas: "arma el armazon, hace que ande a velocidad normal, y dps
+agregas cosas").** `py -u tools/build.py` builds it (build/sonic-gg.gg): the level, the camera, the collision and
+Sonic of stages 2-4, at 30 fps, and each thing added after must keep the step under 119,472 cycles. spa's C is the
+reference each piece is ported from and checked against, as at the start of this plan; the ROM that runs spa's C whole
+(`--spa`, stage 5's measures) stays as a reference, 6 times over the budget.
+
+What it has (21-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
+tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, Neo South Island's acts 1 and 2
+one after the other, the HUD (time, rings, lives), both acts' objects but the boss and the capsule, the breakable walls, the rings lost when hurt,
+the pits and the deaths, the lampposts; with no lives left, or after act 2, the title again.
+
+- A step is shown 2 VBLANKs after the last by the frame interrupt (main.c's count_vblank), and the next one is computed
+  meanwhile, so only the average has to be under 119,472 cycles. Holding right in act 1: ~109,600 on average before the sound (about a
+  third of the steps are over on their own), 29.1 steps a second with it (29.5 before), no VDP write in the display; in act
+  2's pipe, the fastest slant, 28.4 (28.6 before).
+- The acts are banks of data (src/acts.h, tools/pack_acts.py): one more act is one more name in build.py's GAME_ACTS,
+  its card in tools/grab_pictures.py, and its objects' types.
+- OPTIONS is spa's GAME OPTION without AUTO POWER OFF: DIFFICULTY (EASY leaves out the objects with parameter 1), TIME OUT
+  (10 minutes kill him), PLAYER (1, 3 or 5 lives), and PLAY AS, the port's (21-12-2026, Sebas). They last until the
+  console is turned off. GO TO ROOM's trial, duel and puzzle rooms are not in the port.
+- Tails plays as Sonic does, as in spa (curPlayerChr 4), where only the duel's second player has him: his frames, his
+  scripts and his tails (game.c's tails_draw). The sprites' line of colours has his six instead of Sonic's, so each act has its objects'
+  frames twice (pack_acts.py). The card and the HUD's icon stay Sonic's, as spa's. `--tails` starts the option on him.
+- The opening's ring is a stream of steps, a VBLANK's worth each (convert_pictures.py's ring); it follows the Pocket's frames 809 to 1058.
+- The logo, the title and the cards are pictures of the Pocket's own screens (tools/grab_pictures.py runs the reference
+  emulator, tools/convert_pictures.py makes the tiles; none of it is in the repository).
+- The sound (22-12-2026): all of spa's 36 songs and 90 effects, 260 KB. Not its driver, which wants 4 KB of RAM and its code moved, but
+  what it writes: tools/capture_sound.mjs runs it on the PC with each sound, tools/convert_sound.py makes the registers of each
+  Game Gear frame of that (section 9 says what is not the same), src/sound.c plays them at 1,050 to 1,500 cycles a VBLANK. An effect
+  takes its channels from the song, by spa's priorities. The Speed Shoes' tempo, the invincibility's song, the extra life's and
+  the act's end as spa; the SEGA voice is its samples, by the three tones' volumes, with nothing else running.
+- `--direct` builds it without those screens, for the key scripts of the checks.
+- Checked: zone1's 297 steps are spa's; 13 frames' VRAM as the act; 16 runs with random keys of 1,500 frames in act 1, none
+  out of the act; act 2's pipe, ramp, 4 platforms and slanted spring looked at, not compared with spa's steps; Tails in act 1 beside the
+  reference's screens, in the pipe and the ramp, and 12 runs with random keys, none out of the act; each option's effect. The sound: 9,000 frames of act
+  1's song and the 18 effects the acts use are the converted ones, register by register (tools/check_sound.py, tools/ggrun.mjs
+  --psg), and the voice its samples; the song's notes are like the reference's sound (0.82, 0.33 against another place of it).
+  Not heard by anyone yet, nor on a console.
+- Missing: act 2's boss (type 12) and capsule (10: a signpost is in its place); the special stage's ring (11; 13 is
+  only for the duel mode); the act's tally, the Game Over, the
+  fades between acts and the cards' movement; Continue; the save (the options too); gigantic_angel's act 2 (272 rows of cells, the converter takes 254).
+
 ## 0. Tools and the empty ROM
 
 - **The headless runner** (`tools/ggrun.mjs`, Node 24): takes HTMLGEAR's classes out of its index.html as its own unit
@@ -448,6 +490,44 @@ The milestones, each measured on the bench of M0:
 - M3, 30 fps (1,000 steps): assembly in the hottest of what is left; the steps still over 119,472 listed (spa's
   peaks) for Sebas to decide.
 
+M2's measures (21-12-2026, round 5's C, `2adc6ad`; 2,400 frames of `--play` from dump 865). Holding right, cycles a
+step over the same steps 3-91; the "turns" run (jumps, a crouch, both ways, its keys given by spa's steps with
+ggrun.mjs's `GGRUN_SCRIPT_STEPS`) over steps 3-118:
+
+| By hand, each on top of the last | right | turns |
+|---|---|---|
+| before | 1,441,075 | 1,117,777 |
+| BGCollChk1-4 | 1,344,119 | |
+| the player's sensors and ground, the maps' blocks, the division by a byte | 1,230,413 | |
+| the HUD, the adding of sprites, RefreshPalettes, CheckCollision, DoSineLookup | 1,015,564 | 857,694 |
+| the act's sprites on the VDP (screen.c: the pass and the tiles' rows in assembly) | 938,537 | 786,651 |
+| spa's C: references read by data8/16/32, 16 bits where the values fit (tools/widen_int.py) | 916,544 | 758,622 |
+| CopySprites and the sprites' list in assembly, the animations' scripts in one function (src/spa_sprites.c) | 802,114 | 692,069 |
+| the collision map's cells kept, RefreshPalettes' lines in assembly (src/spa_hand.c) | 711,914 | 602,124 |
+
+The last against the first: spa's RAM, the sprites shown (place and tile) and the CRAM the same after every step of
+both (92 and 119). The sprites' drawing went from 195,543 to 123,929 cycles a step (from frame 400). The budget is
+119,472 for the whole step: 6 times over still (the turns, 5). Seen, and there before too: a picture for one GG frame with the
+sprites half changed, 13 in 291 pictures (14 in 261 before); and the waterfall past x 760 covers Sonic and the HUD
+too (its cells have the GG's priority bit, which is over every sprite; the Pocket's HUD is in front).
+
+CopySprites went from 84,270 cycles a step to 41,377, DoSpriteAnimat from 104,440 to 38,505. The assembly
+(copy_sprites, list_add) is checked by those runs' RAM, not by tools/check_hand.py, which runs the C beside it: all of
+it ran there but the vertical mirror of a layout and the way out to the C (more than 48 pieces, a layout across two
+banks, all 64 sprites used). The animations' C: 81,000 cases on the dumps of the twelve acts, 0 differ; no case
+had the commands 6 (Copy2), B, C or D.
+
+The collision's points: about 20 a step, and 84 to 89% of them in the 32 cells of 8 by 8 pixels last looked up, kept
+with their collision entry and its two maps (chk_tile). RefreshPalettes goes from 34,621 cycles a step to about 17,800
+(of its own). Both assemblies are checked by those runs' RAM; the C beside them by tools/check_hand.py (14 functions,
+7,748 cases each, 0 differ).
+
+The port's tables were over the flash's save (the Pocket's 7400-7FFF): since d59f664 over the best times, and with
+src/spa_sprites.c over its end mark too, so the game took the save as none at every start and wrote it again. Who has
+each part of that RAM now is in src/flash.c's table, the save in four pieces of the two banks. Checked in the whole ROM:
+turned on, played to act 1, off, and on again with that RAM (ggrun.mjs's `--cart-ram-from`): the marks and the sum
+right, no write to the save at the second start.
+
 M1 runs in spa-decomp and M0 and M2 here, side by side: M2's first piece, stages 3 and 4's code, does not wait for
 the typed C.
 
@@ -488,6 +568,10 @@ The 78 tube pictures streamed into a double name table over 2 frames, the rings,
 
 A PSG driver that plays the T6W28's music and effects (spa-decomp's sound data), the SEGA jingle.
 
+- Done 22-12-2026 by playing back what the driver writes (the top of this file). What is not the Pocket's: a song's noise has
+  the nearest of the PSG's 3 fixed pitches (the T6W28's has a period of its own; here that is tone 2's, which plays the bass); notes
+  under 109 Hz go an octave up; a channel's two volumes are one, and a side only on or off; the driver's 4 ticks a frame
+  are one. After an effect the song's note is back at once, not at its next one.
 - spa's own driver first (13-12-2026): the Pocket's sound CPU is a Z80 and its T6W28 is the Game Gear's PSG with a
   volume each side, so the driver (SoundDriver.bin at 3E85AE in the cartridge, which LoadSoundDriver copies to the
   Z80's 4 KB; spa-decomp's build/decompiled_sound has it as C and listing.s as assembly, assets/pieces/z80_code.txt

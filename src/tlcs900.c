@@ -8,6 +8,39 @@
    (docs/spa_decomp_notes.md, 9). Plain C on the Z80: no 64-bit types. */
 #include "ngp/game.h"
 
+#ifdef __SDCC
+/* x / y in the low byte (its low 8 bits) and x % y in the high one, y 1 to 255: a bit at a time, 8 bits of them when x's
+   high byte is under y (the quotient fits a byte), else 16. SDCC's x / y and x % y are two divisions of 16 bits, ~800
+   cycles each; this is ~400 or ~800 for both. Checked as a model of these instructions on every x and y (21-12-2026) */
+static uint16_t divide_by_byte(uint16_t x, uint16_t y) __naked
+{
+	(void)x;                                /* HL */
+	(void)y;                                /* DE (E); the result in DE */
+	__asm__("ld a, h");
+	__asm__("cp a, e");
+	__asm__("jr nc, 1$");
+	__asm__("ld h, l");
+	__asm__("ld l, #0");
+	__asm__("ld b, #8");
+	__asm__("jr 2$");
+	__asm__("1$: xor a, a");
+	__asm__("ld b, #16");
+	__asm__("2$: add hl, hl");
+	__asm__("rla");
+	__asm__("jr c, 3$");
+	__asm__("cp a, e");
+	__asm__("jr c, 4$");
+	__asm__("3$: sub a, e");
+	__asm__("inc l");
+	__asm__("4$: djnz 2$");
+	__asm__("ld d, a");
+	__asm__("ld e, l");
+	__asm__("ret");
+}
+#else
+#define divide_by_byte(x, y) ((uint16_t)((uint8_t)((x) / (y)) | ((x) % (y)) << 8))
+#endif
+
 /* TLCS-900 DIV (8-bit unsigned divide): the uint16_t result of tl_div8((uint16_t)a, (uint8_t)b). */
 uint32_t tl_lifted_div8(uint32_t a, uint32_t b)
 {
@@ -26,10 +59,7 @@ uint32_t tl_lifted_div8(uint32_t a, uint32_t b)
 		rem = diff % range + y;
 	}
 	else
-	{
-		quot = x / y;
-		rem = x % y;
-	}
+		return divide_by_byte(x, y);
 	return (uint8_t)quot | (uint16_t)((uint16_t)(uint8_t)rem << 8);
 }
 

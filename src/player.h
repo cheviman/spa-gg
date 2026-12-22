@@ -70,5 +70,18 @@ extern Player player;
 extern uint8_t pad_hold, pad_press; /* spa's Joypad +0 and +1 (4D40, 4D41) */
 
 void player_step(void) __banked;
+/* (tails_draw's) */
+#define ST_PATH_MOVING 0x39A8B6UL
+#define BOX_ROLL 0x3993A4UL
+void player_die(void);              /* (player.c's bank) */
+
+/* what the objects do to him (objects.c), after his step */
+void player_kill(void) __banked;                                    /* player_die */
+void player_hurt(void) __banked;                                    /* Plr_Hurt: thrown back */
+uint8_t player_spring(uint8_t dir, uint8_t red) __banked;
+uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked;    /* o14_MoveChk: 1 when he goes in */
+extern const int16_t *stand_at;     /* whose X and Y he stands on, with player.stand_obj */           /* DoSpring: 1 when the spring threw him */
+void player_corkscrew(int16_t x, int16_t y) __banked;               /* Plr_CScrewStart: round it, from the point */
+void player_corkscrew_end(void) __banked;                           /* on the ground again */
 
 #endif

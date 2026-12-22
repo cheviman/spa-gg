@@ -1,0 +1,30 @@
+/* spa-gg: the act's counters, the rings in the tiles and the HUD (game.c) */
+#ifndef GAME_H
+#define GAME_H
+
+#include <stdint.h>
+
+extern uint16_t ring_count;         /* spa's RingCounter: 0 to 999 */
+extern uint8_t life_count;          /* LifeCounter */
+extern uint16_t level_time;         /* LevelTime, in steps */
+
+void game_start(void);              /* a new game's act: option_lives lives */
+void game_restart(void);            /* the act again after a death: the life less, no rings, the time from 0 */
+void game_step(void);
+void game_add_rings(int16_t rings);
+void game_add_life(void);
+void game_sounds(void);             /* the act's song, each step */
+
+/* the title's OPTIONS (pictures.c), as spa's GAME OPTION */
+extern uint8_t option_easy;         /* EASY: the objects with parameter 1 are not in the acts */
+extern uint8_t option_no_time_out;  /* TIME OUT off: 10 minutes do not kill him */
+extern uint8_t option_lives;        /* PLAYER: 1, 3 or 5 */
+extern uint8_t option_tails;        /* PLAY AS: 1 Tails (the port's: in spa he is only the duel's second player) */
+
+void tails_draw(void);              /* his tails, under him: after sprites_prepare */
+
+extern uint8_t game_lamp_passed;    /* a lamppost was touched in this act: act_again starts from it */
+extern int16_t lamp_x, lamp_y;
+void game_lamp_post(int16_t x, int16_t y);
+
+#endif

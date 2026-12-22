@@ -80,3 +80,8 @@ its own (Sebas, 11-12-2026: "lo anotás y en otra sesión se arregla").
     or `(uint32_t)`) and operands below 32 bits cast where the result is wider would make the C mean the same
     on any int. spa-gg does it with the C's types (tools/widen_int.py, libclang: 37,934 operations of spa's C and
     1,836 of the runtime made 32 bits); a decompiler that wrote the widths would make the pass unneeded.
+    Since 21-12-2026 the pass works out each expression's range and leaves in 16 bits what gives the same there, and
+    tools/check_widen.py checks it on the Z80 (random expressions, against their values with a 32-bit int). The check
+    found what SDCC 4.5 gets wrong by itself: `(uint32_t)x / K` and `% K` of a 16-bit x from 8000h on (taken as a
+    signed one: 56448 % 10 gave FFF8), the sign lost in `c ? s16 : 5u`, in `(a < b) - (c > d)` and in `s8 ^ 128`, the
+    test of a product of two bytes (its low byte alone). With the old pass 51 of 2,239 expressions differed.

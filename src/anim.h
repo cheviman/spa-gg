@@ -16,11 +16,16 @@
 #define ANI_BAL_FRONT_TAILS 0x3989D2UL
 #define ANI_BAL_BACK 0x3989EBUL
 #define ANI_BAL_BACK_TAILS 0x398A04UL
+#define ANI_WALK_UP 0x398963UL
+#define ANI_WALK_UP_TAILS 0x398997UL
 #define ANI_PUSH 0x398A1DUL
 #define ANI_JUMP 0x398B20UL
 #define ANI_CROUCH 0x398B88UL
 #define ANI_CROUCH_TAILS 0x398B8EUL
 #define ANI_SPINDASH 0x398BAAUL
+#define ANI_HURT 0x39893DUL
+#define ANI_SPRING 0x398A68UL          /* PlrAni_Spring1 */
+#define ANI_DYING 0x398950UL
 #define ANI_LOOK_UP 0x398BC6UL
 #define ANI_LOOK_UP_TAILS 0x398BCCUL
 
@@ -36,7 +41,7 @@ typedef struct
 #define ANIM_DRAWS 4
 extern AnimDraw anim_draws[ANIM_DRAWS];
 extern uint8_t anim_draw_count;
-extern uint8_t cur_player_chr;      /* curPlayerChr (67B1): 0 Sonic; Tails is not ported yet */
+extern uint8_t cur_player_chr;      /* curPlayerChr (67B1): 0 Sonic, 4 Tails */
 
 void set_ani_script(uint32_t script) __banked;
 uint8_t do_anim_script(void) __banked;

@@ -23,28 +23,12 @@
 void Gbl_FrameLoop(uint32_t carried) __banked;     /* spa's: the global object's frame end (WaitSomeFrames, the joypad, ...) */
 
 void flash_start(void) __banked;
-
-/* 'size' bytes of a bank of the dump to a bank of the cartridge's RAM, through the system's RAM (both are slot 2's) */
-static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank, uint16_t size)
-{
-	uint8_t piece[256];                 /* on the stack: it runs once, at the start, when the stack is shallow, and
-	                                       spa's typed C needs the RAM for its deeper frames */
-	uint16_t offset;
-
-	for (offset = 0; offset < size; offset += sizeof(piece))
-	{
-		gg_rom_copy(rom_bank, (uint16_t)data - 0x8000 + offset, piece, sizeof(piece));
-		SMS_enableSRAMBank(ram_bank);
-		memcpy(SLOT2 + offset, piece, sizeof(piece));
-	}
-	SMS_enableSRAMBank(WORK_RAM_BANK);
-}
+void memories_load(void) __banked;       /* (both flash.c's: the fixed code has no room for it) */
 
 /* spa's memories and I/O as the dump has them */
 void spa_play_start(void)
 {
-	load_bank(PLAY_MEMORY_BANK, play_memory, WORK_RAM_BANK, 0x3400);  /* 7400-7FFF: the flash's kept save */
-	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, 0x4000);
+	memories_load();
 	board_start(play_io);
 	flash_start();
 }

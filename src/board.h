@@ -29,6 +29,15 @@ void board_vblank(void);
    VBlank interrupt (board_vblank), the next screen from spa's camera */
 void play_frame(void);
 
+/* the places in bank 1 (VIDEO_BANK) that hold the end of the flash's save (flash.c): offsets in the bank, of the
+   K2GE's registers it does not have, which spa's program writes none of. spa_play.c's start leaves them as they are */
+#define SAVE_1 0x0410u
+#define SAVE_1_SIZE 0x3D0u
+#define SAVE_2 0x0140u
+#define SAVE_2_SIZE 0xC0u
+#define SAVE_3 0x0040u
+#define SAVE_3_SIZE 0x60u
+
 /* the cartridge's space, 200000-3FFFFF, by its offset (address - 200000): its flash's ID bytes after an ID
    command, and the save area as the program wrote it, are the board's; board_flash_read gives 1 and the byte when
    the board has it, 0 for the ROM's byte. A write is the flash's command (MAME's flash_w). Banked: the test board's

@@ -12,7 +12,14 @@ it can be, as it is the sprites' line too: its last entries are the sprites' col
 16 - len), which the level shares, and the level's other colours of line 1 take the entries before them; when an
 act's colours do not fit, the two closest are made one until they do (info.json lists them, and the check draws the Pocket's picture with
 them); colour 0 of both lines is
-the backdrop (VDPBGColor on the Pocket; a stand-in, BACKDROP, until the act's own is read).
+the backdrop (the first colour of LevelTable's BgPal palette; BACKDROP stands for it in the cells).
+
+The rings are plane 1's tiles 1 to 4 (spa's BreakFGCell takes them away, DoRingAnimation turns them). A cell with one
+is a tile of its own for each plane 2 cell under it, never flipped or shared: the act's tiles end with the ring tiles
+as they stand, then their 3 other frames in the same order; ring_gone.bin has each one's entry once the ring is
+taken, and rings.bin where the rings are; walls.bin the same for the blocks spa's breakable walls (Obj1C) take away, and
+their cells. ring_under.bin has each ring's 4 cells once taken, slots.bin each tile's place in
+VRAM and its number there.
 
 Files of an act (in OUT/<zone>_<act>/): tiles.bin (32 bytes a tile, the VDP's 4 bitplanes), palette.bin (the 32
 colours, the CRAM's 2 bytes each), blocks.bin (32x32 blocks of 4x4 cells, 2 bytes a cell: bits 0-11 the act's tile,
@@ -36,6 +43,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slots as slots_of_tiles  # noqa: E402
 import gg_format  # noqa: E402
 from measure import LEVELS, in_zone, read_tiles, read_words  # noqa: E402
 
@@ -78,6 +86,8 @@ def pack(sets, shared, tries=3000):
     """Two lines of colours that every cell's colours fit in one of: line 0 at most 15, line 1 at most 15 with the
     shared colours (the sprites') always in it, line 1's others as few as can be found. Only the sets no other set holds are placed; each, in a shuffled order
     (a fixed seed), goes where it adds the fewest colours. None when no try fits."""
+    if len(set().union(*sets) - set(shared)) > 15 + 15 - len(shared):
+        return None                             # more colours than the two lines hold, however they are placed
     maximal = sorted((s for s in sets if not any(s < t for t in sets)), key=lambda s: (-len(s), sorted(s)))
     shuffle = random.Random(1).shuffle
     best = None
@@ -104,6 +114,63 @@ def pack(sets, shared, tries=3000):
 # he ran past a row of rings)
 PRIORITY_PIXELS = 32
 
+ROM_BASE = 0x200000
+LEVEL_TABLE = 0x39DE1A          # LevelTable: 14 bytes an act, BgPal at 10
+RING_TILES = (1, 2, 3, 4)       # plane 1's ring, left to right and top to bottom
+RING_TILE_DATA = 0x242442       # RingTileData: 4 frames of those 4 tiles, 16 bytes each
+
+
+def ring_frames(rom):
+    """The ring's 4 frames: {tile: its 64 colour numbers}, as read_tiles gives a tile"""
+    frames = []
+    for n in range(4):
+        frame = {}
+        for k, tile in enumerate(RING_TILES):
+            at = RING_TILE_DATA - ROM_BASE + n * 64 + k * 16
+            rows = [int.from_bytes(rom[at + 2 * y:at + 2 * y + 2], "little") for y in range(8)]
+            frame[tile] = [row >> (14 - 2 * x) & 3 for row in rows for x in range(8)]
+        frames.append(frame)
+    return frames
+
+
+def wall_places(level_dir, rows):
+    """the 16x16 cells (x, y down) of the breakable walls (Obj1C: 32x32 blocks, as many as argument 1, one after another
+    toward argument 2: right, up, left, down)"""
+    places = set()
+    for line in Path(level_dir, "objects.txt").read_text(encoding="utf-8").splitlines():
+        words = line.split()
+        if words[:2] != ["obj", "1C"]:
+            continue
+        x, y = int(words[3], 16) >> 4, rows // 2 - (int(words[4], 16) >> 4)     # the block's: (x - 1, y - 1) to (x, y)
+        count, way = bytes.fromhex(words[5])[:2]
+        for n in range(count or 1):
+            left, top = x + (2, 0, -2, 0)[way] * n, y + (0, -2, 0, 2)[way] * n
+            places |= {(left - i, top - j) for i in (0, 1) for j in (0, 1)}
+    return sorted(places)
+
+
+def ramp_cells(level_dir, rows, columns):
+    """the 8x8 cells, by rows, along the ramps he runs up (object 14h's paths): he is in front of plane 1 there (PathMove_InitWk's
+    SPR_FRONT), so they get no priority"""
+    points = []
+    for line in Path(level_dir, "paths.txt").read_text(encoding="utf-8").splitlines()[1:]:
+        points += [tuple(int(v, 16) for v in line.split("#")[0].split())]
+    cells = set()
+    for line in Path(level_dir, "objects.txt").read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if parts[:2] != ["obj", "14"] or parts[5] != "point":
+            continue
+        n = int(parts[6])
+        while points[n + 1][0]:
+            (x0, y0), (x1, y1) = points[n], points[n + 1]
+            steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+            for i in range(0, steps + 1, 4):
+                x, y = x0 + (x1 - x0) * i // steps, rows * 8 - 1 - (y0 + (y1 - y0) * i // steps)
+                cells |= {r * columns + c for r in range((y - 18) // 8, (y + 18) // 8 + 1)
+                          for c in range((x - 18) // 8, (x + 18) // 8 + 1) if 0 <= r < rows and 0 <= c < columns}
+            n += 1
+    return cells
+
 
 def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     took = time.perf_counter()
@@ -119,22 +186,67 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
         palettes.append(ids[:ids.index(0xFFFF)] if 0xFFFF in ids else ids)
     front, back = planes
     rows, columns = len(front), len(front[0])
+    rom = Path(decomp, "rom", "sonic.ngc").read_bytes()
+    at = LEVEL_TABLE - ROM_BASE + LEVELS.index(level) * 14 + 10
+    backdrop = collection[int.from_bytes(rom[at:at + 2], "little")][0]
+    frames = ring_frames(rom)
 
     # the merged cells: 64 colours each (BACKDROP where both planes are transparent), and whether plane 1 shows
-    merged, shows = [], []
+    merged, shows, made = [], [], {}            # made: a pair of plane cells is worked out once
     for y in range(rows):
         for x in range(columns):
-            f = cell_pixels(front[y][x], tiles, palettes[0], collection)
-            b = cell_pixels(back[y][x], tiles, palettes[1], collection)
-            merged.append([fp if fp is not None else bp if bp is not None else BACKDROP for fp, bp in zip(f, b)])
-            shows.append(sum(p is not None for p in f) >= PRIORITY_PIXELS)
+            pair = (front[y][x], back[y][x])
+            if pair not in made:
+                f = cell_pixels(pair[0], tiles, palettes[0], collection)
+                b = cell_pixels(pair[1], tiles, palettes[1], collection)
+                made[pair] = (tuple(fp if fp is not None else bp if bp is not None else BACKDROP
+                                    for fp, bp in zip(f, b)),
+                              sum(p is not None for p in f) >= PRIORITY_PIXELS)
+            merged.append(made[pair][0])
+            shows.append(made[pair][1])
+
+    for cell in ramp_cells(level_dir, rows, columns):
+        shows[cell] = False
+
+    # the ring cells: a kind for each pair of ring tile and plane 2 cell; each kind's 4 frames and the cell without
+    # the ring go after the grid's cells, so that the colours are packed with them
+    ring_kinds, ring_cell = {}, {}
+    for y in range(rows):
+        for x in range(columns):
+            if front[y][x][0] in RING_TILES:
+                pair = (front[y][x], back[y][x])
+                ring_cell[y * columns + x] = ring_kinds.setdefault(pair, len(ring_kinds))
+    grid_cells = len(merged)
+    for f_cell, b_cell in ring_kinds:
+        under = [BACKDROP if p is None else p for p in cell_pixels(b_cell, tiles, palettes[1], collection)]
+        for frame in frames:
+            over = cell_pixels(f_cell, frame, palettes[0], collection)
+            merged.append(tuple(fp if fp is not None else bp for fp, bp in zip(over, under)))
+        merged.append(tuple(under))
+    # what the breakable walls' cells show once broken: plane 2's
+    walls = wall_places(level_dir, rows)
+    wall_kinds, wall_first = {}, len(merged)
+    for x, y in walls:
+        for j, i in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            wall_kinds.setdefault(back[y * 2 + j][x * 2 + i], len(wall_kinds))
+    for b_cell in wall_kinds:
+        merged.append(tuple(BACKDROP if p is None else p for p in cell_pixels(b_cell, tiles, palettes[1], collection)))
+    if any(merged[c] != merged[grid_cells + k * 5] for c, k in ring_cell.items()):
+        sys.exit(f"{level}: RingTileData's first frame is not the act's ring")
 
     # the two lines (pack); when the colours do not fit, the two closest are made one, the one fewer cells use
     # taking the other's (the merges are in info.json, and the Pocket's picture is drawn with them)
-    use = Counter(c for cell in merged for c in set(cell) if c != BACKDROP)
+    colours_of = {cell: frozenset(cell) - {BACKDROP} for cell in set(merged)}
+    use = Counter(c for cell in merged for c in colours_of[cell])
     same = {c: c for c in use}
     while True:
-        sets = [frozenset(same[c] for c in cell if c != BACKDROP) for cell in merged]
+        made_one = {cell: frozenset(same[c] for c in held) for cell, held in colours_of.items()}
+        sets = [made_one[cell] for cell in merged]
+        for k in range(len(ring_kinds)):        # a ring's frames share a line
+            at = grid_cells + k * 5
+            sets[at:at + 4] = [frozenset().union(*sets[at:at + 4])] * 4
+        for c, k in ring_cell.items():
+            sets[c] = sets[grid_cells + k * 5]
         packed = pack(set(sets), shared)
         if packed:
             break
@@ -146,21 +258,53 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
                 same[c] = into
     line0, line1 = packed
     held = set(line0)
-    merged = [[same.get(c, c) for c in cell] for cell in merged]
+    made_one = {cell: tuple(same.get(c, c) for c in cell) for cell in colours_of}
+    merged = [made_one[cell] for cell in merged]
     line1 = line1 + [0] * (15 - len(shared) - len(line1)) + list(shared)
-    palette = [BACKDROP] + line0 + [0] * (15 - len(line0)) + [BACKDROP] + line1
+    palette = [backdrop] + line0 + [0] * (15 - len(line0)) + [backdrop] + line1
     index = [{c: i + 1 for i, c in enumerate(line0)} | {BACKDROP: 0},
              {c: i + 1 for i, c in reversed(list(enumerate(line1)))} | {BACKDROP: 0}]
 
     # tiles kept once with their flips; cells as the act's entries; blocks kept once
     tile_ids, tile_data, entries = {}, [], []
-    for cell, s, priority in zip(merged, sets, shows):
+    ring_tiles, gone, wall_gone, turned = [[] for _ in frames], [], [], {}
+    for number, (cell, s) in enumerate(zip(merged, sets)):
         line = 0 if s <= held else 1
-        key, h, v = gg_format.canonical([index[line][c] for c in cell])
+        priority = number < grid_cells and shows[number]
+        if number in ring_cell:                 # its tile's number is known once the others are counted
+            entries.append((ring_cell[number], line << 14 | priority << 15))
+            continue
+        if grid_cells <= number < wall_first and (number - grid_cells) % 5 < 4:
+            ring_tiles[(number - grid_cells) % 5].append(gg_format.encode_tile([index[line][c] for c in cell]))
+            continue
+        if (cell, line) not in turned:
+            turned[cell, line] = gg_format.canonical([index[line][c] for c in cell])
+        key, h, v = turned[cell, line]
         if key not in tile_ids:
             tile_ids[key] = len(tile_ids)
             tile_data.append(gg_format.encode_tile(list(key)))
-        entries.append(tile_ids[key] | h << 12 | v << 13 | line << 14 | priority << 15)
+        entry = tile_ids[key] | h << 12 | v << 13 | line << 14 | priority << 15
+        (wall_gone if number >= wall_first else gone if number >= grid_cells else entries).append(entry)
+    ring_first = len(tile_data)
+    entries = [ring_first + e[0] | e[1] if isinstance(e, tuple) else e for e in entries]
+    for frame in ring_tiles:
+        tile_data += frame
+    # each block column's rings: where they start in the list, then (row of 16 pixels) * 2 + (right half)
+    places = sorted({(c % columns // 2, c // columns // 2) for c in ring_cell})
+    if rows > 254:
+        sys.exit(f"{level}: {rows} rows of cells, more than a byte counts")
+    starts = [sum(x // 2 < column for x, _ in places) for column in range(columns // 4 + 1)]
+    ring_under = [[gone[ring_cell[cell]] for cell in ((y * 2 + j) * columns + x * 2 + i for j in (0, 1) for i in (0, 1))]
+                  for x, y in places]           # each ring's 4 cells once it is taken
+    wall_under = [[wall_gone[wall_kinds[back[y * 2 + j][x * 2 + i]]] for j in (0, 1) for i in (0, 1)] for x, y in walls]
+    # each tile's place in VRAM (tools/slots.py)
+    shown = [[1 << (entries[y * columns + x] & 0xFFF) for x in range(columns)] for y in range(rows)]
+    for c, k in ring_cell.items():
+        shown[c // columns][c % columns] |= 1 << (gone[k] & 0xFFF)
+    for (x, y), cells in zip(walls, wall_under):
+        for n, entry in enumerate(cells):
+            shown[y * 2 + (n >> 1)][x * 2 + (n & 1)] |= 1 << (entry & 0xFFF)
+    slots = slots_of_tiles.assign(shown, ring_first + len(ring_kinds))
     block_ids, block_list, block_map = {}, [], []
     for by in range(rows // 4):
         for bx in range(columns // 4):
@@ -173,40 +317,54 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     name = level.replace("/", "_")
     folder = Path(out) / name
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "rings.bin").write_bytes(b"".join(n.to_bytes(2, "little") for n in starts)
+                                     + bytes(y << 1 | x & 1 for x, y in places))
+    (folder / "ring_gone.bin").write_bytes(b"".join(e.to_bytes(2, "little") for e in gone))
+    (folder / "ring_under.bin").write_bytes(b"".join(e.to_bytes(2, "little") for ring in ring_under for e in ring))
+    (folder / "walls.bin").write_bytes(b"".join(                 # the block column, ring_places' byte, the 4 cells
+        bytes((x // 2, y << 1 | x & 1)) + b"".join(e.to_bytes(2, "little") for e in cells)
+        for (x, y), cells in zip(walls, wall_under)))
+    (folder / "slots.bin").write_bytes(bytes(v for pair in slots for v in pair))
     (folder / "tiles.bin").write_bytes(b"".join(tile_data))
     (folder / "palette.bin").write_bytes(gg_format.cram_bytes(palette))
     (folder / "blocks.bin").write_bytes(b"".join(e.to_bytes(2, "little") for b in block_list for e in b))
     (folder / "map.bin").write_bytes(b"".join(n.to_bytes(2, "little") for n in block_map))
 
-    # the check: both pictures from the files each console's side reads
-    pocket = Image.new("RGB", (columns * 8, rows * 8))
-    pocket.putdata([gg_format.rgb(merged[(y // 8) * columns + x // 8][(y % 8) * 8 + x % 8])
-                    for y in range(rows * 8) for x in range(columns * 8)])
-    decoded = [gg_format.decode_tile((folder / "tiles.bin").read_bytes()[i:i + 32])
-               for i in range(0, len(tile_data) * 32, 32)]
+    # the check: each cell of the Pocket's picture and the same cell read from the files, pixel for pixel (a pair of
+    # them is compared once); the two pictures are drawn when they differ
+    stored = (folder / "tiles.bin").read_bytes()
+    decoded = [gg_format.decode_tile(stored[i:i + 32]) for i in range(0, len(stored), 32)]
     cram = (folder / "palette.bin").read_bytes()
-    colours = [gg_format.rgb(int.from_bytes(cram[i:i + 2], "little")) for i in range(0, 64, 2)]
+    colours = [int.from_bytes(cram[i:i + 2], "little") for i in range(0, 64, 2)]
     stored = (folder / "blocks.bin").read_bytes()
     stored_blocks = [[int.from_bytes(stored[i + j:i + j + 2], "little") for j in range(0, 32, 2)]
                      for i in range(0, len(stored), 32)]
-    stored_map = [int.from_bytes(m, "little") for m in
-                  (lambda data: [data[i:i + 2] for i in range(0, len(data), 2)])((folder / "map.bin").read_bytes())]
-    gg = Image.new("RGB", (columns * 8, rows * 8))
-    pixels = []
-    for y in range(rows * 8):
-        for x in range(columns * 8):
-            entry = stored_blocks[stored_map[(y // 32) * (columns // 4) + x // 32]][(y % 32 // 8) * 4 + x % 32 // 8]
-            tile = gg_format.flip_tile(decoded[entry & 0xFFF], bool(entry & 0x1000), bool(entry & 0x2000))
-            pixels.append(colours[(entry >> 14 & 1) * 16 + tile[(y % 8) * 8 + x % 8]])
-    gg.putdata(pixels)
-    differ = sum(a != b for a, b in zip(pocket.get_flattened_data(), gg.get_flattened_data()))
+    stored = (folder / "map.bin").read_bytes()
+    stored_map = [int.from_bytes(stored[i:i + 2], "little") for i in range(0, len(stored), 2)]
+
+    def pocket_cell(cell):
+        return [backdrop if c == BACKDROP else c for c in cell]
+
+    def stored_cell(entry):
+        tile = gg_format.flip_tile(decoded[entry & 0xFFF], bool(entry & 0x1000), bool(entry & 0x2000))
+        return [colours[(entry >> 14 & 1) * 16 + p] for p in tile]
+
+    read = [stored_blocks[stored_map[(y // 4) * (columns // 4) + x // 4]][y % 4 * 4 + x % 4]
+            for y in range(rows) for x in range(columns)]
+    differs = {pair: sum(a != b for a, b in zip(pocket_cell(pair[0]), stored_cell(pair[1])))
+               for pair in set(zip(merged, read))}
+    differ = sum(differs[pair] for pair in zip(merged, read))
     if differ:
-        pocket.save(folder / "pocket.png")
-        gg.save(folder / "gg.png")
+        for picture, cells in (("pocket.png", map(pocket_cell, merged)), ("gg.png", map(stored_cell, read))):
+            image = Image.new("RGB", (columns * 8, rows * 8))
+            for number, cell in enumerate(cells):
+                for p, c in enumerate(cell):
+                    image.putpixel((number % columns * 8 + p % 8, number // columns * 8 + p // 8), gg_format.rgb(c))
+            image.save(folder / picture)
     info = {"act": level, "size": [columns * 8, rows * 8], "blocks wide": columns // 4, "tiles": len(tile_data),
-            "blocks": len(block_list), "line 0": len(line0), "line 1": len(set(line1) - {0} - set(shared)),
-            "line 1 shared": sorted(f"{c:03X}" for c in shared if any(c in cell for cell in merged)),
-            "priority cells": sum(shows), "pixels that differ": differ,
+            "blocks": len(block_list), "rings": len(places), "ring tiles": len(ring_kinds), "line 0": len(line0), "line 1": len(set(line1) - {0} - set(shared)),
+            "line 1 shared": sorted(f"{c:03X}" for c in shared if any(c in cell for cell in made_one.values())),
+            "backdrop": f"{backdrop:03X}", "priority cells": sum(shows), "pixels that differ": differ,
             "colours made one": {f"{c:03X}": f"{into:03X}" for c, into in sorted(same.items()) if c != into}}
     (folder / "info.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{name}: {time.perf_counter() - took:.1f} s", flush=True)

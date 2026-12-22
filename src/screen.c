@@ -61,17 +61,16 @@ static union
 	{
 		uint16_t key_high[SPRITE_SLOTS];        /* each sprite tile's key's high half (ACT_* bits and the
 		                                           entries of its 3 colours; 0: nothing) */
-		uint8_t hash[256];                      /* key's hash -> sprite tile + 1, 0 empty, TOMB a key taken away */
+		uint8_t hash[256];                      /* key's hash -> its first sprite tile + 1 (0: none) */
+		uint8_t chain[SPRITE_SLOTS];            /* the next tile + 1 of the same hash (0: none) */
 		uint8_t empty[SPRITE_SLOTS / 8];        /* the sprite tiles with no pixel shown */
-		uint16_t last_high[64];                 /* each K2GE sprite's key's high half last frame */
 		uint16_t palette_map[16];               /* each sprite palette's entries (ACT_MAP), 0: none yet */
-		uint16_t palette_colours[16][3];        /* the colours they were given for */
+		uint8_t palette_colours[16][6];         /* the colours they were given for (spa's bytes) */
 		uint16_t entry_colour[16];              /* the sprites' CRAM: the level's 1-8, the act's 9-15 */
-		uint8_t palette_seen[16];               /* the palettes this frame's sprites use */
+		uint8_t palette_taken[16];              /* the entries 9-15 its map has (bit e - 8) */
 		uint8_t entries_taken;                  /* the entries 9-15 the palettes' maps use (bit e - 8) */
 		uint8_t line_sprites[192];              /* lines_over's count of each line's sprites (here, not in RAM
 		                                           of its own: the stack needs the room) */
-		uint16_t rom_tile[65];                  /* the Pocket's tiles 447-511: spa's ROM tile last copied there */
 	} act;
 } cache;
 #define bg_key cache.bg.key
@@ -181,6 +180,17 @@ static __at(0x8FA0) uint8_t sprite_used[8];             /* the screens' sprite t
                                                            show (bits), the last pass's */
 static __at(0x8FA8) uint8_t sprite_used_before[8];
 #define BG_KEY(tile) (*((tile) < 256 ? &bg_key[(uint8_t)(tile)] : &bg_key_high[(uint8_t)(tile)]))
+static __at(0x8BD8) uint8_t force_line;                 /* the line give puts a planes' palette in (NO_LINE: its own
+                                                           choice) */
+static __at(0x8BDA) uint16_t held_entries;             /* move_palette's: held_line's entries kept for the tiles of
+                                                           a palette moved to the other line until they are drawn
+                                                           again (not to be some other palette's nearest) */
+static __at(0x8BDC) uint8_t held_line;
+
+/* fits'; (after cross_cost, and after sprite_used_before) */
+static __at(0x8CC0) uint8_t sim_users[32];
+static __at(0x8FB0) uint16_t sim_colour[32];
+static __at(0x8CE0) uint8_t held_count[16];             /* move_palettes': the uses of held_line's entries held */
 static __at(0x8BD7) uint8_t free_from;                  /* free_tile's first search this pass that found some (0
                                                            neither pass's, 32 not this pass's, 64 none) */
 
@@ -265,8 +275,8 @@ static const uint8_t *entries_of(uint8_t id, uint8_t line)
 		best = 1;
 		best_distance = 0xFF;
 		for (e = 1; e < 16; e++)
-			if (entry_users[(line << 4) + e] && (distance = colour_distance(colour, entry_colour[(line << 4) + e]))
-			    < best_distance)
+			if (entry_users[(line << 4) + e] && !(line == held_line && held_entries & (1 << e))
+			    && (distance = colour_distance(colour, entry_colour[(line << 4) + e])) < best_distance)
 			{
 				best_distance = distance;
 				best = e;
@@ -343,6 +353,39 @@ static uint8_t mark_tiles(void)
 	return filled;
 }
 
+/* mark_tiles' for the act, which has no use for the opaque bits (screen_start has all the tiles marked again) */
+static uint8_t mark_empty(void)
+{
+	const uint8_t *at;
+	uint8_t byte, dirty, bit, left, filled = 0;
+
+	for (byte = 0; byte < 64; byte++)
+	{
+		if (!(dirty = screen_tile_dirty[byte]))
+			continue;
+		for (bit = 1, at = SLOT2 + 0x2000 + ((uint16_t)byte << 7); bit; bit <<= 1, at += left)
+		{
+			left = 16;                              /* (the bytes to the next tile) */
+			if (!(dirty & bit))
+				continue;
+			while (!*at)
+			{
+				at++;
+				if (--left == 0)
+					break;
+			}
+			if (!left)
+				tile_empty[byte] |= bit;
+			else if (tile_empty[byte] & bit)
+			{
+				filled = 1;
+				tile_empty[byte] &= ~bit;
+			}
+		}
+	}
+	return filled;
+}
+
 static const uint8_t bit_of[8] = { 1, 2, 4, 8, 16, 32, 64, 128 };
 #define TILE_BIT(set, tile) ((set)[(tile) >> 3] & bit_of[(tile) & 7])
 
@@ -396,6 +439,8 @@ static void give(uint8_t id)
 		const uint8_t missing = missing_in(id, 0), missing1 = missing_in(id, 1);
 
 		line = (missing && !missing1) || (missing > free_in(0) && missing1 <= free_in(1)) ? 1 : 0;
+		if (force_line != NO_LINE)
+			line = force_line;
 	}
 	pairs_stale = 1;
 	memset(pair_line, NO_LINE, sizeof(pair_line));
@@ -406,14 +451,25 @@ static void give(uint8_t id)
 		for (e = 1; e < 16; e++)
 			if (entry_users[(line << 4) + e] && entry_colour[(line << 4) + e] == colour)
 				break;
-		if (e == 16)
+		if (e == 16)                                    /* the free entry already nearest the colour: a tile not */
+		{                                               /* drawn again yet that shows it looks the least wrong */
+			best = 0;
+			best_distance = 0xFF;
 			for (e = 1; e < 16; e++)
-				if (!entry_users[(line << 4) + e])
+				if (!entry_users[(line << 4) + e]
+				    && (distance = colour_distance(colour, entry_colour[(line << 4) + e])) < best_distance)
 				{
-					entry_colour[(line << 4) + e] = colour;
-					cram_send((line << 4) + e, colour);
-					break;
+					best_distance = distance;
+					best = e;
+					if (!distance)
+						break;
 				}
+			if ((e = best ? best : 16) < 16 && best_distance)
+			{
+				entry_colour[(line << 4) + e] = colour;
+				cram_send((line << 4) + e, colour);
+			}
+		}
 		if (e == 16)
 		{
 			best = 1;
@@ -436,10 +492,14 @@ static void give(uint8_t id)
 		repack = 1;
 }
 
+static void draw_planes(void);
 static void bg_remove(uint32_t key);
 static void bg_rehash(void);
 
-/* the tiles drawn in palette id (or, id NO_LINE, all the cells of two tiles) are not kept: its entries change */
+#define SPLIT_PAIRS 0xFE                           /* forget's: the cells of two tiles of palettes in different lines */
+
+/* the tiles drawn in palette id (or, id NO_LINE, all the cells of two tiles; SPLIT_PAIRS, those drawn in one's nearest
+   colours in the other's line) are not kept: its entries change */
 static void forget(uint8_t id)
 {
 	uint8_t tile;
@@ -460,7 +520,9 @@ static void forget(uint8_t id)
 		if (!(key = BG_KEY(bg)))
 			continue;
 		if ((uint16_t)(key >> 16) == 0xFFFF ? CODE_PALETTE((uint16_t)key) == id
-		    : id == NO_LINE || CODE_PALETTE((uint16_t)key) == id || CODE_PALETTE((uint16_t)(key >> 16)) == id)
+		    : id == NO_LINE || CODE_PALETTE((uint16_t)key) == id || CODE_PALETTE((uint16_t)(key >> 16)) == id
+		      || (id == SPLIT_PAIRS
+		          && (palette_line[CODE_PALETTE((uint16_t)key)] ^ palette_line[CODE_PALETTE((uint16_t)(key >> 16))]) & 1))
 		{
 			bg_remove(key);
 			BG_KEY(bg) = 0;
@@ -559,30 +621,189 @@ static void colours_changed(void)
 	}
 }
 
-/* all the palettes given again, the sprites' first (they have only their line, the planes' theirs while it has room),
-   and every tile drawn again (the next frame) */
-static void repack_palettes(void)
+/* fits': palette id's colours in line (sim_users, sim_colour) as give would put them; 0 with no entry left */
+static uint8_t sim_add(uint8_t id, uint8_t line)
 {
-	uint8_t id, given[PALETTES];
+	uint8_t c, e;
+	uint16_t colour;
+
+	for (c = 1; c < 4; c++)
+	{
+		colour = colour_at(id, c);
+		for (e = 1; e < 16; e++)
+			if (sim_users[(line << 4) + e] && sim_colour[(line << 4) + e] == colour)
+				break;
+		if (e == 16)
+			for (e = 1; e < 16; e++)
+				if (!sim_users[(line << 4) + e])
+				{
+					sim_colour[(line << 4) + e] = colour;
+					break;
+				}
+		if (e == 16)
+			return 0;
+		sim_users[(line << 4) + e]++;
+	}
+	return 1;
+}
+
+#define NEAREST_SPRITES(id) ((id) >= FIRST_SPRITE_PALETTE && palette_line[id] != NO_LINE && palette_line[id] & 0x0E)
+
+/* plan_lines': as missing_in and free_in on sim_users, sim_colour */
+static uint8_t sim_missing(uint8_t id, uint8_t line)
+{
+	uint8_t c, e, missing = 0;
+	uint16_t colour;
+
+	for (c = 1; c < 4; c++)
+	{
+		colour = colour_at(id, c);
+		for (e = 1; e < 16; e++)
+			if (sim_users[(line << 4) + e] && sim_colour[(line << 4) + e] == colour)
+				break;
+		if (e == 16 && (c == 1 || colour != colour_at(id, 1)) && (c < 3 || colour != colour_at(id, 2)))
+			missing++;
+	}
+	return missing;
+}
+
+static uint8_t sim_free(uint8_t line)
+{
+	uint8_t e, free = 0;
+
+	for (e = 1; e < 16; e++)
+		if (!sim_users[(line << 4) + e])
+			free++;
+	return free;
+}
+
+/* the planes' palettes' lines (a bit each, set: the sprites' line) were they all given again, the sprites' first (as
+   give puts them: the sprites' have only their line, the planes' theirs while it has room) */
+static uint32_t plan_lines(void)
+{
+	uint8_t id, line, missing, missing1;
+	uint32_t lines = 0;
+
+	memset(sim_users, 0, sizeof(sim_users));
+	memcpy(sim_colour, entry_colour, sizeof(sim_colour));
+	for (id = FIRST_SPRITE_PALETTE; id < PALETTES; id++)
+		if (palette_line[id] != NO_LINE)
+			sim_add(id, 1);
+	for (id = 0; id < FIRST_SPRITE_PALETTE; id++)
+		if (palette_line[id] != NO_LINE)
+		{
+			missing = sim_missing(id, 0);
+			missing1 = sim_missing(id, 1);
+			line = (missing && !missing1) || (missing > sim_free(0) && missing1 <= sim_free(1)) ? 1 : 0;
+			sim_add(id, line);
+			if (line)
+				lines |= (uint32_t)1 << id;
+		}
+	return lines;
+}
+
+/* the planes' palettes in ids (a bit each) to line, drawn there (now) while their entries in the other line keep their
+   colours, which are free after */
+static void move_palettes(uint32_t ids, uint8_t line)
+{
+	uint8_t id, c, e;
+
+	if (!ids)
+		return;
+	forget(SPLIT_PAIRS);                                /* (their nearest colours may be in entries now held) */
+	held_line = line ^ 1;
+	held_entries = 0;
+	memset(held_count, 0, sizeof(held_count));
+	for (id = 0; id < FIRST_SPRITE_PALETTE; id++)
+		if (ids >> id & 1)
+		{
+			for (c = 0; c < 3; c++)
+			{
+				held_count[palette_entry[id][c]]++;
+				held_entries |= 1 << palette_entry[id][c];
+			}
+			palette_line[id] = NO_LINE;                 /* (its entries kept: held) */
+		}
+	force_line = line;
+	for (id = 0; id < FIRST_SPRITE_PALETTE; id++)
+		if (ids >> id & 1)
+		{
+			give(id);
+			forget(id);
+		}
+	force_line = NO_LINE;
+	draw_planes();                                      /* (the other cells of two tiles as they were: all of them */
+	for (e = 1; e < 16; e++)                            /* would want more tiles than there are left) */
+		entry_users[(held_line << 4) + e] -= held_count[e];
+	held_entries = 0;
+}
+
+/* a sprites' palette took the nearest colours: the lines the palettes would have given again, the sprites' first
+   (plan_lines), reached a few planes' palettes at a time, each drawn in its new line before its entries in the old are
+   free (move_palettes): first those whose line has room for their colours; with none, the one fewest of whose colours
+   it lacks, in the nearest ones until the planes' palettes with the nearest colours are given theirs again at the end.
+   Then the sprites' are given theirs. The screen never shows a tile in entries that changed under it; spa waits the
+   passes of draw_planes (on the title ~100 GG frames each). The caller draws the sprites and the planes again */
+static void settle_sprites(void)
+{
+	uint8_t id, to, missing, fewest, worst = 0, room[2];
+	uint32_t pending, batch[2];
+	const uint32_t lines = plan_lines();
 
 	repack = 2;
-	for (id = 0; id < PALETTES; id++)
-	{
-		given[id] = palette_line[id] != NO_LINE;
-		palette_line[id] = NO_LINE;
-	}
-	memset(entry_users, 0, sizeof(entry_users));
-	for (id = FIRST_SPRITE_PALETTE; id < PALETTES; id++)
-		if (given[id])
-			give(id);
+	pending = 0;
 	for (id = 0; id < FIRST_SPRITE_PALETTE; id++)
-		if (given[id])
+		if (palette_line[id] != NO_LINE && (palette_line[id] & 1) != (uint8_t)(lines >> id & 1))
+			pending |= (uint32_t)1 << id;
+	while (pending)                                     /* those whose colours the line has room for first; with */
+	{                                                   /* none, the one fewest of whose colours it lacks */
+		batch[0] = batch[1] = 0;
+		room[0] = free_in(0);
+		room[1] = free_in(1);
+		fewest = 0xFF;
+		for (id = 0; id < FIRST_SPRITE_PALETTE; id++)
+			if (pending >> id & 1)
+			{
+				to = (uint8_t)(lines >> id & 1);
+				missing = missing_in(id, to);
+				if (missing <= room[to])
+				{
+					room[to] -= missing;
+					batch[to] |= (uint32_t)1 << id;
+				}
+				else if (missing < fewest)
+				{
+					fewest = missing;
+					worst = id;
+				}
+			}
+		if (!(batch[0] | batch[1]))
+			batch[(uint8_t)(lines >> worst & 1)] = (uint32_t)1 << worst;
+		move_palettes(batch[1], 1);
+		move_palettes(batch[0], 0);
+		pending &= ~(batch[0] | batch[1]);
+	}
+	for (id = 0; id < FIRST_SPRITE_PALETTE; id++)      /* (drawn by the caller: their entries before are others' too) */
+		if (palette_line[id] != NO_LINE && palette_line[id] & 0x0E)
+		{
+			take_back(id);
 			give(id);
-	memset(bg_key, 0, sizeof(bg_key));
-	memset(bg_key_high, 0, sizeof(bg_key_high));
-	memset(bg_hash, 0, sizeof(bg_hash));
-	bg_tombs = 0;
-	memset(sprite_key, 0, sizeof(sprite_key));
+			forget(id);
+		}
+	for (id = FIRST_SPRITE_PALETTE; id < PALETTES; id++)
+		if (NEAREST_SPRITES(id))
+		{
+			take_back(id);
+			palette_line[id] = 0xFE;                    /* (marked: given again below) */
+		}
+	for (id = FIRST_SPRITE_PALETTE; id < PALETTES; id++)
+		if (palette_line[id] == 0xFE)
+		{
+			palette_line[id] = NO_LINE;
+			give(id);
+			forget(id);
+		}
+	forget(SPLIT_PAIRS);
 	screen_dirty |= SCREEN_MAPS | SCREEN_SPRITES;
 	repack = 0;
 }
@@ -930,6 +1151,8 @@ void screen_start(void) __banked
 	back_entry_colour = 0xFFFF;
 	pairs_stale = 0;
 	repack = 0;
+	force_line = NO_LINE;
+	held_entries = 0;
 	memset(pair_line, NO_LINE, sizeof(pair_line));
 	memset(cross_cost, NO_LINE, sizeof(cross_cost));
 	memset(tile_buffer, 0, sizeof(tile_buffer));
@@ -971,10 +1194,21 @@ extern const unsigned char level_palette[64];            /* the act's CRAM (leve
 extern const unsigned char level_kept_entries;          /* its entries 9-15 the level's cells use too (pack.py; bit
                                                            e - 8): the sprites' colours it shares, never given away */
 uint8_t screen_sprites_new;                             /* spa_video.c's CopySprToVDP: spa has a new frame's sprites */
-static uint8_t act_tombs;
 static uint8_t rom_bytes[16];
-static uint8_t act_slot_used[SPRITE_SLOTS / 8];         /* the slots the SAT this pass is making shows (bits): taking
-                                                           one for another key would change a sprite already placed */
+static uint8_t act_chars;                               /* the slots with a Pocket's char, which spa may write again */
+static uint8_t act_new;                                 /* act_shown is not of this act yet */
+
+/* In the cartridge's RAM with spa's (WORK_RAM_BANK), at the Pocket's 7CA0-7DFF: free (flash.c's table; the GG's RAM has
+   no room) */
+struct act_shown                                        /* what each K2GE sprite showed last: 5 bytes, in this order for */
+{                                                       /* place_sprites */
+	uint16_t low, high;                             /* its key */
+	uint8_t slot;                                   /* its tile's slot, NOT_SHOWN: a tile with no pixel */
+};
+#define NOT_SHOWN 0xFF
+static __at(0xBCA0) struct act_shown act_shown[64];
+static __at(0xBDE0) uint16_t act_map[16];               /* each sprite palette's key bits this pass, 0: not used yet
+                                                           (32 bytes in one page: place_sprites) */
 
 static uint8_t act_hash_of(uint16_t low, uint16_t high)
 {
@@ -983,93 +1217,235 @@ static uint8_t act_hash_of(uint16_t low, uint16_t high)
 
 static void act_insert(uint16_t low, uint16_t high, uint8_t tile)
 {
-	uint8_t h = act_hash_of(low, high);
+	uint8_t *first = &cache.act.hash[act_hash_of(low, high)];
 
-	while (cache.act.hash[h] != 0 && cache.act.hash[h] != TOMB)
-		h++;
-	if (cache.act.hash[h] == TOMB)
-		act_tombs--;
-	cache.act.hash[h] = tile + 1;
+	cache.act.chain[tile] = *first;
+	*first = tile + 1;
 }
 
-/* the hash again from the tiles' keys, without its tombs */
-static void act_rehash(void)
-{
-	uint8_t tile;
-
-	memset(cache.act.hash, 0, sizeof(cache.act.hash));
-	act_tombs = 0;
-	for (tile = 0; tile < SPRITE_SLOTS; tile++)
-		if (cache.act.key_high[tile])
-			act_insert(sprite_key[tile], cache.act.key_high[tile], tile);
-}
-
-/* the sprite tile with this key + 1 (0: none) */
+/* the sprite tile with this key + 1 (0: none). (A table of places to go on from, with 192 of its 256 taken and up to 48
+   left by keys taken away, was 18 looks a search) */
 static uint8_t act_find(uint16_t low, uint16_t high)
 {
-	uint8_t h = act_hash_of(low, high), entry;
+	uint8_t entry = cache.act.hash[act_hash_of(low, high)];
 
-	while ((entry = cache.act.hash[h]) != 0)
+	while (entry != 0)
 	{
-		if (entry != TOMB && sprite_key[entry - 1] == low && cache.act.key_high[entry - 1] == high)
-			return entry;
-		h++;
+		if (sprite_key[(uint8_t)(entry - 1)] == low && cache.act.key_high[(uint8_t)(entry - 1)] == high)
+			break;
+		entry = cache.act.chain[(uint8_t)(entry - 1)];
 	}
-	return 0;
+	return entry;
 }
 
 static void act_forget(uint8_t tile)
 {
-	uint8_t h = act_hash_of(sprite_key[tile], cache.act.key_high[tile]), entry;
+	uint8_t *link = &cache.act.hash[act_hash_of(sprite_key[tile], cache.act.key_high[tile])];
 
-	while ((entry = cache.act.hash[h]) != 0)
+	while (*link != 0)
 	{
-		if (entry == tile + 1)
+		if (*link == (uint8_t)(tile + 1))
 		{
-			cache.act.hash[h] = TOMB;
-			act_tombs++;
+			*link = cache.act.chain[tile];
 			break;
 		}
-		h++;
+		link = &cache.act.chain[(uint8_t)(*link - 1)];
 	}
 	cache.act.key_high[tile] = 0;
 }
 
-/* a Pocket's tile (16 bytes) to a Game Gear tile whose colours 1-3 are the entries of high's ACT_MAP, flipped by its
-   ACT_HFLIP and ACT_VFLIP */
-static void draw_mapped(const uint8_t *bytes, uint16_t high, uint8_t *out)
-{
-	/* static, and the map's bits as masks once a tile (it tested 12 bits a row) */
-	static uint8_t row, left, right, plane0, plane1, one, two, three;
-	static uint8_t mask1[4], mask2[4], mask3[4];
-	static const uint8_t *at;
+/* rom_bytes (a Pocket's tile) to tile_buffer, a Game Gear tile whose colours 1-3 are the entries of high's ACT_MAP,
+   flipped by its ACT_HFLIP and ACT_VFLIP */
+static uint8_t map_masks[12];                           /* colour 1's 4 bit planes (0 or FF), colour 2's, colour 3's */
+static const uint8_t *draw_from;
+static uint16_t draw_step;
+static uint8_t draw_flip;
 
-	mask1[0] = high & 0x001 ? 0xFF : 0, mask1[1] = high & 0x002 ? 0xFF : 0;
-	mask1[2] = high & 0x004 ? 0xFF : 0, mask1[3] = high & 0x008 ? 0xFF : 0;
-	mask2[0] = high & 0x010 ? 0xFF : 0, mask2[1] = high & 0x020 ? 0xFF : 0;
-	mask2[2] = high & 0x040 ? 0xFF : 0, mask2[3] = high & 0x080 ? 0xFF : 0;
-	mask3[0] = high & 0x100 ? 0xFF : 0, mask3[1] = high & 0x200 ? 0xFF : 0;
-	mask3[2] = high & 0x400 ? 0xFF : 0, mask3[3] = high & 0x800 ? 0xFF : 0;
-	for (row = 0; row < 8; row++, out += 4)
+/* the 8 rows: in each the Pocket's 2 bit planes, from them the pixels of colours 1, 2 and 3 (B, C, D), and the GG's 4
+   planes by the masks; a row with no pixel is 4 zeros */
+static void draw_rows(void) __naked
+{
+	__asm
+	ld	iy, #_map_masks
+	ld	de, #_tile_buffer
+	ld	a, #8
+1$:
+	push	af
+	push	de
+	ld	hl, (_draw_from)
+	ld	c, (hl)
+	inc	hl
+	ld	b, (hl)
+	ld	de, (_draw_step)
+	add	hl, de
+	ld	(_draw_from), hl
+	ld	a, b
+	or	a, c
+	jp	z, 5$
+	ld	hl, #_two_planes
+	ld	a, l
+	add	a, b
+	ld	l, a
+	ld	a, h
+	adc	a, #0
+	ld	h, a
+	ld	b, (hl)
+	ld	hl, #_two_planes
+	ld	a, l
+	add	a, c
+	ld	l, a
+	ld	a, h
+	adc	a, #0
+	ld	h, a
+	ld	c, (hl)
+	ld	a, b
+	rlca
+	rlca
+	rlca
+	rlca
+	and	a, #0xF0
+	ld	e, a
+	ld	a, c
+	and	a, #0x0F
+	or	a, e
+	ld	e, a
+	ld	a, c
+	rrca
+	rrca
+	rrca
+	rrca
+	and	a, #0x0F
+	ld	d, a
+	ld	a, b
+	and	a, #0xF0
+	or	a, d
+	ld	d, a
+	ld	a, (_draw_flip)
+	or	a, a
+	jr	z, 2$
+	ld	hl, #_reversed
+	ld	a, l
+	add	a, e
+	ld	l, a
+	ld	a, h
+	adc	a, #0
+	ld	h, a
+	ld	e, (hl)
+	ld	hl, #_reversed
+	ld	a, l
+	add	a, d
+	ld	l, a
+	ld	a, h
+	adc	a, #0
+	ld	h, a
+	ld	d, (hl)
+2$:
+	ld	a, d
+	cpl
+	and	a, e
+	ld	b, a
+	ld	a, e
+	cpl
+	and	a, d
+	ld	c, a
+	ld	a, d
+	and	a, e
+	ld	d, a
+	pop	hl
+	ld	a, b
+	and	a, 0 (iy)
+	ld	e, a
+	ld	a, c
+	and	a, 4 (iy)
+	or	a, e
+	ld	e, a
+	ld	a, d
+	and	a, 8 (iy)
+	or	a, e
+	ld	(hl), a
+	inc	hl
+	ld	a, b
+	and	a, 1 (iy)
+	ld	e, a
+	ld	a, c
+	and	a, 5 (iy)
+	or	a, e
+	ld	e, a
+	ld	a, d
+	and	a, 9 (iy)
+	or	a, e
+	ld	(hl), a
+	inc	hl
+	ld	a, b
+	and	a, 2 (iy)
+	ld	e, a
+	ld	a, c
+	and	a, 6 (iy)
+	or	a, e
+	ld	e, a
+	ld	a, d
+	and	a, 10 (iy)
+	or	a, e
+	ld	(hl), a
+	inc	hl
+	ld	a, b
+	and	a, 3 (iy)
+	ld	e, a
+	ld	a, c
+	and	a, 7 (iy)
+	or	a, e
+	ld	e, a
+	ld	a, d
+	and	a, 11 (iy)
+	or	a, e
+	ld	(hl), a
+	inc	hl
+	ex	de, hl
+3$:
+	pop	af
+	dec	a
+	jp	nz, 1$
+	ret
+5$:
+	pop	hl
+	ld	(hl), a
+	inc	hl
+	ld	(hl), a
+	inc	hl
+	ld	(hl), a
+	inc	hl
+	ld	(hl), a
+	inc	hl
+	ex	de, hl
+	jr	3$
+	__endasm;
+}
+
+static void draw_mapped(uint16_t high)
+{
+	const uint8_t first = (uint8_t)high, last = (uint8_t)(high >> 8);
+
+	map_masks[0] = first & 0x01 ? 0xFF : 0;
+	map_masks[1] = first & 0x02 ? 0xFF : 0;
+	map_masks[2] = first & 0x04 ? 0xFF : 0;
+	map_masks[3] = first & 0x08 ? 0xFF : 0;
+	map_masks[4] = first & 0x10 ? 0xFF : 0;
+	map_masks[5] = first & 0x20 ? 0xFF : 0;
+	map_masks[6] = first & 0x40 ? 0xFF : 0;
+	map_masks[7] = first & 0x80 ? 0xFF : 0;
+	map_masks[8] = last & 0x01 ? 0xFF : 0;
+	map_masks[9] = last & 0x02 ? 0xFF : 0;
+	map_masks[10] = last & 0x04 ? 0xFF : 0;
+	map_masks[11] = last & 0x08 ? 0xFF : 0;
+	draw_flip = last & (ACT_HFLIP >> 8);
+	draw_from = rom_bytes;
+	draw_step = 1;                                  /* (from the row's second byte) */
+	if (last & (ACT_VFLIP >> 8))
 	{
-		at = bytes + ((high & ACT_VFLIP ? 7 - row : row) << 1);
-		left = two_planes[at[1]];
-		right = two_planes[at[0]];
-		plane0 = (left << 4) | (right & 0x0F);
-		plane1 = (left & 0xF0) | (right >> 4);
-		if (high & ACT_HFLIP)
-		{
-			plane0 = reversed[plane0];
-			plane1 = reversed[plane1];
-		}
-		one = plane0 & ~plane1;
-		two = plane1 & ~plane0;
-		three = plane0 & plane1;
-		out[0] = (one & mask1[0]) | (two & mask2[0]) | (three & mask3[0]);
-		out[1] = (one & mask1[1]) | (two & mask2[1]) | (three & mask3[1]);
-		out[2] = (one & mask1[2]) | (two & mask2[2]) | (three & mask3[2]);
-		out[3] = (one & mask1[3]) | (two & mask2[3]) | (three & mask3[3]);
+		draw_from = rom_bytes + 14;
+		draw_step = (uint16_t)-3;
 	}
+	draw_rows();
 }
 
 static uint8_t colour_distance(uint16_t a, uint16_t b)
@@ -1111,51 +1487,47 @@ static uint8_t entry_of(uint16_t colour)
 	return best;
 }
 
-/* a sprite palette's 3 entries (ACT_MAP), from its colours in spa's PaletteRAM (WORK_RAM_BANK paged): the last
-   frame's while its colours are the same */
-static uint16_t palette_entries(uint8_t id)
+/* a sprite palette's key bits (ACT_VALID, ACT_ROM and its 3 entries, ACT_MAP), from its colours in spa's PaletteRAM
+   (WORK_RAM_BANK paged): the last frame's entries while its colours are the same. Asked once a pass (act_map) */
+uint16_t screen_act_palette(uint8_t id)
 {
-	const uint8_t *line;
-	uint16_t colour, map = 0;
-	uint8_t c, same;
+	const uint8_t *line = SLOT2 + PALETTE_RAM + id * 6;
+	uint8_t *kept = cache.act.palette_colours[id];
+	uint16_t map = cache.act.palette_map[id], colour;
+	uint8_t c, e, taken = 0;
 
-	if (cache.act.palette_seen[id])
-		return cache.act.palette_map[id];
-	cache.act.palette_seen[id] = 1;
+	if (map)
+		for (c = 6; *line == *kept; line++, kept++)
+			if (--c == 0)
+				return act_map[id] = map | ACT_VALID | ACT_ROM;
 	line = SLOT2 + PALETTE_RAM + id * 6;
-	same = cache.act.palette_map[id] != 0;
-	for (c = 0; c < 3; c++)
-		if (((line[c << 1] | (line[(c << 1) + 1] << 8)) & 0x0FFF) != cache.act.palette_colours[id][c])
-			same = 0;
-	if (same)
-		return cache.act.palette_map[id];
-	for (c = 0; c < 3; c++)
+	memcpy(cache.act.palette_colours[id], line, 6);
+	map = 0;
+	for (c = 0; c < 3; c++, line += 2)
 	{
-		colour = (line[c << 1] | (line[(c << 1) + 1] << 8)) & 0x0FFF;
-		cache.act.palette_colours[id][c] = colour;
-		map |= (uint16_t)entry_of(colour) << (c << 2);
+		colour = (line[0] | (line[1] << 8)) & 0x0FFF;
+		e = entry_of(colour);
+		if (e >= FIRST_FREE_ENTRY)
+			taken |= bit_of[e - 8];
+		map |= (uint16_t)e << (c << 2);
 	}
-	return cache.act.palette_map[id] = map;
+	cache.act.palette_map[id] = map;
+	cache.act.palette_taken[id] = taken;
+	return act_map[id] = map | ACT_VALID | ACT_ROM;
 }
 
-/* the entries 9-15 that the palettes this frame used keep (and the level's, always); the other palettes' maps are made again when used */
+/* the entries 9-15 that the palettes this frame used keep (and the level's, always); the other palettes' maps are made
+   again when used (WORK_RAM_BANK paged) */
 static void free_entries(void)
 {
-	uint8_t id, c, e;
+	uint8_t id, taken = level_kept_entries;
 
-	cache.act.entries_taken = level_kept_entries;
 	for (id = 0; id < 16; id++)
-	{
-		if (!cache.act.palette_seen[id])
-		{
+		if (act_map[id])
+			taken |= cache.act.palette_taken[id];
+		else
 			cache.act.palette_map[id] = 0;
-			continue;
-		}
-		for (c = 0; c < 3; c++)
-			if ((e = (cache.act.palette_map[id] >> (c << 2)) & 15) >= FIRST_FREE_ENTRY)
-				cache.act.entries_taken |= bit_of[e - 8];
-	}
-	memset(cache.act.palette_seen, 0, sizeof(cache.act.palette_seen));
+	cache.act.entries_taken = taken;
 }
 
 /* the sprite tile showing the key, made and sent to VRAM when new (WORK_RAM_BANK paged, as it leaves it) */
@@ -1163,24 +1535,28 @@ static void free_entries(void)
 static void act_draw(uint8_t tile)
 {
 	uint16_t low = sprite_key[tile], high = cache.act.key_high[tile];
-	uint8_t i, first, any = 0;
-	uint32_t address;
+	uint8_t first, bank;
 	uint16_t offset;
-	const uint8_t *bytes = rom_bytes;
 
 	if (high & ACT_ROM)
 	{
-		address = SPRITE_TILES + ((uint32_t)low << 4);
-		offset = (uint16_t)address & 0x3FFF;
+		/* SPRITE_TILES + low * 16, in 16 bits */
+		offset = low << 4;
+		bank = (uint8_t)(low >> 12) + (uint8_t)(SPRITE_TILES >> 16) - 0x20;
+		offset += (uint16_t)SPRITE_TILES;
+		if (offset < (uint16_t)SPRITE_TILES)
+			bank++;
+		bank = (bank << 2) | (uint8_t)(offset >> 14);
+		offset &= 0x3FFF;
 		SMS_disableSRAM();
-		SMS_mapROMBank(spa_bank_gg[(uint8_t)(address >> 14) - 0x80]);
+		SMS_mapROMBank(spa_bank_gg[bank]);
 		if (offset <= 0x4000 - 16)
 			memcpy(rom_bytes, SLOT2 + offset, 16);
 		else                                            /* across two of spa's banks */
 		{
 			first = (uint8_t)(0x4000 - offset);
 			memcpy(rom_bytes, SLOT2 + offset, first);
-			SMS_mapROMBank(spa_bank_gg[(uint8_t)(address >> 14) - 0x80 + 1]);
+			SMS_mapROMBank(spa_bank_gg[bank + 1]);
 			memcpy(rom_bytes + first, SLOT2, 16 - first);
 		}
 	}
@@ -1190,36 +1566,300 @@ static void act_draw(uint8_t tile)
 		memcpy(rom_bytes, SLOT2 + 0x2000 + (low << 4), 16);
 	}
 	SMS_enableSRAMBank(WORK_RAM_BANK);
-	for (i = 0; i < 16; i++)
-		any |= bytes[i];
-	if (any)
+	if (rom_bytes[0] | rom_bytes[1] | rom_bytes[2] | rom_bytes[3] | rom_bytes[4] | rom_bytes[5] | rom_bytes[6]
+	    | rom_bytes[7] | rom_bytes[8] | rom_bytes[9] | rom_bytes[10] | rom_bytes[11] | rom_bytes[12] | rom_bytes[13]
+	    | rom_bytes[14] | rom_bytes[15])
 		cache.act.empty[tile >> 3] &= ~(bit_of[tile & 7]);
 	else
 		cache.act.empty[tile >> 3] |= bit_of[tile & 7];
-	draw_mapped(bytes, high, tile_buffer);
+	draw_mapped(high);
 	vdp_send((256 + tile) << 5, tile_buffer, 32);
 }
 
-static uint8_t act_tile(uint16_t low, uint16_t high)
-{
-	uint8_t entry = act_find(low, high), tile;
+/* place_sprites', its pointers and counts (static: it has them in registers only while it works on them) */
+static const uint8_t *place_at;                         /* spa's sprite, 4 bytes */
+static const uint8_t *place_palette;                    /* its palette's number */
+static struct act_shown *place_shown;
+static uint8_t *place_ys, *place_xns;                   /* the SAT's next */
+static uint8_t place_x, place_y, place_offset_x, place_offset_y, place_slot, place_left, place_copied;
 
-	if (entry)
-		return entry - 1;
-	if (act_tombs > 48)
-		act_rehash();
-	do                                              /* never a slot a sprite of this pass shows: 64 of 192 at most */
+/* whether a sprite before this one in the pass shows the slot (act_shown's up to it: one left out this time holds its
+   slot too, 64 of 192 at most) */
+static uint8_t slot_shown(uint8_t tile)
+{
+	const uint8_t *slot = &act_shown[0].slot;
+	uint8_t left;
+
+	for (left = place_copied - place_left; left; left--, slot += sizeof(struct act_shown))
+		if (*slot == tile)
+			return 1;
+	return 0;
+}
+
+/* the slot of the sprite tile with this key, made and sent to VRAM when new; NOT_SHOWN for one with no pixel
+   (WORK_RAM_BANK paged, as it leaves it) */
+uint8_t screen_act_slot(uint16_t low, uint16_t high)
+{
+	uint8_t tile = act_find(low, high);
+
+	if (tile)
+		tile--;
+	else
 	{
-		tile = sprite_next;
-		sprite_next = sprite_next == SPRITE_SLOTS - 1 ? 0 : sprite_next + 1;
-	} while (TILE_BIT(act_slot_used, tile));
-	if (cache.act.key_high[tile])
-		act_forget(tile);
-	sprite_key[tile] = low;
-	cache.act.key_high[tile] = high;
-	act_insert(low, high, tile);
-	act_draw(tile);
-	return tile;
+		do                                      /* never a slot a sprite of this pass shows */
+		{
+			tile = sprite_next;
+			sprite_next = sprite_next == SPRITE_SLOTS - 1 ? 0 : sprite_next + 1;
+		} while (slot_shown(tile));
+		if (cache.act.key_high[tile])
+		{
+			if (!(cache.act.key_high[tile] & ACT_ROM))
+				act_chars--;
+			act_forget(tile);
+		}
+		if (!(high & ACT_ROM))
+			act_chars++;
+		sprite_key[tile] = low;
+		cache.act.key_high[tile] = high;
+		act_insert(low, high, tile);
+		act_draw(tile);
+	}
+	return TILE_BIT(cache.act.empty, tile) ? NOT_SHOWN : tile;
+}
+
+/* place_sprites' for a sprite of one of the Pocket's other chars (its tile's low byte, its flags in the high one) */
+uint8_t screen_act_other(uint16_t sprite)
+{
+	uint16_t low = sprite & 0x1FF, high;
+	uint8_t id = *place_palette & 15, slot = NOT_SHOWN;
+
+	if (low < FIRST_COPIED && !TILE_BIT(tile_empty, low))
+	{
+		high = act_map[id];
+		if (!high)
+			high = screen_act_palette(id);
+		high &= (uint16_t)~ACT_ROM;
+		if (sprite & 0x8000)
+			high |= ACT_HFLIP;
+		if (sprite & 0x4000)
+			high |= ACT_VFLIP;
+		slot = screen_act_slot(low, high);
+	}
+	place_shown->high = 0;
+	place_shown->slot = slot;
+	return slot;
+}
+
+/* place_left of spa's sprites, from place_at on, to the SAT (WORK_RAM_BANK paged, as it leaves it).
+   The K2GE's sprite: its tile's low 8 bits, then 80 H flip, 40 V flip, 18 the priority (0: not shown), 04 x after the
+   last's, 02 y after the last's, 01 the tile's bit 8; then x and y. Its tile is spa's ROM tile of the same order
+   (CopySprites numbers them from 447 on); one whose key is the last frame's and still has its slot goes straight to the
+   SAT. On the GG's screen: x + 48 for x below 160; y + 20, y F8-FF being -8 to -1, shown from 16 to 167 (y below 148 or
+   from FC), the SAT's y one less. In asm: the C was 2,300 cycles a sprite */
+static void place_sprites(void) __naked
+{
+	__asm
+1$:
+	ld	hl, (_place_at)
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)
+	inc	hl
+	ld	a, (_place_offset_x)
+	bit	2, d
+	jr	z, 2$
+	ld	a, (_place_x)
+2$:
+	add	a, (hl)
+	ld	(_place_x), a
+	ld	b, a
+	inc	hl
+	ld	a, (_place_offset_y)
+	bit	1, d
+	jr	z, 3$
+	ld	a, (_place_y)
+3$:
+	add	a, (hl)
+	ld	(_place_y), a
+	ld	c, a
+	inc	hl
+	ld	(_place_at), hl
+	ld	a, d
+	and	a, #0x18
+	jp	z, 20$
+	ld	a, b
+	cp	a, #160
+	jp	nc, 20$
+	ld	a, c
+	cp	a, #148
+	jr	c, 4$
+	cp	a, #0xFC
+	jp	c, 20$
+4$:
+	bit	0, d
+	jp	z, 15$
+	ld	a, e
+	sub	a, #0xBF
+	jp	c, 15$
+	ld	hl, #_place_copied
+	cp	a, (hl)
+	jp	nc, 15$
+	add	a, a
+	add	a, #0x6E
+	ld	l, a
+	ld	h, #0x8C
+	ld	c, (hl)
+	inc	hl
+	ld	b, (hl)
+	ld	a, c
+	and	a, b
+	inc	a
+	jp	z, 20$
+	ld	a, d
+	and	a, #0xC0
+	rrca
+	rrca
+	ld	e, a
+	ld	hl, (_place_palette)
+	ld	a, (hl)
+	and	a, #0x0F
+	add	a, a
+	add	a, #<(_act_map)
+	ld	l, a
+	ld	h, #>(_act_map)
+	ld	a, (hl)
+	inc	hl
+	ld	h, (hl)
+	ld	l, a
+	ld	a, h
+	or	a, a
+	call	z, 30$
+	ld	a, h
+	or	a, e
+	ld	d, a
+	ld	e, l
+	ld	hl, (_place_shown)
+	ld	a, (hl)
+	cp	a, c
+	jr	nz, 10$
+	inc	hl
+	ld	a, (hl)
+	cp	a, b
+	jr	nz, 10$
+	inc	hl
+	ld	a, (hl)
+	cp	a, e
+	jr	nz, 10$
+	inc	hl
+	ld	a, (hl)
+	cp	a, d
+	jr	nz, 10$
+	inc	hl
+	ld	a, (hl)
+	cp	a, #0xFF
+	jp	z, 20$
+	ld	(_place_slot), a
+	ld	l, a
+	ld	h, #0
+	add	hl, hl
+	push	hl
+	ld	a, l
+	add	a, #<(_sprite_key)
+	ld	l, a
+	ld	a, h
+	adc	a, #>(_sprite_key)
+	ld	h, a
+	ld	a, (hl)
+	cp	a, c
+	jr	nz, 9$
+	inc	hl
+	ld	a, (hl)
+	cp	a, b
+	jr	nz, 9$
+	pop	hl
+	ld	a, l
+	add	a, #<(_cache)
+	ld	l, a
+	ld	a, h
+	adc	a, #>(_cache)
+	ld	h, a
+	ld	a, (hl)
+	cp	a, e
+	jr	nz, 10$
+	inc	hl
+	ld	a, (hl)
+	cp	a, d
+	jr	nz, 10$
+	jr	12$
+9$:
+	pop	hl
+10$:
+	push	bc
+	push	de
+	ld	l, c
+	ld	h, b
+	call	_screen_act_slot
+	pop	de
+	pop	bc
+	ld	(_place_slot), a
+	ld	hl, (_place_shown)
+	ld	(hl), c
+	inc	hl
+	ld	(hl), b
+	inc	hl
+	ld	(hl), e
+	inc	hl
+	ld	(hl), d
+	inc	hl
+	ld	(hl), a
+11$:
+	inc	a
+	jr	z, 20$
+12$:
+	ld	hl, (_place_ys)
+	ld	a, (_place_y)
+	add	a, #19
+	ld	(hl), a
+	inc	hl
+	ld	(_place_ys), hl
+	ld	hl, (_place_xns)
+	ld	a, (_place_x)
+	add	a, #48
+	ld	(hl), a
+	inc	hl
+	ld	a, (_place_slot)
+	ld	(hl), a
+	inc	hl
+	ld	(_place_xns), hl
+20$:
+	ld	hl, (_place_palette)
+	inc	hl
+	ld	(_place_palette), hl
+	ld	hl, (_place_shown)
+	ld	de, #5
+	add	hl, de
+	ld	(_place_shown), hl
+	ld	hl, #_place_left
+	dec	(hl)
+	jp	nz, 1$
+	ret
+15$:
+	ex	de, hl
+	call	_screen_act_other
+	ld	(_place_slot), a
+	jr	11$
+30$:
+	push	bc
+	push	de
+	ld	hl, (_place_palette)
+	ld	a, (hl)
+	and	a, #0x0F
+	call	_screen_act_palette
+	ex	de, hl
+	pop	de
+	pop	bc
+	ret
+	__endasm;
 }
 
 /* spa's sprites to the SAT (WORK_RAM_BANK paged, as it leaves it) */
@@ -1239,7 +1879,50 @@ static uint8_t lines_over(uint8_t count) __naked
 	xor	a, a
 	ret
 1$:
+	/* first the sprites that start in each 8 lines: a line has those of its own 8 and the 8 before at most, and
+	   with 8 or fewer of them none is over (most frames; the count of each line is three times as long) */
 	push	af
+	ld	hl, (_screen_line_sprites)
+	ld	d, h
+	ld	e, l
+	inc	de
+	ld	bc, #24
+	ld	(hl), b
+	ldir
+	ld	b, a
+	ld	de, #_sat_y
+6$:
+	ld	a, (de)
+	inc	de
+	cp	a, #184
+	jr	nc, 7$
+	inc	a
+	rrca
+	rrca
+	rrca
+	and	a, #0x1F
+	ld	hl, (_screen_line_sprites)
+	add	a, l
+	ld	l, a
+	adc	a, h
+	sub	a, l
+	ld	h, a
+	inc	(hl)
+7$:
+	djnz	6$
+	ld	hl, (_screen_line_sprites)
+	ld	b, #24
+8$:
+	ld	a, (hl)
+	inc	hl
+	add	a, (hl)
+	cp	a, #9
+	jr	nc, 9$
+	djnz	8$
+	pop	af
+	xor	a, a
+	ret
+9$:
 	ld	hl, (_screen_line_sprites)
 	ld	d, h
 	ld	e, l
@@ -1337,74 +2020,31 @@ static void take_turns(uint8_t count)
 
 static void draw_act_sprites(void)
 {
-	/* static, and bytes: SDCC's locals are IX's, 19 cycles a byte, and its 16-bit work on statics goes through them
-	   too (the loop was 1,800 cycles a sprite, its first line 450) */
-	static uint8_t i, count, x, y, tile, copied, offset_x, offset_y, flags;
-	static uint16_t low, high;
-	static const uint8_t *sprite;
-	static uint8_t *ys, *xns;
+	uint8_t count;
 
-	count = x = y = 0;
 	SMS_enableSRAMBank(VIDEO_BANK);
-	offset_x = K(0x20);
-	offset_y = K(0x21);
+	place_offset_x = K(0x20);
+	place_offset_y = K(0x21);
 	SMS_enableSRAMBank(WORK_RAM_BANK);
-	copied = SLOT2[SPRITE_TILE_COUNT];
-	if (copied > 64)
-		copied = 64;
-	memcpy(cache.act.rom_tile, SLOT2 + SPRITE_TILE_IDS, (uint16_t)copied << 1);  /* (little-endian words) */
-	ys = sat_y;
-	xns = sat_xn;
-	memset(act_slot_used, 0, sizeof(act_slot_used));
-	for (i = 0, sprite = SLOT2 + SPRITE_RAM; i < 64; i++, sprite += 4)
+	if (act_new)
 	{
-		/* the K2GE's sprite: its tile's low 8 bits, then 80 H flip, 40 V flip, 18 the priority (0: not shown), 04 x
-		   after the last's, 02 y after the last's, 01 the tile's bit 8; then x and y */
-		flags = sprite[1];
-		x = (flags & 0x04 ? x : offset_x) + sprite[2];
-		y = (flags & 0x02 ? y : offset_y) + sprite[3];
-		if (!(flags & 0x18))
-			continue;
-		low = sprite[0];
-		if (flags & 0x01)
-			low |= 0x100;
-		high = ACT_VALID;
-		if (low >= FIRST_COPIED)
-		{
-			low = cache.act.rom_tile[low - FIRST_COPIED];
-			if (low == NO_TILE)
-				continue;
-			high |= ACT_ROM;
-		}
-		else if (TILE_BIT(tile_empty, low))
-			continue;
-		tile = SLOT2[SPRITE_PALETTE_IDS + i] & 15;
-		high |= cache.act.palette_seen[tile] ? cache.act.palette_map[tile] : palette_entries(tile);
-		if (flags & 0x80)
-			high |= ACT_HFLIP;
-		if (flags & 0x40)
-			high |= ACT_VFLIP;
-		tile = sprite_last_slot[i];
-		if (sprite_last_code[i] != low || cache.act.last_high[i] != high || sprite_key[tile] != low
-		    || cache.act.key_high[tile] != high)
-		{
-			tile = act_tile(low, high);
-			sprite_last_code[i] = low;
-			cache.act.last_high[i] = high;
-			sprite_last_slot[i] = tile;
-		}
-		act_slot_used[tile >> 3] |= bit_of[tile & 7];
-		if (TILE_BIT(cache.act.empty, tile))
-			continue;
-		/* on the GG's screen: x + 48 for x below 160; y + 20, y F8-FF being -8 to -1, shown from 16 to 167 (y
-		   below 148 or from FC), the SAT's y one less */
-		if (x >= 160 || (y >= 148 && y < 0xFC))
-			continue;
-		*ys++ = (uint8_t)(y + 19);
-		*xns++ = (uint8_t)(x + 48);
-		*xns++ = tile;
-		count++;
+		memset(act_shown, 0, sizeof(act_shown));
+		act_new = 0;
 	}
+	memset(act_map, 0, sizeof(act_map));
+	place_copied = SLOT2[SPRITE_TILE_COUNT];        /* spa's CopySprites leaves 0s in the sprites after its count */
+	if (place_copied > 64)
+		place_copied = 64;
+	place_left = place_copied;
+	place_x = place_y = 0;
+	place_at = SLOT2 + SPRITE_RAM;
+	place_palette = SLOT2 + SPRITE_PALETTE_IDS;
+	place_shown = act_shown;
+	place_ys = sat_y;
+	place_xns = sat_xn;
+	if (place_left)
+		place_sprites();
+	count = (uint8_t)(place_ys - sat_y);
 	if (lines_over(count))
 		take_turns(count);
 	sat_y[count] = 0xD0;
@@ -1419,16 +2059,15 @@ void screen_act_start(void) __banked
 	uint8_t i;
 
 	memset(&cache.act, 0, sizeof(cache.act));
-	memset(cache.act.rom_tile, 0xFF, sizeof(cache.act.rom_tile));
+	act_chars = 0;
+	act_new = 1;
 	screen_line_sprites = cache.act.line_sprites;
 	for (i = 1; i < 16; i++)
 		if (i < FIRST_FREE_ENTRY || level_kept_entries & bit_of[i - 8])
 			cache.act.entry_colour[i] = level_palette[32 + (i << 1)] | (level_palette[33 + (i << 1)] << 8);
 	cache.act.entries_taken = level_kept_entries;
-	act_tombs = 0;
 	sprite_next = 0;
 	memset(sprite_key, 0, sizeof(sprite_key));
-	memset(sprite_last_code, 0xFF, sizeof(sprite_last_code));
 	memset(screen_tile_dirty, 0xFF, sizeof(screen_tile_dirty));
 	screen_dirty = SCREEN_ALL;
 	screen_sprites_new = 1;
@@ -1446,9 +2085,9 @@ void screen_act_frame(void) __banked
 	{
 		/* the sprites' tiles showing a Pocket's char spa wrote (the rings' turning, every 4 frames) drawn again in
 		   their slots: the sprites stay where they are, unless a tile left out as empty is not now */
-		if (mark_tiles())
+		if (mark_empty())
 			screen_sprites_new = 1;
-		for (tile = 0; tile < SPRITE_SLOTS; tile++)
+		for (tile = 0; act_chars && tile < SPRITE_SLOTS; tile++)
 			if (cache.act.key_high[tile] && !(cache.act.key_high[tile] & ACT_ROM)
 			    && TILE_BIT(screen_tile_dirty, sprite_key[tile]))
 			{
@@ -1493,8 +2132,14 @@ void screen_frame(void) __banked
 		draw_planes();
 		free_palettes(0, FIRST_SPRITE_PALETTE - 1);
 	}
-	if (repack)
-		repack_palettes();
+	if (repack)                                         /* drawn again now: the next frame is a step of spa away */
+	{                                                   /* (on the title ~180 GG frames of the wrong colours) */
+		settle_sprites();
+		draw_sprites();
+		draw_planes();
+		pairs_stale = 0;
+		screen_dirty &= ~(SCREEN_MAPS | SCREEN_SPRITES);
+	}
 	else if (pairs_stale)                               /* the cells of two tiles drawn before the entries changed: */
 	{                                                   /* again next frame */
 		pairs_stale = 0;

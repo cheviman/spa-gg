@@ -1,8 +1,35 @@
-/* spa-gg: the sprites (sprites.c): what anim.c shows of the player, in the Game Gear's sprite tiles and SAT */
+/* spa-gg: the sprites (sprites.c): what anim.c shows of the player, the objects' frames and the HUD, in the Game Gear's
+   sprite tiles and SAT */
 #ifndef SPRITES_H
 #define SPRITES_H
 
-void sprites_prepare(void);
+#ifndef SPA
+/* the HUD: the SAT's first sprites, each at its own place for good; HUD_TILE(n) is the tile each one shows */
+#define HUD_TIME 0                  /* minutes, the colon, tens of seconds, seconds */
+#define HUD_RING_ICON 4
+#define HUD_RINGS 5                 /* three digits */
+#define HUD_LIVES 8                 /* the icon, the digit */
+#define HUD_SPRITES 10
+#define HUD_FIRST_TILE 160          /* the sprite tile of hud_tiles' first (VRAM's 416) */
+#define HUD_DIGIT(n) (HUD_FIRST_TILE + (n))
+#define HUD_COLON_TILE (HUD_FIRST_TILE + 10)
+#define HUD_RING_TILE (HUD_FIRST_TILE + 11)
+#define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
+extern unsigned char sat_xn[];
+#define HUD_TILE(n) sat_xn[(n) * 2 + 1]
+
+void hud_start(void);               /* its tiles to VRAM (the display off) and its places */
+
+/* An object's frame (convert_objects.py's FRAME_ * 4 + flip / 40h) drawn from the Pocket's screen point (x, y), y down:
+   *held is the object's own, the place its last frame has in VRAM (SPRITE_NONE at first). Until a new frame's tiles
+   are in VRAM the last one is shown */
+#define SPRITE_NONE 0xFF
+void sprites_draw(unsigned int frame, int x, int y, unsigned char *held);
+#endif
+
+void sprites_prepare(void);         /* a step's sprites begin: the HUD, the player */
+void sprites_end(void);
+void sprites_commit(void);          /* the step's SAT is the next flush's */
 void sprites_flush(void);
 void sprites_flush_isr(void);
 

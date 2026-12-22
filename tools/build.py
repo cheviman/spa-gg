@@ -59,6 +59,9 @@ def header_hashes(commands):
 
 def cache_key(command, headers):
     digest = hashlib.sha1("\0".join(str(part) for part in command).encode())
+    if (HERE / "build" / "widen") in Path(command[-1]).parents:      # (widen_int.py's copies are preprocessed already:
+        digest.update(b"preprocessed\0" + Path(command[-1]).read_bytes())       # their headers are in their text)
+        return digest.hexdigest()
     for i, part in enumerate(command):
         if str(part) == "-I":
             digest.update(headers[str(command[i + 1])].encode())
@@ -90,12 +93,18 @@ def run_all(commands, threads=16):
         cached = CACHE / f"{key}.rel"
         if cached.exists():                     # the same command, source and headers: the object as it came out
             shutil.copyfile(cached, output)
+            for kept in (".lst", ".sym"):       # (the listing the profile reads)
+                if (CACHE / f"{key}{kept}").exists():
+                    shutil.copyfile(CACHE / f"{key}{kept}", output.with_suffix(kept))
             return subprocess.CompletedProcess(command, 0, (CACHE / f"{key}.txt").read_text(encoding="utf-8"), "")
         environment = dict(os.environ, PATH=str(Path(command[0]).parent) + os.pathsep + os.environ["PATH"])
         result = subprocess.run([str(part) for part in command], env=environment, capture_output=True, text=True)
         if not result.returncode and output.exists():
             CACHE.mkdir(parents=True, exist_ok=True)
             (CACHE / f"{key}.txt").write_text(result.stdout + result.stderr, encoding="utf-8")
+            for kept in (".lst", ".sym"):
+                if output.with_suffix(kept).exists():
+                    shutil.copyfile(output.with_suffix(kept), CACHE / f"{key}{kept}")
             shutil.copyfile(output, cached)
         return result
 
@@ -145,22 +154,35 @@ LAST_CODE_BANK = 254                        # 255 is src/bank255.c's
 # the port's modules out of the fixed 16 KB, in one code bank after spa's (14.5 KB): the frame interrupt's (level.c,
 # sprites.c) stay fixed
 PORT_BANKED = ("player", "camera", "collision", "anim")
-# the screens' layer (src/screen.c, --spa's) and the flash cartridge (src/flash.c), their code and tables in a bank of
-# their own after the port's
-SCREEN_BANKED = ("screen", "flash", "spa_video")
-# spa's functions written by hand (src/spa_hand.c, SPA_HAND), in a bank of their own after the screens'
-HAND_BANKED = ("spa_hand",)
+# the screens' layer (src/screen.c, --spa's), its code and tables in a bank of their own after the port's
+SCREEN_BANKED = ("screen",)
+# spa's functions written by hand (src/spa_hand.c, SPA_HAND), the flash cartridge (src/flash.c) and spa's K2GE copies
+# (src/spa_video.c), in a bank of their own after the screens' (the last two there since screen.c fills its bank)
+HAND_BANKED = ("spa_hand", "flash", "spa_video")
+SPRITES_BANKED = ("spa_sprites",)               # and those of the sprites, a bank after
 LEFT_OUT_SOURCES = ()                           # src's files not compiled
+# the game (every build but --spa and --test-spa) is the port's own code: spa's C, its ROM and the layer under them
+# are not in it, and it is built in folders of its own (build/game), in seconds
+SOUNDS = 126                                # spa's songs and effects
+GAME_PAGES = 0xDC00                         # src/level.c's table at a page of its own: the game's variables end before it
+OBJECTS_BANKED = ("objects", "anim")        # the game's second code bank, with their tables (--spa: anim in the first)
+GAME_ONLY = ("level", "game", "acts", "pictures", "sound")               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
+SPA_ONLY = ("spa_level", "board", "flash", "hardware", "layer", "screen", "spa_hand", "spa_play", "spa_sprites", "spa_video",
+            "tlcs900")
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
 SPA_VIDEO = ("ApplyWindow", "CopySprToVDP", "RefreshScrReg", "ApplyPalettes", "CopyReqTiles", "CopyScr1Buf",
              "CopyScr2Buf", "DrawMapColumn", "DrawMapRow", "DrawLvlBlock")
-# and spa's functions the act spends the most in, written by hand in src/spa_hand.c (checked against spa's by
+# and spa's functions the act spends the most in, written by hand in src/spa_hand.c and src/spa_sprites.c (checked against spa's by
 # tools/check_hand.py)
-# (written again for spa-decomp's typed C, 15-12-2026: the C before it's BGCollChk1-4 are not ported yet)
 SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr", "CopySprites", "AddSpriteObject",
-            "WaitSomeFrames")
+            "BGCollChk1", "BGCollChk2", "BGCollChk3", "BGCollChk4", "WaitSomeFrames", "ChkFloorSens",
+            "Plr_GroundColl", "Plr_ProbeGround", "CheckBG1", "CheckBG2", "SomePlrCollChk", "PixPos2LvlBlock",
+            "IsInObjectRange", "AddSprObjFromIZ", "AddObjectSprA", "AddPlrSprObjXIZ", "ShowHUD_Time",
+            "ShowHUD_Rings", "ShowHUDLifes", "DoSineLookup", "GetHitBoxCoords", "CheckCollision",
+            "as_AddSprFlgPos", "as_AddSpriteFlg", "DoAnimScript", "DoSpriteAnimat")
 
 
+GAME_ACTS = ("neo_south_island_act1", "neo_south_island_act2")          # the game's ROM has these, in its order
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
                "secret_plant_act1": "objects_2-1", "secret_plant_act2": "objects_2-2",
                "cosmic_casino_act1": "objects_3-1", "cosmic_casino_act2": "objects_3-2",
@@ -176,7 +198,12 @@ SPA_HANDOVER = HERE / "build" / "spatest" / "ref" / "handover_state.bin"     # n
 def first_dump(act):
     """the first RAM dump of the act's recording (build/ref/dumps): spa's player and camera as the act starts"""
     folder = HERE / "build" / "ref" / "dumps" / FIRST_DUMPS[act]
-    return min(folder.glob("*_main_ram.bin"), key=lambda path: int(path.name.split("_")[0]))
+    for path in sorted(folder.glob("*_main_ram.bin"), key=lambda path: int(path.name.split("_")[0])):
+        with open(path, "rb") as f:             # (the recordings that start at the console's: the player has no state, then
+            f.seek(0x2708)                      # the act's title is up, Plr_... 3997A3h)
+            if f.read(3) not in (bytes(3), bytes.fromhex("a39739")):
+                return path
+    sys.exit(f"{folder}: no dump with the player in the act")
 
 
 SPA_C = HERE / "build" / "spa_c"
@@ -211,13 +238,17 @@ def spa_code(sdcc, build, first_code, left_out=()):
     packed again when there was no measure yet or a bank came out over 16 KB (a function grew). Returns
     [(bank, source)]; spa_table.c is left to the fixed code. left_out: functions the port writes instead"""
     spa_c, spa_include = SPA_C, SPA_INCLUDE
+    # spa's own of the functions left out, as spa_NAME: those the port calls
+    port = "".join(path.read_text(encoding="utf-8") for path in sorted((HERE / "src").glob("*.c")))
+    kept_own = [name for name in left_out if re.search(rf"\bspa_{name}\(", port)]
     # (three tries: a function's bytes move a little with the file it lands in, and spa's typed C of 15-12-2026
     # needed a second measure after its first packing)
     for attempt in range(3):
         shutil.rmtree(spa_c, ignore_errors=True)
         packing = ["--sizes", SPA_CODE_SIZES] if SPA_CODE_SIZES.exists() else ["--lines", "850"]
         run([sys.executable, HERE / "tools" / "extract_spa_objects.py", "--all", "-o", spa_c, *packing,
-             "--left-out", ",".join(left_out), *(["--renamed", "spa_"] if left_out else [])])
+             "--alone", "NameEnt_Main",       # (SDCC takes minutes in it: a file of its own stays in the cache)
+             "--left-out", ",".join(left_out), "--renamed", "spa_", "--kept", ",".join(kept_own)])
         # (spa_ram.c, spa's work RAM's variables and functions, and spa_routines.c, the routines by number: each in
         # a bank of its own with its tables)
         code_banks = list(enumerate(sorted(spa_c.glob("spa_objects_*.c")) + sorted(spa_c.glob("spa_calls_*.c"))
@@ -236,6 +267,8 @@ def spa_code(sdcc, build, first_code, left_out=()):
         if measured:                    # the functions left out keep their measure for the builds that have them
             kept = dict(line.split() for line in SPA_CODE_SIZES.read_text(encoding="utf-8").splitlines())
             sizes = {name: int(kept[name]) for name in left_out if name in kept} | sizes
+            # (kept in the ROM as spa_NAME, extract_spa_objects.py's --renamed: packed by the measure of that)
+            sizes |= {name: sizes[f"spa_{name}"] for name in left_out if f"spa_{name}" in sizes}
         SPA_CODE_SIZES.write_text("".join(f"{name} {size}\n" for name, size in sorted(sizes.items())),
                                   encoding="utf-8", newline="\n")
         print(f"spa's code: {sum(size for _, size in areas):,} bytes in {len(areas)} banks, the fullest "
@@ -284,7 +317,7 @@ def fixed_code_fits(map_path):
 STACK_ROOM = 0x180                          # the stack's bytes below 0xDFF0 (crt0's SP): it went down to DED7 (0x119)
 
 
-def ram_fits(map_path):
+def ram_fits(map_path, limit=0xDFF0):
     """stop if the RAM's variables (0xC000 up: _DATA, _INITIALIZED, _BSS, _HEAP) leave the stack less than
     STACK_ROOM: the stack goes down over them (13-12-2026: 192 bytes more of screen.c's and the hand's statics, and
     the act ran a few hundred frames, then into garbage)"""
@@ -295,6 +328,8 @@ def ram_fits(map_path):
             symbols[words[1]] = int(words[0], 16)
     end = max(symbols.get(f"s__{area}", 0) + symbols.get(f"l__{area}", 0)
               for area in ("DATA", "INITIALIZED", "BSS", "HEAP"))
+    if end > limit:
+        sys.exit(f"{map_path.name}: the RAM's variables end at {end:04X}, over the tables at {limit:04X}")
     if end > 0xDFF0 - STACK_ROOM:
         sys.exit(f"{map_path.name}: the RAM's variables end at {end:04X}, leaving the stack {0xDFF0 - end} bytes "
                  f"(it needs {STACK_ROOM}): {end - (0xDFF0 - STACK_ROOM)} bytes too many")
@@ -372,6 +407,9 @@ def main():
                         "spa's recordings (build/ref/dumps/RECORDING; tools/make_campath.py; main.c's CAMPATH)")
     parser.add_argument("--free-camera", action="store_true", help="stage 2's ROM: the camera moved by the pad, 8 "
                         "pixels a step, from --start (tools/check_acts.py)")
+    parser.add_argument("--tails", action="store_true", help="the option PLAY AS starts on TAILS")
+    parser.add_argument("--direct", action="store_true", help="the game without the logo, the title and the acts' cards: it "
+                        "starts in the act (the tests' key scripts count from there)")
     parser.add_argument("--no-edits", action="store_true", help="spa's ROM as it is, without assets/gg_edits.txt's "
                         "changes (the Game Gear's texts: Press 1, Options): to compare")
     parser.add_argument("--play", metavar="DUMP", help="the RAM dump (ngpref --dump) the normal ROM starts from: "
@@ -388,15 +426,23 @@ def main():
     if args.test_spa:
         build_spa_test(args, sdcc, kit)
         return
-    build = HERE / "build" / "rom"
+    game = not args.spa
+    build = HERE / "build" / ("game/rom" if game else "rom")
     build.mkdir(parents=True, exist_ok=True)
-    generated = HERE / "build" / "gen"
+    generated = HERE / "build" / ("game/gen" if game else "gen")
     shutil.rmtree(generated, ignore_errors=True)      # an act's banks are not another's: no file of the last one is left
-    run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated])
-    last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
-    run([sys.executable, HERE / "tools" / "pack_collision.py", HERE / "build" / "levels" / args.act, "--out", generated,
-         "--first-bank", str(last + 1)])
-    coll_last = int(re.search(r"#define COLL_LAST_BANK (\d+)", (generated / "collision_data.h").read_text()).group(1))
+    if game:                                    # the game's acts, each with its banks (src/acts.h); a test has only its own
+        acts = GAME_ACTS if args.act == GAME_ACTS[0] and not (args.test or args.test_chains or args.campath) else [args.act]
+        dumps = [Path(args.play) if args.play and act == args.act else first_dump(act) for act in acts]
+        run([sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
+             "--dumps", *dumps, "--out", generated, "--first-bank", "2"])
+        coll_last = max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.c"))
+    else:
+        run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
+        last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
+        run([sys.executable, HERE / "tools" / "pack_collision.py", HERE / "build" / "levels" / args.act, "--out", generated,
+             "--first-bank", str(last + 1)])
+        coll_last = int(re.search(r"#define COLL_LAST_BANK (\d+)", (generated / "collision_data.h").read_text()).group(1))
     # the player's scripts, frame tables and frames (banks after the collision's); the files of an earlier build go
     # first, their bank numbers may have changed
     for path in generated.glob("player_*.c"):
@@ -404,6 +450,23 @@ def main():
     run([sys.executable, HERE / "tools" / "convert_player.py", "--out", generated, "--first-bank", str(coll_last + 1)])
     player_last = int(re.search(r"#define PLAYER_LAST_BANK (\d+)",
                                 (generated / "player_sprites.h").read_text()).group(1))
+    if game:
+        run([sys.executable, HERE / "tools" / "convert_player.py", "--character", "1", "--out", generated, "--first-bank",
+             str(player_last + 1)])
+        player_last = int(re.search(r"#define TAILS_LAST_BANK (\d+)", (generated / "tails_sprites.h").read_text()).group(1))
+    if game:                                    # the logo, the title and the acts' cards
+        run([sys.executable, HERE / "tools" / "grab_pictures.py"])
+        run([sys.executable, HERE / "tools" / "convert_pictures.py", *GAME_ACTS, "--out", generated, "--first-bank",
+             str(player_last + 1)])
+        player_last = int(re.search(r"#define PICTURES_LAST_BANK (\d+)", (generated / "pictures_data.h").read_text()).group(1))
+        captures, cartridge = HERE / "build" / "sound", next(path for path in sorted((HERE.parent / "spa-decomp" / "rom").iterdir())
+                                                             if path.stat().st_size == 2097152)
+        if len(list(captures.glob("sound_*.json"))) < SOUNDS:       # spa's driver, run on each of its sounds: once
+            run_all([["node", HERE / "tools" / "capture_sound.mjs", cartridge, captures, "--part", f"{part}/12"]
+                     for part in range(12)])
+        run([sys.executable, HERE / "tools" / "convert_sound.py", captures, generated, "--rom", cartridge, "--first-bank",
+             str(player_last + 1)])
+        player_last = int(re.search(r"#define SOUND_LAST_BANK (\d+)", (generated / "sound_data.h").read_text()).group(1))
     start_x, start_y = (int(value) for value in args.start.split(","))
     include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
                f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
@@ -435,37 +498,45 @@ def main():
             run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c",
                  "--spa", str(player_last + 1), *boot])
             include += ["-DSPA", "-I", SPA_C]
-        else:
-            dump = Path(args.play) if args.play else first_dump(args.act)
-            run([sys.executable, HERE / "tools" / "make_play.py", dump, "-o", generated / "play_data.c"])
         include.append("-DPLAY")
+        if args.direct:
+            include.append("-DDIRECT")
+        if args.tails:
+            include.append("-DTAILS_FIRST")
     # spa's decompiled C (plan stage 5): its ROM after the act's data, its code after its ROM; table.c is fixed code
-    data_last = max(int(match.group(1)) for path in generated.glob("*.c")
+    data_last = max(int(match.group(1)) for path in generated.rglob("*.c")
                     if (match := re.fullmatch(r"\w+_bank(\d+)", path.stem)))
-    run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
-         "--first-bank", str(data_last + 1), *([] if args.no_edits else ["--edits", HERE / "assets" / "gg_edits.txt"])])
-    first_code = data_last + 1 + SPA_ROM_BANKS
-    code_banks = spa_code(sdcc, build, first_code, SPA_VIDEO + SPA_HAND if args.spa else ())
-    port_bank = code_banks[-1][0] + 1
+    if game:
+        code_banks, port_bank = [], data_last + 1
+    else:
+        run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
+             "--first-bank", str(data_last + 1), *([] if args.no_edits else ["--edits", HERE / "assets" / "gg_edits.txt"])])
+        first_code = data_last + 1 + SPA_ROM_BANKS
+        code_banks = spa_code(sdcc, build, first_code, SPA_VIDEO + SPA_HAND if args.spa else ())
+        port_bank = code_banks[-1][0] + 1
     screen_bank = port_bank + 1
     hand_bank = screen_bank + 1
-    if hand_bank > LAST_CODE_BANK:
-        sys.exit(f"the code needs banks {first_code} to {port_bank}: past {LAST_CODE_BANK}")
+    sprites_bank = hand_bank + 1
+    if sprites_bank > LAST_CODE_BANK:
+        sys.exit(f"the code needs banks {first_code} to {sprites_bank}: past {LAST_CODE_BANK}")
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
-                     and path.stem not in SCREEN_BANKED and path.stem not in HAND_BANKED
-                     and path.stem not in LEFT_OUT_SOURCES)
-    port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED]
-    screen_banked = [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
-    hand_banked = [HERE / "src" / f"{module}.c" for module in HAND_BANKED]
+                     and path.stem not in SCREEN_BANKED + OBJECTS_BANKED
+                     and path.stem not in HAND_BANKED + SPRITES_BANKED
+                     and path.stem not in LEFT_OUT_SOURCES + (SPA_ONLY if game else GAME_ONLY))
+    port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED if not game or module not in OBJECTS_BANKED]
+    screen_banked = [HERE / "src" / f"{module}.c" for module in OBJECTS_BANKED] if game else [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
+    hand_banked = [] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
+                   ((hand_bank, HAND_BANKED), (sprites_bank, SPRITES_BANKED)) for module in modules]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
-    sources.append(SPA_C / "spa_table.c")
+    if not game:
+        sources.append(SPA_C / "spa_table.c")
     banks = sorted((int(re.fullmatch(r"(?:\w+_)?bank(\d+)", path.stem).group(1)), path)
-                   for folder in (HERE / "src", generated) for path in folder.glob("*.c")
+                   for folder in (HERE / "src", generated) for path in folder.rglob("*.c")
                    if re.fullmatch(r"(?:\w+_)?bank\d+", path.stem))
     sdcc_c = [sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11"]
-    copies = (widened([SPA_C / "spa_table.c"], SPA_INCLUDE, "spa_table")
+    copies = {} if game else (widened([SPA_C / "spa_table.c"], SPA_INCLUDE, "spa_table")
               | widened([path for path in sources if path.stem in WIDENED_PORT], include, "port"))
     run_all([[*sdcc_c, *(SPA_INCLUDE if path.parent == SPA_C else include), "-o", build / f"{path.stem}.rel",
               copies.get(path, path)] for path in sources]
@@ -475,22 +546,23 @@ def main():
                for path in port_banked]
             + [[*sdcc_c, "--codeseg", f"BANK{screen_bank}", "--constseg", f"BANK{screen_bank}", *include,
                 "-o", build / f"{path.stem}.rel", path] for path in screen_banked]
-            + [[*sdcc_c, "--codeseg", f"BANK{hand_bank}", "--constseg", f"BANK{hand_bank}", *include,
-                "-o", build / f"{path.stem}.rel", path] for path in hand_banked])
+            + [[*sdcc_c, "--codeseg", f"BANK{number}", "--constseg", f"BANK{number}", *include,
+                "-o", build / f"{path.stem}.rel", path] for number, path in hand_banked])
     run([sdcc / "sdcc", "-o", build / "spa-gg.ihx", "-mz80", "--no-std-crt0", "--data-loc", "0xC000",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x8000:X}" for number, _ in banks],
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
-         f"-Wl-b_BANK{screen_bank}=0x{screen_bank * 0x10000 + 0x4000:X}",
-         *([f"-Wl-b_BANK{hand_bank}=0x{hand_bank * 0x10000 + 0x4000:X}"] if hand_banked else []),
+         *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}"
+           for number in ((screen_bank,) if game else (screen_bank, hand_bank, sprites_bank))],
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
          *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked],
-         *[build / f"{path.stem}.rel" for path in screen_banked], *[build / f"{path.stem}.rel" for path in hand_banked]])
+         *[build / f"{path.stem}.rel" for path in screen_banked], *[build / f"{path.stem}.rel" for _, path in hand_banked]])
     fixed_code_fits(build / "spa-gg.map")
-    ram_fits(build / "spa-gg.map")
-    run([sdcc / "makesms", build / "spa-gg.ihx", HERE / "build" / "spa-gg.gg"])
-    print(f"build/spa-gg.gg: {(HERE / 'build' / 'spa-gg.gg').stat().st_size:,} bytes")
+    ram_fits(build / "spa-gg.map", *([GAME_PAGES] if game else []))
+    rom = HERE / "build" / ("sonic-gg.gg" if game else "spa-gg.gg")
+    run([sdcc / "makesms", build / "spa-gg.ihx", rom])
+    print(f"build/{rom.name}: {rom.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":

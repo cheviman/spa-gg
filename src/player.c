@@ -2,10 +2,10 @@
    the comments are spa's). The record keeps spa's layout and spa's addresses in it (the state, the hit boxes), so
    that tools/host_test.py runs spa's routine and this one on the same state and compares them byte for byte.
 
-   Not ported yet: the solid objects (ChkPushHb*, Plr_ChkStandObj finds none, Plr_MoveWithObj has none), water
-   (IsPlayerInWater says dry), palettes, sounds, dust, rings in the tiles, Tails (his scripts are chosen, his frames
-   and tails are not drawn), death and the debug free movement. The animation is anim.c's. */
+   Not ported yet: water (IsPlayerInWater says dry), palettes, dust
+   and the debug free movement. The animation is anim.c's. */
 #include "player.h"
+#include "sound.h"
 #include "collision.h"
 #include "camera.h"
 #include "anim.h"
@@ -27,8 +27,19 @@
 #define ST_SPDSH_STATE 0x399BB7UL
 #define ST_ROLL_STATE 0x399F48UL
 
+#define ST_DEATH 0x39A9BFUL
+#define ST_DEATH_FALL 0x39A9EAUL
+#define ST_DEATH_WAIT 0x39AA11UL
+
+#define ST_HURT 0x39AA54UL
+#define ST_SPRING_JUMP 0x39A98AUL
+#define ST_CSCREW_RIGHT 0x39A18EUL
+#define ST_CSCREW_R_LOOP 0x39A1A1UL
+#define ST_CSCREW_LEFT 0x39A23FUL
+#define ST_CSCREW_L_LOOP 0x39A252UL
+#define ST_PATH 0x39A8ABUL
+
 #define BOX_STAND 0x39939EUL
-#define BOX_ROLL 0x3993A4UL
 #define BOX_SPDASH 0x3993AAUL
 #define BOX_SPDASH_ATK 0x3993B0UL
 #define BOX_CROUCH 0x3993B6UL
@@ -41,6 +52,20 @@ uint8_t player_timer;               /* GlobalTimerLo */
 
 static int16_t ground_sns_ofs;      /* GroundSnsOfs, CollSensorOfs */
 
+int16_t water_level;
+
+/* what camera.c asks */
+uint8_t cam_player_facing_left(void)
+{
+	return player.spr_flags & 0x80;
+}
+
+uint8_t cam_player_rolled(void)
+{
+	return player.flags & 4;
+}
+
+#ifndef SPA                             /* (--spa: spa's own C moves him) */
 /* ---- moving ---- */
 
 /* Obj_AddSpeedXY: X and Y, 16.8, plus the 8.8 speeds */
@@ -56,7 +81,6 @@ void add_speed_xy(void)
 
 /* curWaterLevel: the act's (its level entry's Water, set by spa as the act starts; 0 without water). The host check
    takes spa's; the ROM has 0 until the converter writes it with the act's data */
-int16_t water_level;
 
 uint8_t in_water(void)       /* IsPlayerInWater, IsPosInWater: 8 pixels above the player at or under the water */
 {
@@ -161,14 +185,15 @@ void slope_speed(int16_t factor)
 		player.gnd_speed = -0xF00;
 }
 
-/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid and its animation (its dust and
-   sound are not ported) */
+/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid and its animation (its dust is
+   not ported) */
 uint8_t chk_skid(int16_t speed)
 {
 	if ((player.flags & 4) || (speed < 0x400 && speed > -0x300))
 		return 0;
 	if ((uint8_t)(player.angle + 0x20) > 0x40)
 		return 0;
+	PLAYER_SOUND(0xA1);
 	set_ani_script(ANI_SKID);
 	hbox_unroll();
 	return 1;
@@ -258,7 +283,43 @@ void ground_accel(int16_t accel, int16_t top, int16_t brake)
 		friction(accel);
 }
 
-/* Plr_CalcXYSpeed: the ground speed along the angle, then the move (Plr_MoveWithObj: no objects yet) */
+/* ---- the objects he stands on ---- */
+
+const int16_t *stand_at;            /* the object's X and Y; the record's stand_obj says that there is one */
+
+/* Plr_ChkStandObj: the object under him, by both of his sides, and its place */
+static void chk_stand_obj(void)
+{
+	const int16_t *right_owner;
+	int16_t y, push;
+
+	player.stand_obj = 0;
+	if (!push_count)
+		return;
+	y = player.y - player.radius_y - 8;
+	push = box_push(1, player.x + player.radius_x, y);
+	right_owner = push_owner;
+	if (box_push(1, player.x - player.radius_x, y) <= push)
+	{
+		if (!push)
+			return;
+		push_owner = right_owner;
+	}
+	stand_at = push_owner;
+	player.stand_obj = 1;
+	player.stand_prev_x = stand_at[0];
+	player.stand_prev_y = stand_at[1];
+}
+
+static void move_with_obj(void)     /* Plr_MoveWithObj */
+{
+	if (!player.stand_obj)
+		return;
+	player.x += stand_at[0] - (int16_t)player.stand_prev_x;
+	player.y += stand_at[1] - (int16_t)player.stand_prev_y;
+}
+
+/* Plr_CalcXYSpeed: the ground speed along the angle, then the move */
 void calc_xy_speed(void)
 {
 	uint8_t angle = player.angle;
@@ -268,6 +329,7 @@ void calc_xy_speed(void)
 	coll_sine(angle, player.gnd_speed, &player.speed_x, &player.speed_y);
 	if (!(player.flags & 0x80))
 		add_speed_xy();
+	move_with_obj();
 }
 
 /* ---- the ground ---- */
@@ -301,9 +363,9 @@ void floor_sens(uint8_t reach)
 {
 	uint16_t y = (uint16_t)(player.y - coll_radius_y);
 
-	coll_chk4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, reach);
+	coll_near4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, reach);
 	FIRST();
-	coll_chk4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, reach);
+	coll_near4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, reach);
 	if (first_push > coll_push)
 		keep_first();
 }
@@ -313,9 +375,9 @@ void ceil_sens(uint8_t reach)
 {
 	uint16_t y = (uint16_t)(player.y + coll_radius_y);
 
-	coll_chk3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, reach);
+	coll_near3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, reach);
 	FIRST();
-	coll_chk3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, reach);
+	coll_near3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, reach);
 	if (coll_push > first_push)
 		keep_first();
 }
@@ -361,6 +423,13 @@ void wall_push(uint8_t wall)
 		player.angle = coll_angle;
 }
 
+/* the larger push out of the solid objects' sides (4 left, 8 right) at his head and at his feet */
+static int16_t sides_push(uint8_t side, int16_t x)
+{
+	const int16_t low = box_push(side, x, player.y - coll_radius_y), high = box_push(side, x, player.y + coll_radius_y);
+	return side == 8 ? (low < high ? high : low) : (high < low ? high : low);
+}
+
 /* Plr_GroundColl: the walls ahead and the ground under the player, by the quadrant it moves in */
 void ground_coll(void)
 {
@@ -380,14 +449,16 @@ void ground_coll(void)
 		if (floor_or_ceiling())
 			return;
 		x = (uint16_t)(player.x + ground_sns_ofs);
-		coll_chk1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, coll_reach_x);
+		coll_near1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, coll_reach_x);
 		FIRST();
-		coll_chk1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, coll_reach_x);
+		coll_near1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, coll_reach_x);
 		if (first_push < coll_push)
 			keep_first();
 		if (coll_push)
 			wall_push(0x40);
-		return;                             /* ChkPushHbRight: no objects */
+		else if (push_count)
+			player.x += sides_push(8, player.x - ground_sns_ofs);
+		return;
 	}
 	if (quadrant == 0x80)
 	{
@@ -397,14 +468,16 @@ void ground_coll(void)
 		if (floor_or_ceiling())
 			return;
 		x = (uint16_t)(player.x + ground_sns_ofs);
-		coll_chk2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, coll_reach_x);
+		coll_near2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, coll_reach_x);
 		FIRST();
-		coll_chk2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, coll_reach_x);
+		coll_near2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, coll_reach_x);
 		if (coll_push < first_push)
 			keep_first();
 		if (coll_push)
 			wall_push(0xC0);
-		return;                             /* ChkPushHbLeft: no objects */
+		else if (push_count)
+			player.x += sides_push(4, player.x - ground_sns_ofs);
+		return;
 	}
 	/* on a wall: the side it moves to, then the ground under it */
 	ground_sns_ofs = coll_radius_y;
@@ -413,9 +486,9 @@ void ground_coll(void)
 	{
 		uint16_t y = (uint16_t)(player.y + ground_sns_ofs);
 
-		coll_chk2((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
+		coll_near2((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
 		if (coll_push == 0)
-			coll_chk1((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
+			coll_near1((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
 		if (coll_push)
 		{
 			player.x += coll_push;
@@ -425,9 +498,9 @@ void ground_coll(void)
 		}
 		if (quadrant == 0x40)
 		{
-			coll_chk3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
+			coll_near3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
 			FIRST();
-			coll_chk3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
+			coll_near3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
 			if (first_push < coll_push)
 				keep_first();
 			if (coll_push == 0)
@@ -440,9 +513,9 @@ void ground_coll(void)
 			return;
 		}
 		/* Plr_ChkFloorAt */
-		coll_chk4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
+		coll_near4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
 		FIRST();
-		coll_chk4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
+		coll_near4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
 		if (first_push > coll_push)
 			keep_first();
 		if (coll_push == 0)
@@ -462,14 +535,14 @@ uint8_t probe_ground(void)
 	if (quadrant <= 0x40)
 	{
 		y = (uint16_t)(player.y - coll_radius_y - 8);
-		coll_chk4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
+		coll_near4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
 		FIRST();
-		coll_chk4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
+		coll_near4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
 		if (coll_push <= first_push && (coll_push != first_push || coll_angle != player.angle))
 			keep_first();
 		if (coll_push == 0)
 		{
-			coll_chk4((uint16_t)player.x, y, player.coll_plane, 8);
+			coll_near4((uint16_t)player.x, y, player.coll_plane, 8);
 			if (coll_push == 0)
 				return 1;
 		}
@@ -480,9 +553,9 @@ uint8_t probe_ground(void)
 	if (quadrant <= 0x80)
 	{
 		x = (uint16_t)(player.x + coll_radius_x + 8);
-		coll_chk1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
+		coll_near1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
 		FIRST();
-		coll_chk1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
+		coll_near1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
 		if (first_push < coll_push)
 			keep_first();
 		if (coll_push == 0)
@@ -494,9 +567,9 @@ uint8_t probe_ground(void)
 	if (quadrant <= 0xC0)
 	{
 		y = (uint16_t)(player.y + coll_radius_y + 8);
-		coll_chk3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
+		coll_near3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
 		FIRST();
-		coll_chk3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
+		coll_near3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
 		if (first_push < coll_push)
 			keep_first();
 		if (coll_push == 0)
@@ -506,9 +579,9 @@ uint8_t probe_ground(void)
 		return 0;
 	}
 	x = (uint16_t)(player.x - coll_radius_x - 8);
-	coll_chk2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
+	coll_near2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
 	FIRST();
-	coll_chk2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
+	coll_near2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
 	if (coll_push < first_push)
 		keep_first();
 	if (coll_push == 0)
@@ -525,9 +598,9 @@ void stand_walls(void)
 {
 	uint16_t x = (uint16_t)(player.x - coll_radius_x);
 
-	coll_chk2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 1);
+	coll_near2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 1);
 	FIRST();
-	coll_chk2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 1);
+	coll_near2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 1);
 	if (coll_push <= first_push)
 		coll_push = first_push;
 	if (coll_push)
@@ -537,9 +610,9 @@ void stand_walls(void)
 		return;
 	}
 	x = (uint16_t)(player.x + coll_radius_x);
-	coll_chk1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 1);
+	coll_near1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 1);
 	FIRST();
-	coll_chk1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 1);
+	coll_near1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 1);
 	if (first_push <= coll_push)
 		coll_push = first_push;
 	if (coll_push && coll_push >= -4)
@@ -553,17 +626,17 @@ void stand_floor(void)
 	uint8_t floor_angle;
 	uint16_t y = (uint16_t)(player.y - coll_radius_y - 1);
 
-	coll_chk4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
+	coll_near4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 8);
 	FIRST();
-	coll_chk4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
+	coll_near4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 8);
 	if (coll_push <= first_push)
 		keep_first();
 	floor_push = coll_push;
 	floor_angle = coll_angle;
 	y = (uint16_t)(player.y + coll_radius_y);
-	coll_chk3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
+	coll_near3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
 	FIRST();
-	coll_chk3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
+	coll_near3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
 	if (first_push <= coll_push)
 		coll_push = first_push;
 	if (coll_push == 0)
@@ -579,12 +652,13 @@ void stand_floor(void)
 		player.y += coll_push;
 }
 
-void stand_coll(void)        /* Plr_StandColl: Plr_StandBGColl (no objects to move with or stand on) */
+void stand_coll(void)        /* Plr_StandColl: Plr_StandBGColl */
 {
+	move_with_obj();
 	load_coll();
 	stand_walls();
 	stand_floor();
-	player.stand_obj = 0;
+	chk_stand_obj();
 }
 
 /* ---- the air ---- */
@@ -687,9 +761,9 @@ uint8_t air_coll_floor(void)
 {
 	uint16_t y = (uint16_t)(player.y - coll_radius_y);
 
-	coll_chk4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, coll_reach_y);
+	coll_near4((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, coll_reach_y);
 	FIRST();
-	coll_chk4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, coll_reach_y);
+	coll_near4((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, coll_reach_y);
 	if (coll_push < first_push)
 		keep_first();
 	if (coll_push == 0)
@@ -705,9 +779,9 @@ void air_coll_ceiling(void)
 	int16_t push;
 	uint16_t y = (uint16_t)(player.y + coll_radius_y);
 
-	coll_chk3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
+	coll_near3((uint16_t)(player.x + coll_radius_x), y, player.coll_plane, 0x10);
 	FIRST();
-	coll_chk3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
+	coll_near3((uint16_t)(player.x - coll_radius_x), y, player.coll_plane, 0x10);
 	if (first_push < coll_push)
 		coll_push = first_push;
 	if (coll_push == 0)
@@ -730,9 +804,9 @@ void air_coll_wall(void)
 	if (player.speed_x < 0)
 	{
 		x = (uint16_t)(player.x - coll_radius_x);
-		coll_chk2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
+		coll_near2(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
 		FIRST();
-		coll_chk2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
+		coll_near2(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
 		if (coll_push < first_push)
 			coll_push = first_push;
 		coll_reach_x = 1;
@@ -740,9 +814,9 @@ void air_coll_wall(void)
 	else
 	{
 		x = (uint16_t)(player.x + coll_radius_x);
-		coll_chk1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
+		coll_near1(x, (uint16_t)(player.y + coll_radius_y), player.coll_plane, 0x10);
 		FIRST();
-		coll_chk1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
+		coll_near1(x, (uint16_t)(player.y - coll_radius_y), player.coll_plane, 0x10);
 		if (first_push < coll_push)
 			coll_push = first_push;
 	}
@@ -753,12 +827,33 @@ void air_coll_wall(void)
 	}
 }
 
-/* Plr_IsOnGround: the move in the air and its collision (Plr_Hb*: no objects); 1: landed */
+/* Plr_HbCeiling, Plr_HbFloor, Plr_HbWallR, Plr_HbWallL: he is taken out of the solid objects */
+static void out_of_boxes(void)
+{
+	int16_t y = player.y + coll_radius_y, one, two;
+
+	one = box_push(2, player.x + coll_radius_x, y);
+	two = box_push(2, player.x - coll_radius_x, y);
+	player.y += one < two ? one : two;
+	if (player.speed_y < 0)
+	{
+		y = player.y - coll_radius_y;
+		one = box_push(1, player.x + coll_radius_x, y);
+		two = box_push(1, player.x - coll_radius_x, y);
+		player.y += two < one ? one : two;
+	}
+	player.x += sides_push(4, player.x + coll_radius_x);
+	player.x += sides_push(8, player.x - coll_radius_x);
+}
+
+/* Plr_IsOnGround: the move in the air and its collision; 1: landed */
 uint8_t is_on_ground(void)
 {
 	uint8_t landed = 0;
 
 	load_coll();
+	if (push_count)
+		out_of_boxes();
 	add_speed_xy();
 	move_reach();
 	if (player.speed_y < 0)
@@ -826,15 +921,6 @@ void check_jump(void)        /* Plr_CheckJump, SwitchPlrMove (no death yet) */
 }
 
 /* the player's facing and its rolled-up shape, for camera.c */
-uint8_t cam_player_facing_left(void)
-{
-	return player.spr_flags & 0x80;
-}
-
-uint8_t cam_player_rolled(void)
-{
-	return player.flags & 4;
-}
 
 static int16_t screen_x, screen_y;  /* the player's place on the Pocket's screen (y down), Plr_LockScrX's */
 
@@ -901,7 +987,22 @@ void check_water(void)
 		player.speed_x = -0xF00;
 }
 
-/* Plr_FrameChecks: the timers (the camera's, death, water's and the rings in the tiles are not ported) */
+/* DoDeath: the player's next step is Death_Normal; the camera stays from now on (death_mode) */
+void player_die(void)
+{
+	if (death_mode)
+		return;
+	death_mode = 1;
+	PLAYER_SOUND(0x87);
+	player.state = ST_DEATH;
+	player.body_box = 0;
+	player.atk_box = 0;
+	player.flags &= ~0x60;                  /* the invincibility and the shield */
+	player.invinc_tmr = 0xC8;
+}
+
+/* Plr_FrameChecks: the timers (the camera's, water's and CheckBGDeath are not ported; the rings in the tiles are
+   game.c's) */
 void frame_checks(void)
 {
 	player.flags &= ~8;
@@ -927,7 +1028,9 @@ void frame_checks(void)
 	player.spr_flags = (player.spr_flags & ~2) | ((player.blink_tmr & 1) << 1);
 	if (player.speed_up_tmr && !(player_timer & 0x0F))      /* SpeedUpTimeout */
 		player.speed_up_tmr--;
-	check_water();                          /* after CheckBGDeath and CheckDeathPit, not ported */
+	if (player.y < 0x40 && !death_mode)     /* CheckDeathPit (CheckBGDeath before it is not ported) */
+		player_die();
+	check_water();
 }
 
 /* DoPlrMainAction: the camera follows the player, its script runs at its place on the screen (anim.c reads the
@@ -1010,20 +1113,20 @@ void chk_balance(void)
 		idle_ani();
 		return;
 	}
-	coll_chk4((uint16_t)player.x, y, player.coll_plane, 0x10);
+	coll_near4((uint16_t)player.x, y, player.coll_plane, 0x10);
 	if (coll_push)
 	{
 		idle_ani();
 		return;
 	}
-	coll_chk4((uint16_t)(player.x + side), y, player.coll_plane, 0x10);
+	coll_near4((uint16_t)(player.x + side), y, player.coll_plane, 0x10);
 	if (!coll_push)
 	{
 		if (player.action != 2)
 			set_ani_script(for_chr(ANI_BAL_FRONT, ANI_BAL_FRONT_TAILS));
 		return;
 	}
-	coll_chk4((uint16_t)(player.x - side), y, player.coll_plane, 0x10);
+	coll_near4((uint16_t)(player.x - side), y, player.coll_plane, 0x10);
 	if (coll_push)
 	{
 		idle_ani();
@@ -1116,7 +1219,7 @@ void look_down(void)         /* Plr_LookDown */
 /* SpindashSpeed (3993BC): the roll's ground speed for each 0x100 of charge */
 static const int16_t spindash_speed[9] = { 0xA00, 0xA80, 0xB00, 0xB80, 0xC00, 0xC80, 0xD00, 0xD80, 0xE00 };
 
-void spdsh_charge(void)      /* Plr_SpdshCharge (PlaySound: the sound's) */
+void spdsh_charge(void)      /* Plr_SpdshCharge */
 {
 	if (player.spdsh_charge)
 	{
@@ -1126,6 +1229,7 @@ void spdsh_charge(void)      /* Plr_SpdshCharge (PlaySound: the sound's) */
 	if (!(pad_press & (PAD_A | PAD_B)))
 		return;
 	player.spdsh_charge += 0x200;
+	PLAYER_SOUND(0xA3);
 	if (player.spdsh_charge > 0x800)
 		player.spdsh_charge = 0x800;
 }
@@ -1138,6 +1242,7 @@ void spdsh_state(void)       /* Plr_SpdshState */
 	setup_obj_ani();
 	if (pad_hold & PAD_DOWN)
 		return;
+	PLAYER_SOUND(0xA2);
 	player.gnd_speed = spindash_speed[player.spdsh_charge >> 8];
 	player.state = ST_ROLLING;
 	if (in_water())
@@ -1147,8 +1252,9 @@ void spdsh_state(void)       /* Plr_SpdshState */
 	}
 }
 
-void spindash(void)          /* Plr_Spindash (the sound is not ported) */
+void spindash(void)          /* Plr_Spindash */
 {
+	PLAYER_SOUND(0xA3);
 	set_ani_script(ANI_SPINDASH);
 	player.spdsh_charge = 0;
 	hbox_small(BOX_SPDASH, BOX_SPDASH_ATK);
@@ -1162,7 +1268,7 @@ void roll_state(void)        /* Plr_RollState */
 	ground_accel(0x10, 0xF00, -0x10);
 	calc_xy_speed();
 	ground_coll();
-	player.stand_obj = 0;                   /* Plr_ChkStandObj: no objects */
+	chk_stand_obj();
 	if (player.flags & 0x10)
 		player.gnd_speed = 0;
 	if (check_stop())
@@ -1217,7 +1323,7 @@ void floating(void)          /* Plr_Floating, Plr_Rebound */
 			player.blink_tmr = (uint8_t)player.invinc_tmr;
 		}
 		land_speed();
-		player.stand_obj = 0;
+		chk_stand_obj();
 		player.state = (pad_hold & PAD_DOWN) && player.speed_x ? ST_ROLLING : ST_WALKING;
 	}
 	rotate_to_0();
@@ -1243,6 +1349,7 @@ void jumping(void)           /* Plr_Jumping */
 	coll_sine(player.angle + 0x40, in_water() ? 0x490 : 0x900, &cosine, &sine);
 	player.speed_x += cosine;
 	player.speed_y += sine;
+	PLAYER_SOUND(0x85);
 	set_ani_script(ANI_JUMP);
 	hbox_roll();
 	set_in_air();
@@ -1263,6 +1370,254 @@ void leave_ground(void)      /* Plr_LeaveGround */
 }
 
 
+/* ---- what the objects do to him ---- */
+
+void hurt(void)              /* Plr_Hurt */
+{
+	set_ani_script(ANI_HURT);
+	player.action = 5;
+	player.speed_x = player.spr_flags & 0x80 ? 0x200 : -0x200;
+	player.speed_y = in_water() ? 0x300 : 0x600;
+	hbox_unroll();
+	player.ctrl_lock_tmr = 0x3C;
+	leave_ground();
+}
+
+void spring_jump(void)       /* Plr_SpringJump */
+{
+	set_ani_script(ANI_SPRING);
+	hbox_unroll();
+	set_in_air();
+	player.state = ST_FLOATING;
+	floating();
+}
+
+/* Plr_CScrewYPos: his height round the corkscrew by how far he is along it, 240 pixels a turn */
+static uint16_t along;
+static void cscrew_height(void)
+{
+	int16_t cosine, d = player.x - (int16_t)(uint16_t)player.lvl_data;
+
+	player.y = (int16_t)(player.lvl_data >> 16);
+	if (d < 0)
+		d = -d;
+	while (d >= 0xF0)
+		d -= 0xF0;
+	along = d;
+	if (d < 0x10 || d >= 0xE0)
+		return;
+	coll_sine((uint8_t)((uint16_t)((uint8_t)(d - 0x10) * (uint16_t)0x9D) >> 8), 0x100, &cosine, &player.speed_y);
+	player.y += (uint8_t)((uint16_t)player.speed_y * 0x30 >> 8);
+}
+
+/* CorkSprRight, CorkSprLeft: a frame each 16 pixels */
+static const uint8_t cork_frames[2][16] = {
+	{ 0x59, 0x5A, 0x5B, 0x5B, 0x5C, 0x5D, 0x5E, 0x5E, 0x5F, 0x5F, 0x60, 0x61, 0x62, 0x63, 0x64, 0x64 },
+	{ 0x5F, 0x5F, 0x60, 0x61, 0x62, 0x63, 0x64, 0x64, 0x59, 0x59, 0x5A, 0x5B, 0x5C, 0x5C, 0x5D, 0x5E }
+};
+
+/* Plr_CScrewRLoop, Plr_CScrewLLoop (left 1): he slows down, and under 7 pixels a step, or jumping, he leaves it */
+static void cscrew_loop(uint8_t left)
+{
+	const uint8_t ahead = left ? PAD_LEFT : PAD_RIGHT, back = left ? PAD_RIGHT : PAD_LEFT;
+	int16_t slow = 0, y;
+	uint16_t sprite;
+
+	cscrew_height();
+	if (player.flags & 4)
+		slow = 0x10;
+	else if (!(pad_hold & ahead))
+	{
+		slow = 0x20;
+		if (pad_hold & back)
+		{
+			set_ani_script(ANI_SKID);
+			player.speed_y = 0;
+			player.coll_plane = 1;
+			player.state = ST_LEAVE_GROUND;
+		}
+	}
+	player.speed_x += left ? slow : -slow;
+	if (pad_press & PAD_DOWN)
+		hbox_roll();
+	if (pad_press & (PAD_A | PAD_B))
+	{
+		player.coll_plane = 1;
+		player.state = ST_JUMPING;
+	}
+	player.y += player.radius_y;
+	y = player.speed_y;
+	player.speed_y = 0;
+	add_speed_xy();                         /* Obj_AddSpeedX */
+	player.speed_y = y;
+	if (player.flags & 4)
+		sprite = angled_sprite();
+	else
+	{
+		sprite = cork_frames[left][along >> 4];
+		if (left)
+			sprite |= 0xC000;
+	}
+	main_act_spr(sprite);
+	if (left ? player.speed_x > -0x700 : player.speed_x < 0x700)
+	{
+		player.speed_y = 0;
+		player.coll_plane = 1;
+		if (!death_mode && player.state != ST_JUMPING)
+			player.state = ST_LEAVE_GROUND;
+	}
+}
+
+static void cscrew_start(uint8_t left)      /* Plr_CScrewRight, Plr_CScrewLeft */
+{
+	default_ani();
+	player.speed_y = 0;
+	player.angle = 0;
+	player.state = left ? ST_CSCREW_L_LOOP : ST_CSCREW_R_LOOP;
+	cscrew_loop(left);
+}
+
+#if defined(__SDCC) && !defined(SPA)
+/* ---- the ramps and pipes (PathMove_...): he goes from point to point of the act's paths; the way he goes them, param's 80h: back */
+#include "acts.h"
+#define SLOT2_BANK (*(volatile uint8_t *)0xFFFF)
+
+static int16_t path_x, path_y;          /* to the next point */
+
+/* GetPathData and CalcAngle: 0 at the path's end */
+static uint8_t path_aim(void)
+{
+	const int16_t *at = (const int16_t *)(uint16_t)player.lvl_data;
+	SLOT2_BANK = act_bank;
+	if (player.param & 0x80)
+		at -= 2;
+	if (!at[0])
+		return 0;
+	path_x = at[0] - player.x;
+	path_y = at[1] - player.y;
+	player.angle = coll_atan(path_x, path_y);
+	return 1;
+}
+
+/* PathMove_NextPt: he is at the point, and looks at the next one */
+static uint8_t path_next(void)
+{
+	player.x += path_x;
+	player.y += path_y;
+	player.lvl_data += player.param & 0x80 ? -4L : 4L;
+	return path_aim();
+}
+
+/* PathMove_Walk, PathMove_Roll: 0 at the path's end */
+static uint8_t path_go(void)
+{
+	const uint8_t rolls = player.param & 1;
+	uint16_t near = 0xFFFF, reach = (uint16_t)(((uint32_t)(uint16_t)player.gnd_speed * (uint16_t)player.gnd_speed) >> 16);
+	int16_t push;
+
+	path_aim();
+	if ((uint16_t)(path_x + 63) < 127 && (uint16_t)(path_y + 63) < 127)
+		near = (uint16_t)(path_x * path_x) + (uint16_t)(path_y * path_y);
+	push = reach;                       /* (spa's: with no pad, what the comparison left there) */
+	if (near <= reach)
+	{
+		if (!path_next())
+			return 0;
+		push = path_y;
+	}
+	if (!rolls)
+	{
+		player.gnd_speed += 0x10;
+		if (player.gnd_speed > 0xE00)
+			player.gnd_speed = 0xE00;
+	}
+	else
+	{
+		for (;;)
+		{
+			if (pad_hold & PAD_RIGHT)
+				push = player.param & 0x80 ? -0x20 : 0x20;
+			if (pad_hold & PAD_LEFT)
+				push = player.param & 0x80 ? 0x20 : -0x20;
+			player.gnd_speed += player.param & 0x80 ? push - 0x30 : push + 0x30;
+			if (player.gnd_speed >= 0)
+				break;
+			player.gnd_speed = -player.gnd_speed;       /* PathMove_RevDir */
+			player.param ^= 0x80;
+			if (!path_aim())
+				return 0;
+			push = path_y;
+		}
+		if (player.gnd_speed > 0xF00)
+			player.gnd_speed = 0xF00;
+	}
+	coll_sine(player.angle, player.gnd_speed, &player.speed_x, &player.speed_y);
+	add_speed_xy();
+	player.ani_speed = player.gnd_speed >= 0x7F0 ? 0x800 : player.gnd_speed + 0x10;
+	if (!rolls)
+		player.ani_speed >>= 2;
+	return 1;
+}
+
+static void path_moving(void)           /* Plr_PathMoving */
+{
+	const uint8_t goes = path_go();
+	if (player.invinc_tmr < 2)          /* SetInvulTimeMin */
+		player.invinc_tmr = 2;
+	if (!goes)
+	{
+		player.ani_speed = 0x100;
+		if (!(player.param & 1))
+			player.angle = 0;
+	}
+	main_action();
+	if (goes)
+		return;
+	if (player.param & 1)
+		hbox_roll();
+	else
+		hbox_unroll();
+	player.ani_script |= 0xFFFF;
+	player.state = ST_LEAVE_GROUND;
+}
+
+static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, PathMove_InitRl */
+{
+	path_aim();
+	if (player.param & 1)
+	{
+		player.gnd_speed = magnitude(player.speed_x);
+		if (magnitude(player.speed_y) > player.gnd_speed)
+			player.gnd_speed = magnitude(player.speed_y);
+		PLAYER_SOUND(0xA3);
+		set_ani_script(ANI_JUMP);       /* (spa's PlrAni_PipeRoll, the same frames, is out of the converted scripts) */
+	}
+	else
+	{
+		player.x += path_x;
+		player.y += path_y;
+		player.gnd_speed = magnitude(player.gnd_speed);
+		set_ani_script(for_chr(ANI_WALK_UP, ANI_WALK_UP_TAILS));
+	}
+	player.state = ST_PATH_MOVING;
+	path_moving();
+}
+
+/* o14_MoveChk (flags 1: a pipe), o14_MoveChkRun: he has to go that way (0 right, 1 up, 2 left, 3 down: CompareMoveDir), and
+   for a ramp to run on the ground */
+uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked
+{
+	if (death_mode || way != (way & 1 ? (player.speed_y < 0 ? 3 : 1) : (player.speed_x < 0 ? 2 : 0)))
+		return 0;
+	if (!(flags & 1) && ((player.flags & 2) || (uint16_t)magnitude(player.gnd_speed) < 0x500))
+		return 0;
+	player.state = ST_PATH;
+	player.param = flags;
+	player.lvl_data = points;
+	return 1;
+}
+#endif
+
 void walk_state(void)        /* Plr_WalkState */
 {
 	slope_speed(0x30);
@@ -1273,7 +1628,7 @@ void walk_state(void)        /* Plr_WalkState */
 	check_roll();
 	calc_xy_speed();
 	ground_coll();
-	player.stand_obj = 0;                   /* Plr_ChkStandObj: no objects */
+	chk_stand_obj();
 	if (check_stop())
 		player.state = ST_STOP;
 	check_no_ground();
@@ -1290,7 +1645,97 @@ void walking(void)           /* Plr_Walking */
 	walk_state();
 }
 
+/* Death_FallState: he falls past the level; once he is under the screen, the wait (Death_ChkBelow; main.c takes the
+   life and starts the act again) */
+void death_fall(void)
+{
+	player.speed_y -= 0x80;
+	if (player.speed_y < -0xF00)
+		player.speed_y = -0xF00;
+	add_speed_xy();
+	main_action();
+	if ((int16_t)(cam.pos_y + 0x97 - player.y) >= 0xB8)
+		player.state = ST_DEATH_WAIT;
+}
+
+void death(void)             /* Death_Normal: up he goes */
+{
+	set_in_air();
+	set_ani_script(ANI_DYING);
+	player.speed_x = 0;
+	player.speed_y = in_water() ? 0x400 : 0x800;
+	player.spr_flags = 0x18;
+	player.state = ST_DEATH_FALL;
+	death_fall();
+}
+
 /* A step: the game object's SavePlrPos, then the player's state */
+void player_kill(void) __banked
+{
+	player_die();
+}
+
+void player_hurt(void) __banked
+{
+	player.state = ST_HURT;
+	if (player.invinc_tmr < 0x96)           /* SetInvulTimeMin */
+		player.invinc_tmr = 0x96;
+}
+
+/* DoSpring: SpringPtrTbl's directions: 0 to the right, 1 up and right, 2 up, 3 up and left, 4 to the left, 6 down */
+uint8_t player_spring(uint8_t dir, uint8_t red) __banked
+{
+	const int16_t speed = red ? 0xF00 : 0xD00, slanted = red ? 0xA9B : 0x931;
+
+	switch (dir)
+	{
+	case 0:
+	case 4:
+		if (player.flags & 2)
+			return 0;
+		player.spr_flags = dir ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
+		player.angle = 0;
+		player.ctrl_lock_tmr = 7;
+		player.state = player.flags & 4 ? ST_ROLLING : ST_WALKING;
+		player.gnd_speed = player.flags & 4 ? 0xF00 : 0xD00;
+		return 1;
+	case 2:
+		if (!(player.flags & 2) || player.speed_y >= 0)
+			return 0;
+		player.speed_y = speed;
+		break;
+	case 6:
+		if (player.speed_y < 0)
+			return 0;
+		player.speed_y = -speed;
+		break;
+	default:
+		player.spr_flags = dir == 3 ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
+		player.speed_x = dir == 3 ? -slanted : slanted;
+		player.speed_y = slanted;
+		break;
+	}
+	player.state = ST_SPRING_JUMP;
+	return 1;
+}
+
+void player_corkscrew(int16_t x, int16_t y) __banked
+{
+	if (death_mode || (player.flags & 2) || (uint16_t)magnitude(player.speed_x) < 0x700)
+		return;
+	player.state = player.speed_x < 0 ? ST_CSCREW_LEFT : ST_CSCREW_RIGHT;
+	player.lvl_data = (uint16_t)x | (uint32_t)(uint16_t)y << 16;
+	player.coll_plane = 0;
+}
+
+void player_corkscrew_end(void) __banked
+{
+	if (death_mode)
+		return;
+	player.state = player.flags & 4 ? ST_ROLLING : ST_WALKING;
+	player.gnd_speed = magnitude(player.speed_x);
+}
+
 void player_step(void) __banked
 {
 	anim_draw_count = 0;                    /* the sprite list is made again each step */
@@ -1346,6 +1791,42 @@ void player_step(void) __banked
 	case (uint16_t)ST_ROLL_STATE:
 		roll_state();
 		break;
+	case (uint16_t)ST_HURT:
+		hurt();
+		break;
+	case (uint16_t)ST_SPRING_JUMP:
+		spring_jump();
+		break;
+	case (uint16_t)ST_CSCREW_RIGHT:
+		cscrew_start(0);
+		break;
+	case (uint16_t)ST_CSCREW_R_LOOP:
+		cscrew_loop(0);
+		break;
+	case (uint16_t)ST_CSCREW_LEFT:
+		cscrew_start(1);
+		break;
+	case (uint16_t)ST_CSCREW_L_LOOP:
+		cscrew_loop(1);
+		break;
+#if defined(__SDCC) && !defined(SPA)
+	case (uint16_t)ST_PATH:
+		path_start();
+		break;
+	case (uint16_t)ST_PATH_MOVING:
+		path_moving();
+		break;
+#endif
+	case (uint16_t)ST_DEATH:
+		death();
+		break;
+	case (uint16_t)ST_DEATH_FALL:
+		death_fall();
+		break;
+	case (uint16_t)ST_DEATH_WAIT:
+		main_action();
+		break;
 	}
 	player_steps++;
 }
+#endif

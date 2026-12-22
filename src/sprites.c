@@ -15,17 +15,33 @@
    SAT has turned to it (turning).
 
    The step (sprites_prepare, in the display) works out the SAT and what to send; the step's VBLANK writes the SAT
-   (sprites_flush). player_frames is in PLAYER_DATA_BANK, each frame's tiles in a bank of the ones after it. The Pocket's screen point (x, y) is the Game Gear's display point (48 + x, 24 + y - 4): the same
+   (sprites_flush). The SAT is the HUD's sprites, the player's, then the objects' in the order they are drawn.
+
+   The objects' frames (tools/convert_objects.py) share the sprite tiles 0 to 127 (VRAM's 256 to 383), in units of 4: a
+   frame drawn that is in none is given units no frame of the last steps holds, and its tiles go in the middle
+   VBLANKs after the player's (send_objects), before the level's.
+
+   player_frames is in PLAYER_DATA_BANK, each frame's tiles in a bank of the ones after it. The Pocket's screen point (x, y) is the Game Gear's display point (48 + x, 24 + y - 4): the same
    X, and the middle 144 of the Pocket's 152 lines (main.c's GG_CAMERA_Y). */
 #define TARGET_GG
 #include "SMSlib.h"
+#include <string.h>
 #include "sprites.h"
+#include "level.h"
 #include "anim.h"
 #include "player_sprites.h"
+#ifndef SPA
+#include "object_sprites.h"
+#include "tails_sprites.h"
+#define FRAMES_BANK (cur_player_chr ? TAILS_DATA_BANK : PLAYER_DATA_BANK)      /* (player_frames is at the same place in both) */
+#else
+#define FRAMES_BANK PLAYER_DATA_BANK
+#endif
 
 #define BUFFER_TILES 16
 #define BUFFER_FIRST 128            /* the sprite tile of the first buffer's first tile (VRAM's 384) */
 #define NO_FRAME 0xFFFF
+#define ISR_TILES 20                /* the player's and the objects' tiles a middle VBLANK sends at most */
 #define SAT_END 0xD0                /* a Y that ends the SAT (the 192-line mode's) */
 
 __sfr __at 0xBF vdp_control;
@@ -34,11 +50,16 @@ static unsigned int shown_frame = NO_FRAME;     /* player_frames' entry in the b
 static unsigned char shown_buffer;              /* 0 or 1 */
 static volatile unsigned int send_frame = NO_FRAME;     /* the entry the middle VBLANK is to send to the other one */
 static volatile unsigned int sent_frame = NO_FRAME;     /* the entry it has sent there */
-static volatile unsigned char turning;          /* the SAT turns to the other buffer at the next step's VBLANK */
+static volatile unsigned char turning;          /* the SAT turns to the other buffer: 1 the step's, 2 the next flush's */
 
-static unsigned char sat_y[BUFFER_TILES + 1];   /* the SAT's Ys, SAT_END after the last */
-static unsigned char sat_xn[BUFFER_TILES * 2];  /* its X and tile pairs */
+#define SPRITES 64
+static unsigned char sat_y[SPRITES + 1];        /* the SAT's Ys, SAT_END after the last */
+unsigned char sat_xn[SPRITES * 2];       /* its X and tile pairs */
 static unsigned char sat_count;
+#ifndef SPA
+static unsigned char flush_y[SPRITES + 1], flush_xn[SPRITES * 2], flush_count;     /* the next flush's SAT */
+#endif
+unsigned char isr_tiles;                        /* the tiles the middle VBLANK has sent, for the level's */
 
 /* Sends count tiles from src (the mapped bank) to VRAM from the address the VDP was given: 32 OUTIs a tile, 16
    cycles a byte, in VBLANK only (HL src, E count, not 0) */
@@ -100,19 +121,283 @@ static void send_bytes(const unsigned char *src, unsigned int count) __naked
 	__endasm;
 }
 
-/* The step's frame: the buffer a sent frame is in becomes the shown one, the step's frame is asked of the middle
-   VBLANK when it is not the shown one, and the SAT is the shown frame's pieces at the step's place; a piece wholly
-   off the Game Gear's screen is left out */
+static unsigned char place_x, place_y, place_tile;      /* place_pieces' */
+static unsigned char *place_xn, *place_ys;
+
+/* The SAT's next sprites: count pieces (E, not 0) from piece (HL), each at place_x, place_y and its own place, the
+   tiles from place_tile on. Every caller's point keeps a frame's X in the display's 256 (a piece past the Game Gear's
+   160 is not seen); a Y that would end the SAT (D0h, under the screen) goes further down. ~125 cycles a piece */
+static void place_pieces(const signed char *piece, unsigned int count) __naked
+{
+	(void)piece;
+	(void)count;
+	__asm
+		ld	b, e
+		ld	a, (_place_tile)
+		ld	c, a
+		ld	de, (_place_xn)
+		push	hl
+		exx
+		pop	hl
+		inc	hl
+		ld	de, (_place_ys)
+		exx
+	00120$:
+		ld	a, (_place_x)
+		add	a, (hl)
+		inc	hl
+		inc	hl
+		ld	(de), a
+		inc	de
+		ld	a, c
+		ld	(de), a
+		inc	de
+		inc	c
+		exx
+		ld	a, (_place_y)
+		add	a, (hl)
+		inc	hl
+		inc	hl
+		cp	a, #0xD0
+		jr	Z, 00121$
+	00122$:
+		ld	(de), a
+		inc	de
+		exx
+		djnz	00120$
+		ret
+	00121$:
+		ld	a, #0xE0
+		jr	00122$
+	__endasm;
+}
+
+/* The pieces at piece (its bank mapped), count of them, at the display's (x, y), the tiles from tile on */
+static void add_pieces(const signed char *piece, unsigned char count, int x, int y, unsigned char tile)
+{
+	if (!count || count > (unsigned char)(SPRITES - sat_count))
+		return;
+	place_x = (unsigned char)x;
+	place_y = (unsigned char)(y - 1);           /* the VDP draws a sprite a line under its Y */
+	place_tile = tile;
+	place_ys = sat_y + sat_count;
+	place_xn = sat_xn + sat_count * 2;
+	place_pieces(piece, count);
+	sat_count += count;
+}
+
+#ifndef SPA
+static const unsigned char hud_places[HUD_SPRITES * 2] = {     /* spa's points (hud.c), each tile 7 up and left of it */
+	0x0F - 7, 0x0F - 7, 0x17 - 7, 0x0F - 7, 0x1F - 7, 0x0F - 7, 0x27 - 7, 0x0F - 7,
+	0x0F - 7, 0x1F - 7, 0x17 - 7, 0x1F - 7, 0x1F - 7, 0x1F - 7, 0x27 - 7, 0x1F - 7,
+	0x0F - 7, 0x94 - 7, 0x1B - 7, 0x94 - 7
+};
+
+#define UNSEEN 3                                /* the steps since a frame's last one until neither the screen nor the step to be
+                                                   shown has it */
+#define UNITS 32                                /* the objects' tiles, 4 a unit */
+#define HELD 24                                 /* the frames in VRAM at once */
+#define FREE 0xFF
+static unsigned char unit_held[UNITS];          /* a unit -> the frame it is of (held_...'s place), or FREE */
+static unsigned int held_frame[HELD];           /* the frame, NO_FRAME when none */
+static unsigned char held_tile[HELD];           /* its first sprite tile */
+static unsigned char held_step[HELD];           /* the last step it was drawn in */
+static volatile unsigned char held_ready[HELD]; /* its tiles are in VRAM */
+static unsigned char held_bank[HELD], held_count[HELD];     /* its pieces: their bank, how many, where */
+static const signed char *held_pieces[HELD];
+static unsigned char frame_place[OBJECT_FRAMES * 4];     /* a frame -> its place, SPRITE_NONE when it has none */
+static unsigned char hold_wait;                 /* the steps until another is looked for, after no room was found */
+static unsigned char hold_tried;                /* a frame was given a place in this step, or there was no room */
+static unsigned char held_next;                 /* where the search for a free place starts */
+static unsigned char draw_step;                 /* counts the steps */
+/* the frames whose tiles are to be sent, in turn */
+#define SENDS 16                                /* a power of 2 */
+static unsigned char send_held[SENDS];
+static volatile unsigned char send_head, send_end;
+static unsigned char send_done;                 /* the tiles of the first one already sent */
+
+void hud_start(void)
+{
+	unsigned char i;
+	unsigned int at;
+	shown_frame = send_frame = sent_frame = NO_FRAME;       /* (a screen of pictures.c may have been over them) */
+	turning = 0;
+	SMS_mapROMBank(OBJECT_DATA_BANK);
+	SMS_loadTiles(hud_tiles, HUD_FIRST_TILE + 256, HUD_TILES * 32);
+	HUD_TILE(HUD_TIME) = HUD_TILE(HUD_TIME + 2) = HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(0);
+	HUD_TILE(HUD_TIME + 1) = HUD_COLON_TILE;
+	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE;
+	HUD_TILE(HUD_LIVES) = HUD_LIFE_TILE;
+	for (i = 0; i < HUD_SPRITES; i++)
+	{
+		sat_xn[i * 2] = 48 + hud_places[i * 2];
+		sat_y[i] = 24 - 4 - 1 + hud_places[i * 2 + 1];
+	}
+	for (i = 0; i < UNITS; i++)
+		unit_held[i] = FREE;
+	for (i = 0; i < HELD; i++)
+	{
+		held_frame[i] = NO_FRAME;
+		held_count[i] = 0;
+	}
+	for (at = 0; at < OBJECT_FRAMES * 4; at++)
+		frame_place[at] = SPRITE_NONE;
+	send_head = send_end = send_done = 0;
+}
+
+/* A place for the frame, of count tiles: units in a row that no frame of this step or the last one holds; its tiles are
+   queued. SPRITE_NONE when there is no room (the frame is asked again next step) */
+static unsigned char hold(unsigned int frame)
+{
+	const ObjectFrame *entry = object_frames + frame;
+	const unsigned char count = entry->count;
+	const unsigned char units = (unsigned char)(count + 3) >> 2;
+	unsigned char place, first, run = 0, k, owner;
+
+	if ((unsigned char)(send_end - send_head) >= SENDS)
+		return SPRITE_NONE;
+	for (k = HELD, place = held_next; k; k--)
+	{
+		if (++place >= HELD)
+			place = 0;
+		if (held_frame[place] == NO_FRAME
+		    || held_ready[place] && (unsigned char)(draw_step - held_step[place]) >= UNSEEN)
+			break;
+	}
+	if (!k)
+		return SPRITE_NONE;
+	for (k = 0; k < UNITS; k++)
+	{
+		owner = unit_held[k];
+		if (owner == FREE || owner == place
+		    || held_ready[owner] && (unsigned char)(draw_step - held_step[owner]) >= UNSEEN)
+		{
+			if (++run == units)
+				break;
+		}
+		else
+			run = 0;
+	}
+	if (run != units)
+		return SPRITE_NONE;
+	first = k + 1 - units;
+	held_next = place;
+	if (held_frame[place] != NO_FRAME)
+		frame_place[held_frame[place]] = SPRITE_NONE;
+	if (held_count[place])                      /* the units it still has of its old frame */
+	{
+		k = held_tile[place] >> 2;
+		for (owner = (unsigned char)(held_count[place] + 3) >> 2; owner; owner--, k++)
+			if (unit_held[k] == place)
+				unit_held[k] = FREE;
+	}
+	for (k = first; run; run--, k++)
+	{
+		owner = unit_held[k];
+		if (owner != FREE && held_frame[owner] != NO_FRAME)
+		{
+			frame_place[held_frame[owner]] = SPRITE_NONE;
+			held_frame[owner] = NO_FRAME;
+		}
+		unit_held[k] = place;
+	}
+	held_frame[place] = frame;
+	frame_place[frame] = place;
+	held_bank[place] = entry->bank;
+	held_count[place] = count;
+	held_pieces[place] = (const signed char *)entry->tiles + count * 32;
+	held_tile[place] = first << 2;
+	held_ready[place] = 0;
+	held_step[place] = draw_step;
+	send_held[send_end & (SENDS - 1)] = place;
+	send_end++;
+	return place;
+}
+
+/* (a new frame a step: a place is looked for in ~5,000 cycles) */
+void sprites_draw(unsigned int frame, int x, int y, unsigned char *held)
+{
+	unsigned char place = frame_place[frame], last;
+
+	if (place == SPRITE_NONE && !hold_tried)
+	{
+		hold_tried = 1;
+		SMS_mapROMBank(OBJECT_DATA_BANK);
+		place = hold(frame);
+		if (place == SPRITE_NONE)
+			hold_wait = 4;
+	}
+	if (place != SPRITE_NONE)
+	{
+		held_step[place] = draw_step;
+		if (held_ready[place])
+			*held = place;
+		else
+			place = SPRITE_NONE;
+	}
+	if (place == SPRITE_NONE)                   /* not in VRAM yet: the last one, while it is still there */
+	{
+		last = *held;
+		if (last >= HELD || held_frame[last] == NO_FRAME || !held_ready[last]
+		    || (unsigned char)(draw_step - held_step[last]) >= 2)
+		{
+			*held = SPRITE_NONE;
+			return;
+		}
+		place = last;
+		held_step[place] = draw_step;
+	}
+	SMS_mapROMBank(held_bank[place]);
+	add_pieces(held_pieces[place], held_count[place], 48 + x, 24 - 4 + y, held_tile[place]);
+}
+
+/* In the middle VBLANK: the queued frames' tiles, room at most */
+static void send_objects(unsigned char room)
+{
+	unsigned char place, count;
+	unsigned int address;
+	const ObjectFrame *entry;
+	const unsigned char *tiles;
+
+	while (room && send_head != send_end)
+	{
+		place = send_held[send_head & (SENDS - 1)];
+		SMS_mapROMBank(OBJECT_DATA_BANK);
+		entry = object_frames + held_frame[place];
+		count = entry->count - send_done;
+		if (count > room)
+			count = room;
+		tiles = entry->tiles + send_done * 32;
+		address = (256 + held_tile[place] + send_done) * 32;
+		if ((unsigned char)(count + send_done) == entry->count)
+		{
+			held_ready[place] = 1;              /* (the SAT with it goes after this VBLANK) */
+			send_head++;
+			send_done = 0;
+		}
+		else
+			send_done += count;
+		SMS_mapROMBank(entry->bank);
+		vdp_control = (unsigned char)address;
+		vdp_control = (unsigned char)(address >> 8) | 0x40;
+		send_tiles(tiles, count);
+		room -= count;
+		isr_tiles += count;
+	}
+}
+#endif
+
+/* The step's sprites begin: the HUD's; then the player's: the buffer a sent frame is in becomes the shown one, the
+   step's frame is asked of the middle VBLANK when it is not the shown one, and the SAT is the shown frame's pieces at
+   the step's place */
 void sprites_prepare(void)
 {
 	const AnimDraw *draw = &anim_draws[0];
 	PlayerFrame frame;
-	const signed char *piece;
 	unsigned int wanted = anim_draw_count ? draw->fid * 4 + (draw->flip >> 6) : NO_FRAME;
-	unsigned char k;
 	int x, y;
 
-	__critical
+	INTERRUPTS_OFF();
 	{
 		if (sent_frame != NO_FRAME)
 		{
@@ -123,31 +408,52 @@ void sprites_prepare(void)
 		}
 		send_frame = wanted != shown_frame ? wanted : NO_FRAME;
 	}
+	INTERRUPTS_ON();
 	sat_count = 0;
+#ifndef SPA
+	draw_step++;
+	hold_tried = hold_wait != 0;
+	if (hold_wait)
+		hold_wait--;
+	sat_count = HUD_SPRITES;
+#endif
 	if (wanted != NO_FRAME && shown_frame != NO_FRAME)
 	{
-		SMS_saveROMBank();
-		SMS_mapROMBank(PLAYER_DATA_BANK);
-		frame = player_frames[shown_frame];
-		SMS_mapROMBank(frame.bank);
-		piece = (const signed char *)frame.tiles + frame.count * 32;
-		for (k = 0; k < frame.count; k++, piece += 2)
+		x = 48 + draw->x;
+		y = 24 - 4 + draw->y;
+		if (x >= 40 && x < 216 && y >= -16 && y < 224)     /* (a frame is within 40 pixels of its point) */
 		{
-			x = 48 + draw->x + piece[0];
-			y = 24 - 4 + draw->y + piece[1];
-			if (x < 0 || x > 255 || y < 24 - 8 || y >= 24 + 144)
-				continue;
-			sat_y[sat_count] = (unsigned char)(y - 1);      /* the VDP draws a sprite a line under its Y */
-			sat_xn[sat_count * 2] = (unsigned char)x;
-			sat_xn[sat_count * 2 + 1] = BUFFER_FIRST + shown_buffer * BUFFER_TILES + k;
-			sat_count++;
+			SMS_saveROMBank();
+			SMS_mapROMBank(FRAMES_BANK);
+			frame = player_frames[shown_frame];
+			SMS_mapROMBank(frame.bank);
+			add_pieces((const signed char *)frame.tiles + frame.count * 32, frame.count, x, y,
+			           BUFFER_FIRST + (shown_buffer ? BUFFER_TILES : 0));
+			SMS_restoreROMBank();
 		}
-		SMS_restoreROMBank();
 	}
+}
+
+void sprites_end(void)
+{
 	sat_y[sat_count] = SAT_END;
 }
 
-/* In the step's VBLANK, after the level's flush: the SAT (its Ys at 3F00h, its X and tile pairs at 3F80h) */
+#ifndef SPA
+void sprites_commit(void)
+{
+	memcpy(flush_y, sat_y, sat_count + 1);
+	memcpy(flush_xn, sat_xn, sat_count * 2);
+	flush_count = sat_count;
+	if (turning)
+		turning = 2;
+}
+#define sat_y flush_y
+#define sat_xn flush_xn
+#define sat_count flush_count
+#endif
+
+/* In a step's VBLANK, after the level's flush: the SAT (its Ys at 3F00h, its X and tile pairs at 3F80h) */
 void sprites_flush(void)
 {
 	vdp_control = 0x00;
@@ -159,8 +465,16 @@ void sprites_flush(void)
 		vdp_control = 0x3F | 0x40;
 		send_bytes(sat_xn, sat_count * 2);
 	}
+#ifdef SPA
 	turning = 0;
+#else
+	if (turning == 2)
+		turning = 0;
+#endif
 }
+#undef sat_y
+#undef sat_xn
+#undef sat_count
 
 /* In the middle VBLANK (the frame interrupt, before the level's tiles): the asked frame's tiles to the buffer the
    SAT does not show, unless the SAT has yet to turn from it. The step's mapped bank is kept. */
@@ -169,11 +483,12 @@ void sprites_flush_isr(void)
 	PlayerFrame frame;
 	unsigned int address;
 
+	isr_tiles = 0;
 	if (send_frame == NO_FRAME || turning)
-		return;
+		goto objects;
 	address = (BUFFER_FIRST + 256 + (shown_buffer ^ 1) * BUFFER_TILES) * 32;
 	SMS_saveROMBank();
-	SMS_mapROMBank(PLAYER_DATA_BANK);
+	SMS_mapROMBank(FRAMES_BANK);
 	frame = player_frames[send_frame];
 	if (frame.count)
 	{
@@ -185,4 +500,15 @@ void sprites_flush_isr(void)
 	SMS_restoreROMBank();
 	sent_frame = send_frame;
 	send_frame = NO_FRAME;
+	isr_tiles = frame.count;
+objects:
+#ifndef SPA
+	if (send_head != send_end)
+	{
+		SMS_saveROMBank();
+		send_objects(ISR_TILES - isr_tiles);
+		SMS_restoreROMBank();
+	}
+#endif
+	;
 }
