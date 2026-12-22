@@ -7,6 +7,7 @@
 
 extern uint8_t act_cleared;         /* 1: the goal was touched (the time stops, nothing hurts him), 2: his pose and the tally (tally.c) */
 
+extern uint8_t special_due;         /* DoSpecialStage: the big ring was touched */
 void objects_start(void) __banked;  /* an act's start: none is in play, none was destroyed */
 void objects_step(void) __banked;   /* after the player's step, between sprites_prepare() and sprites_end() */
 void objects_sparkle(int16_t x, int16_t y) __banked;    /* a taken ring's, at a point of the level (y bottom-up) */

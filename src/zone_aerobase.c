@@ -7,6 +7,7 @@
 #include "anim.h"
 #include "frames_aerobase.h"
 #include "object_68.h"
+#include "tally.h"
 #include "boss_code.h"
 
 enum
@@ -569,8 +570,8 @@ static void start(Object *o)
 	}
 }
 
-/* ---- the act's boss, Silver Sonic (boss_silver_sonic.c): all of it is sprites. After his fall comes the tally: how he gets up and flees
-   through the wall is not in the port ---- */
+/* ---- the act's boss, Silver Sonic (boss_silver_sonic.c): all of it is sprites. After his fall comes the tally; then he gets up and
+   flees through the wall, and the player runs after him ---- */
 
 #define PLACE_X 0x1110                          /* the trigger's */
 #define FLOOR 0x4A0
@@ -588,7 +589,8 @@ typedef struct
 enum
 {
 	TOUCH, DELAY, RISES, WAKES, READY, PAUSE, NEXT_MOVE, CHARGE, CHARGE_UP, FIRST_DASH, IN_AIR, LANDED, ROLL, CHARGE_DOWN, MOVE_END,
-	PREPARE, DASH, BRAKE, STOP, SKID, SKIDDED, BEATEN, STILL, OVER
+	PREPARE, DASH, BRAKE, STOP, SKID, SKIDDED, BEATEN, STILL, OVER,
+	FLEE, FLEE_BACK, FLEE_BRAKE, FLEE_TURN, FLEE_OUT, BURST, RUNS_AFTER, GONE
 };
 enum { M_CHARGE, M_DASH, M_CHARGED_JUMP, M_JUMP, M_TURN, M_SHOT_JUMP };     /* Boss4_MoveList */
 static const uint8_t moves[] = { M_CHARGE, M_CHARGE, M_DASH, M_CHARGED_JUMP,                    /* Boss4_Moves1, and 2 for ever */
@@ -597,7 +599,7 @@ static const uint8_t moves[] = { M_CHARGE, M_CHARGE, M_DASH, M_CHARGED_JUMP,    
 /* his animations: a step's frame, for how many steps of the game (0: for good), the step after it, its boxes; 80h, turned round */
 enum { NO_BOX, STOP_BOX, MOVE_BOX, SPIN_BOX };
 typedef struct { uint8_t frame, ticks, next, box; } AniStep;
-enum { A_APPEAR = 0, A_STAND = 3, A_CHARGE = 6, A_PREPARE = 10, A_BRAKE, A_SKID = 15, A_SLOW, A_BEATEN, A_KNEEL };
+enum { A_APPEAR = 0, A_STAND = 3, A_CHARGE = 6, A_PREPARE = 10, A_BRAKE, A_SKID = 15, A_SLOW, A_BEATEN, A_KNEEL, A_UP };
 #define F(name) (FRAME_SS##name - FRAME_SSAppear)
 static const AniStep ani_steps[] = {
 	{ F(Appear), 30, 1, NO_BOX }, { F(Rise), 4, 2, NO_BOX }, { F(Stand_0), 30, 3, NO_BOX },
@@ -605,11 +607,13 @@ static const AniStep ani_steps[] = {
 	{ F(Charge), 5, 7, MOVE_BOX }, { F(Spin_0), 1, 8, SPIN_BOX }, { F(Spin_1), 1, 9, SPIN_BOX }, { F(Spin_2), 1, 7, SPIN_BOX },
 	{ F(Prepare), 0, 10, MOVE_BOX },
 	{ F(Brake_0), 3, 12, MOVE_BOX }, { F(Brake_1), 3, 13, MOVE_BOX }, { F(Brake_0) | 0x80, 3, 14, MOVE_BOX }, { F(Prepare) | 0x80, 1, 10, MOVE_BOX },
-	{ F(Skid), 0, 15, MOVE_BOX }, { F(Charge), 5, 3, MOVE_BOX }, { F(Rise), 6, 18, NO_BOX }, { F(Kneel), 0, 18, NO_BOX }
+	{ F(Skid), 0, 15, MOVE_BOX }, { F(Charge), 5, 3, MOVE_BOX }, { F(Rise), 6, 18, NO_BOX }, { F(Kneel), 0, 18, NO_BOX }, { F(Up), 0, 19, NO_BOX }
 };
 static const Box bodies[] = { { -10, 0, 19, 35 }, { -13, 0, 19, 32 } },             /* STOP_BOX, MOVE_BOX; rolled up he has none */
                  blades[] = { { 3, 7, 9, 30 }, { -1, 8, 8, 26 }, { -14, 2, 27, 27 } },
                  shot_boxes[] = { { -4, -2, 5, 5 }, { -3, -3, 7, 7 }, { -2, -3, 5, 8 } };
+
+static const int8_t shake[] = { 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 1, 0, 1 };
 
 static void silver_animate(Object *o, uint8_t step)
 {
@@ -959,6 +963,107 @@ static uint8_t silver_move(Object *o)
 	return silver_hits(o);
 }
 
+/* Boss4_Flee to Boss4_End. 1 while he is to be seen */
+static uint8_t silver_flees(Object *o)
+{
+	Object *made;
+
+	switch (o->state)
+	{
+	case FLEE:
+		if (--o->timer)
+			break;
+		OBJECT_SOUND(0xA7);
+		o->flip = 0;
+		o->state = FLEE_OUT;
+		o->speed_x = 0x600;
+		if (o->x > PLACE_X)                     /* (HomeX) first the other way */
+		{
+			o->speed_x = -0x500;
+			o->timer = 14;
+			o->state = FLEE_BACK;
+			break;
+		}
+		o->flip = 0x80;
+		break;
+	case FLEE_BACK:
+		move_x(o);
+		if (--o->timer)
+			break;
+		silver_animate(o, A_BRAKE);
+		o->state = FLEE_BRAKE;
+		break;
+	case FLEE_BRAKE:
+	case FLEE_TURN:
+		move_x(o);
+		o->speed_x += 0x40;
+		if (o->state == FLEE_BRAKE)
+		{
+			if (o->ani < A_BRAKE + 3)
+				break;
+			silver_animate(o, A_UP);
+			o->flip = 0x80;
+			o->state = FLEE_TURN;
+		}
+		if (o->speed_x < 0)
+			break;
+		o->speed_x = 0x600;
+		o->state = FLEE_OUT;
+		break;
+	case FLEE_OUT:
+		move_x(o);
+		if (o->x < cam.pos_x + 0xA0 + 0x18)
+			break;
+		OBJECT_SOUND(0x8A);
+		o->timer = 90;
+		o->state = BURST;
+		/* fallthrough */
+	case BURST:                                 /* Boss4_FleeBurst, Boss4_FleeDbr; Boss4_EndWait */
+		if (o->timer > 82)
+		{
+			made = make(DEBRIS, o->x, o->y + 0x10);
+			if (made)
+			{
+				const uint8_t shape = object_random() & 7;
+				made->speed_x = -(int16_t)((object_random() | (object_random() & 7) << 8) + 0x200);
+				made->last_y = (object_random() | (object_random() & 7) << 8) + 0x600;
+				made->speed_y = made->last_y;
+				made->home = o->y;
+				made->b = shape < 2 ? 3 : shape < 6 ? 4 : 5;
+			}
+		}
+		if (o->timer > 66 && !(o->timer - 2 & 7))
+			boss_boom(o->x, o->y + 0x10);
+		level_shake = o->timer > 54 ? shake[90 - o->timer] : 0;
+		if (--o->timer)
+			return 0;
+		keep->right = keep->was_max_x;          /* BossFreeCamera, SetPlrRunRight */
+		player.ani_script |= 0xFFFF;
+		player.gnd_speed = 0;
+		o->timer = 120;
+		o->state = RUNS_AFTER;
+		return 0;
+	case RUNS_AFTER:                            /* Plr_ScnRunRight */
+		if (player.x < cam.pos_x + 0xB8)
+		{
+			player.gnd_speed += 0x20;
+			player.speed_x = player.gnd_speed;
+			player.x += player.gnd_speed >> 8;
+			player.signal = 0;                  /* (the screen's side does not stop him) */
+		}
+		if (--o->timer)
+			return 0;
+		act_cleared = 2;
+		tally_then = TALLY_END;
+		o->state = GONE;
+		/* fallthrough */
+	default:
+		level_patch_on = 0;
+		return 0;
+	}
+	return 1;
+}
+
 static void silver_sonic(Object *o)
 {
 	Object *made;
@@ -1046,6 +1151,18 @@ static void silver_sonic(Object *o)
 		break;
 	case OVER:
 		boss_act_over();
+		if (tally_then == TALLY_GONE)
+		{
+			player_hold(cur_player_chr ? ANI_STAND_TAILS : ANI_STAND);      /* SetPlrWait */
+			player.spr_flags &= 0x7F;
+			player.speed_x = 0;
+			silver_animate(o, A_UP);
+			silver.jet = 0;
+			o->timer = 30;
+			o->state = FLEE;
+			break;
+		}
+		tally_then = TALLY_THEN;
 		if (level_text_colours_on)              /* the tally's colours: his too, and no more from here */
 		{
 			level_text_colours[16 + 8] = level_text_colours[16 + 9] = 0;
@@ -1054,15 +1171,110 @@ static void silver_sonic(Object *o)
 		if (o->timer)
 			level_patch_on = 0;
 		break;
+	case FLEE:
+	case FLEE_BACK:
+	case FLEE_BRAKE:
+	case FLEE_TURN:
+	case FLEE_OUT:
+	case BURST:
+	case RUNS_AFTER:
+	case GONE:
+		if (!silver_flees(o))
+			return;
+		break;
 	}
 	silver_show(o);
 }
 
+static void step_one(Object *o)
+{
+	uint8_t type = o->type;
+
+	if (o->state == FRESH)
+	{
+		o->state = 0;
+		start(o);
+		type = o->type;
+	}
+	switch (type)
+	{
+	case MOVING_SPIKES:
+		moving_spikes(o);
+		break;
+	case PROP_PLATFORM:
+		if (!is_far(o))
+			prop_platform(o);
+		break;
+	case PLATFORM:
+	case PLATFORM_X:
+		platform(o);
+		break;
+	case SWINGING:
+	case SWINGING_X:
+		swinging(o);
+		break;
+	case BOOSTER:
+		if (o->state == 1 || !is_far(o))
+			booster(o);
+		break;
+	case FAN:
+		fan(o);
+		break;
+	case WIND:                              /* Obj73, Plr_FanPush */
+		if (in_area(o, -128, -128, 255, 255))
+		{
+			zone.in_wind = 1;
+			if (zone.wind == NO_WIND)
+				wind_start();
+		}
+		break;
+	case BOXES:
+		boxes(o);
+		break;
+	case TURRET:
+		turret(o);
+		break;
+	case RUN_PLATFORM:
+		run_platform(o);
+		break;
+	case PROPELLER:
+		propeller(o);
+		break;
+	case ROCKET:
+		rocket(o);
+		break;
+	case EXTENDING:
+		if (!is_far(o))
+			extending(o);
+		break;
+	case TURRET_SHOT:
+		turret_shot(o);
+		break;
+	case FLYING_BOX:
+		flying_box(o);
+		break;
+	case BOSS:
+		silver_sonic(o);
+		break;
+	case SILVER_SHOT:
+		silver_shot(o);
+		break;
+	case PANEL:
+		panel(o);
+		break;
+	case DEBRIS:
+		debris(o);
+		break;
+	case BOSS_BOOM:
+		boss_boom_step(o);
+		break;
+	}
+}
+
+#include "object_loop.h"
+
 void zone_aerobase(void) __banked
 {
-	Object *o;
-	uint8_t n, type;
-
 	zone.steps++;
 	if (++zone.cycle_1 == 0xA0)
 		zone.cycle_1 = 0;
@@ -1071,91 +1283,7 @@ void zone_aerobase(void) __banked
 	if (zone.prop_delay)
 		zone.prop_delay--;
 	zone.in_wind = 0;
-	for (o = objects, n = OBJECTS; n; n--, o++)
-	{
-		type = o->type;
-		if (type < BOSS || !IS_ZONE(type))
-			continue;
-		if (o->state == FRESH)
-		{
-			o->state = 0;
-			start(o);
-			type = o->type;
-		}
-		switch (type)
-		{
-		case MOVING_SPIKES:
-			moving_spikes(o);
-			break;
-		case PROP_PLATFORM:
-			if (!is_far(o))
-				prop_platform(o);
-			break;
-		case PLATFORM:
-		case PLATFORM_X:
-			platform(o);
-			break;
-		case SWINGING:
-		case SWINGING_X:
-			swinging(o);
-			break;
-		case BOOSTER:
-			if (o->state == 1 || !is_far(o))
-				booster(o);
-			break;
-		case FAN:
-			fan(o);
-			break;
-		case WIND:                              /* Obj73, Plr_FanPush */
-			if (in_area(o, -128, -128, 255, 255))
-			{
-				zone.in_wind = 1;
-				if (zone.wind == NO_WIND)
-					wind_start();
-			}
-			break;
-		case BOXES:
-			boxes(o);
-			break;
-		case TURRET:
-			turret(o);
-			break;
-		case RUN_PLATFORM:
-			run_platform(o);
-			break;
-		case PROPELLER:
-			propeller(o);
-			break;
-		case ROCKET:
-			rocket(o);
-			break;
-		case EXTENDING:
-			if (!is_far(o))
-				extending(o);
-			break;
-		case TURRET_SHOT:
-			turret_shot(o);
-			break;
-		case FLYING_BOX:
-			flying_box(o);
-			break;
-		case BOSS:
-			silver_sonic(o);
-			break;
-		case SILVER_SHOT:
-			silver_shot(o);
-			break;
-		case PANEL:
-			panel(o);
-			break;
-		case DEBRIS:
-			debris(o);
-			break;
-		case BOSS_BOOM:
-			boss_boom_step(o);
-			break;
-		}
-	}
+	step_all();
 	if (boss_on)
 		boss_rings();
 	if (zone.wind)

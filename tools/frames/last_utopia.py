@@ -14,7 +14,7 @@ def pair(name, first, second, palettes, *under):
 FRAMES = [
     *[pair(f"LURun_{k}", f"LUIntro_f{2 * k + 1}", f"LUIntro_f{2 * k}", (0x1D2, 0x1D3)) for k in range(4)],
 ]
-AS_IT_IS = ("LURun", "LULook", "LUHit", "LUEmerald")
+AS_IT_IS = ("LURun", "LULook", "LUHit", "LUEmerald", "LUSuper")
 ALL_TURNS = ("LUArm",)
 
 BOSS_ACT = "last_utopia"                        # its body is tools/convert_boss_last_utopia.py's
@@ -35,4 +35,8 @@ BOSS_FRAMES = [
     *[(f"LUEmerald_{k}", [("CSEmld_f0", palette)]) for k, palette in enumerate((0x1A6, 0x1A4, 0x1A2, 0x1A3))],
     *[pair(f"LULook_{k}", f"Boss6_f{42 + 2 * k}", f"Boss6_f{43 + 2 * k}", EGGMAN, *CRAFT) for k in range(3)],
     *[pair(f"LUHit_{k}", f"b7_f{21 + 2 * k}", f"b7_f{22 + 2 * k}", EGGMAN, *CRAFT) for k in range(2)],
+    ("LUSuper_0", [("SonicTurnSuper_f0", 0x112), ("SonicTurnSuper_f1", 0x110)]),     # PlrAni_TurnSup
+    *[(f"LUSuper_{k + 1}", [(f"Plr_f{2 * k + 1}", 0x112), (f"Plr_f{2 * k + 2}", 0x110)]) for k in range(2)],     # PlrAni_SupFly
 ]
+# Super Sonic's are Sonic's entries, for Tails too: src/zone_last_utopia.c's super_colours
+OWN_ENTRIES = {"LUSuper": {0xFFF: 10, 0x0DF: 11, 0x000: 12, 0x4AF: 13, 0x04F: 14, 0x080: 15}}

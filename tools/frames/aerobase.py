@@ -57,4 +57,6 @@ BOSS_FRAMES = [
     *[(f"SSShot_{k}", [(f"Boss4_f{24 - k}", 0x11D)]) for k in range(3)],         # across, slanted, upright
     ("SSPanel", [("Boss4_f25", 0x131)]),
     *[(f"SSDebris_{k}", [(f"Boss4_f{26 + k}", 0x131)]) for k in range(3)],
+    *[(f"SSDebris_{3 + k}", [(f"Boss4_f{26 + k}", 0x0C3)]) for k in range(3)],     # the wall's, as he flees through it
+    ("SSUp", silver("Boss4_f20", "Boss4_f19")),
 ]

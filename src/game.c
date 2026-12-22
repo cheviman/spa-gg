@@ -33,7 +33,6 @@ uint8_t option_tails;
 #endif
 static unsigned char tails_held;
 
-#define CONTINUES 2                     /* a new game's: spa's are won in the special stages, which the port has not yet */
 #define TIME_OUT 17999                  /* spa's 464Fh: 10 minutes less a step */
 
 extern uint8_t player_timer;
@@ -183,10 +182,16 @@ static void counters_start(void)
 void game_start(void)
 {
 	life_count = option_lives;
-	continue_count = CONTINUES;
+	continue_count = 0;                     /* (they are won in the special stages) */
 	memset(score_digits, 0, sizeof score_digits);
 	game_lamp_passed = 0;
 	counters_start();
+}
+
+void game_special(uint8_t won)
+{
+	if (won && continue_count < 9)
+		continue_count++;
 }
 
 void game_restart(void)
@@ -215,27 +220,87 @@ static uint8_t take_ring(uint16_t x, uint16_t y)
 	return 1;
 }
 
+static uint16_t rings_left, rings_top;          /* the first of the player's four corners, y down */
+
+/* rings_left, rings_top; last_x and last_y, each corner's column (or row) of 16 pixels twice, and 1 more when the other corner is in
+   the next one. 1 when they were these */
+static uint8_t same_cells(void) __naked
+{
+	__asm
+		ld	bc, #0              ; B: one of them is another
+		ld	hl, (_player + 18)  ; x
+		ld	de, #-7
+		add	hl, de
+		ld	(_rings_left), hl
+		ld	a, l
+		and	a, #0x0F
+		cp	a, #2               ; (14 pixels on)
+		ld	de, (_last_x)
+		call	00301$
+		ld	(_last_x), hl
+		ld	hl, (_act + 1)      ; the height
+		ld	h, l
+		ld	l, #0
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		ld	de, (_player + 22)  ; y
+		or	a, a
+		sbc	hl, de
+		ld	de, #-9
+		add	hl, de
+		ld	(_rings_top), hl
+		ld	a, l
+		and	a, #0x0F
+		cp	a, #4               ; (12 on)
+		ld	de, (_last_y)
+		call	00301$
+		ld	(_last_y), hl
+		ld	a, b
+		xor	a, #1
+		ret
+	00301$:
+		ccf
+		ld	a, #0
+		rla
+		ld	c, a
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		srl	h
+		rr	l
+		ld	a, l
+		and	a, #0xFE
+		or	a, c
+		ld	l, a
+		or	a, a
+		sbc	hl, de
+		add	hl, de
+		ret	Z
+		ld	b, #1
+		ret
+	__endasm;
+}
+
 /* SomePlrCollChk: the rings in the tiles at the player's four corners. The four cells are looked for only when one of
    them is not the last step's */
 static uint8_t take_rings(void)
 {
-	const uint16_t top = LEVEL_HEIGHT * 32 - 1 - 8 - player.y, bottom = top + 12;
-	const uint16_t left = player.x - 7, right = player.x + 7;
 	uint8_t taken;
-	const uint16_t cells_x = (left >> 4 << 1) + (((uint8_t)(left ^ right) & 0x10) != 0);
-	const uint16_t cells_y = (top >> 4 << 1) + (((uint8_t)(top ^ bottom) & 0x10) != 0);
-	if (!player.body_box || cells_x == last_x && cells_y == last_y)
+	if (!player.body_box || same_cells())
 		return 0;
-	last_x = cells_x;
-	last_y = cells_y;
-	taken = take_ring(right, top);
-	if (cells_x & 1)
-		taken += take_ring(left, top);
-	if (cells_y & 1)
+	taken = take_ring(rings_left + 14, rings_top);
+	if ((uint8_t)last_x & 1)
+		taken += take_ring(rings_left, rings_top);
+	if ((uint8_t)last_y & 1)
 	{
-		taken += take_ring(right, bottom);
-		if (cells_x & 1)
-			taken += take_ring(left, bottom);
+		taken += take_ring(rings_left + 14, rings_top + 12);
+		if ((uint8_t)last_x & 1)
+			taken += take_ring(rings_left, rings_top + 12);
 	}
 	if (taken)
 	{
@@ -273,6 +338,8 @@ void game_step(void)
 		level_turn_rings(player_timer);
 	}
 	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE + (player_timer >> 2 & 3);
+	if (!ring_count && !(player_timer & 15))                    /* ShowHUD_Rings: red in turns while there are none */
+		HUD_TILE(HUD_RINGS) = HUD_TILE(HUD_RINGS + 1) = HUD_TILE(HUD_RINGS + 2) = player_timer & 16 ? HUD_NO_RINGS_TILE : HUD_DIGIT(0);
 	if (death_mode || act_cleared || cur_level == 8 && !player.signal || player.signal == 2)     /* the time stops with him (Sky Chase: his plane comes; 2: act 6-2's scene) */
 		return;
 	if (level_time == TIME_OUT)

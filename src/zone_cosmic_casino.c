@@ -187,21 +187,10 @@ static const Box block_box = { -16, -16, 32, 40 }, elevator_box = { -9, -8, 18, 
 
 static void block_draw(Object *o)
 {
-	uint16_t head;
-
 	if (!where(o))
 		return;
 	show(o, FRAME_CCBlock);
 	solid(o, &block_box, 0x0F);
-	if (o->type == BLOCK_X || !player.stand_obj || stand_at != &o->x || death_mode)
-		return;
-	/* CheckBG2, which the port's player does not have: crushed when he goes up on it into a ceiling (a push of 1 is only its touch) */
-	head = player.y + player.radius_y + 1;
-	coll_side(player.x + player.radius_x, head, player.coll_plane, 8, 3);
-	if (coll_push >= -1)
-		coll_side(player.x - player.radius_x, head, player.coll_plane, 8, 3);
-	if (coll_push < -1)
-		player_kill();
 }
 
 /* Obj_PltfrmMain: up and down, or left and right, between two places (last_x, last_y), still a moment at each */

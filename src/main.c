@@ -32,9 +32,12 @@
 #ifndef SPA
 #include "sound.h"
 #endif
+#include "ending.h"
 #include "game.h"
 #include "objects.h"
 #include "pictures.h"
+#include "save.h"
+#include "special_stage.h"
 #include "tally.h"
 #endif
 
@@ -289,8 +292,43 @@ static void pause(void)
 #define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
 static unsigned char death_steps;
 
+#ifndef DIRECT
+static unsigned char demo;                      /* one plays: 1 or 2 (pictures.c) */
+static unsigned char demo_quit;                 /* it ended by a button: the title, without the logo */
+
+/* the opening until an act is chosen, or a demo starts; its card */
+static unsigned char opening(void)
+{
+	unsigned char act;
+	demo = pictures_opening(demo_quit);
+	act = demo ? (demo == 1 ? 0 : 4) : pictures_select();
+	demo_quit = 0;
+	pictures_card(act);
+	cur_player_chr = demo ? 0 : option_tails << 2;
+	return act;
+}
+#endif
+
+/* The special stage of the act's zone, after the big ring: its emerald and its continue. Its variables are over the acts' (tools/build.py's
+   over_acts), which are left as at the console's start: an act's load needs no more */
+static void special(void)
+{
+	const unsigned char who = cur_player_chr, stage = act_number >> 1;
+	unsigned char flags;
+	picture_shown = 1;
+	flags = special_stage(stage);
+	if (flags & SPECIAL_CLEARED)
+		save_emeralds |= 1 << stage;
+	game_special(flags & SPECIAL_CONTINUE);
+	special_result(flags, save_emeralds, who);
+	SMS_waitForVBlank();
+	picture_shown = 0;
+	special_end();
+	cur_player_chr = who;
+}
+
 /* What follows an act's end: after a death the act again, with a life less; with no lives left the continue screen (Game_Continue)
-   and the act from its start; after the signpost the next act, and after the ROM's last one, or with no continue taken, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
+   and the act from its start; after the signpost the next act, and after the last one its ending; then, or with no continue taken, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
    pictures: the acts go round. The screen is off, and the frame interrupt held off until level_start has the whole window
    in: it writes to the VDP too */
 #ifdef DIRECT
@@ -299,23 +337,33 @@ unsigned char test_act;                         /* the checks poke it: the act t
 static void act_again(void)
 {
 	unsigned char next = act_number, over = 0, card = 0, more = 0;
+	const unsigned char cleared = act_cleared;
 	if (act_cleared)
 	{
 		card = 1;
 		next++;
-		if (next == acts_count)
+		if (next == acts_count || cur_level == 0x0C && (save_emeralds & 0x3F) != 0x3F)       /* (Chaotic Space is for the six) */
 		{
 			next = 0;
 			over = 1;
 		}
 	}
 	else if (life_count <= 1)
-		card = over = 1;
+		over = 1;
 	tally_phase = 0;
 	step_ready = 0;                             /* (the step before: not shown any more) */
 	sound_stop();
+	if (cleared && special_due)
+	{
+		special();
+		act_cleared = cleared;                  /* (game_restart asks) */
+	}
 #ifndef DIRECT
-	if (over && !act_cleared && continue_count && pictures_continue(continue_count))
+	if (demo)
+		over = 1;
+	else if (cleared)
+		save_act(over ? act_number : next);
+	if (over && !demo && !cleared && continue_count && pictures_continue(continue_count))
 	{
 		over = 0;
 		more = 1;
@@ -327,12 +375,18 @@ static void act_again(void)
 	if (test_act)
 		next = test_act - 1;
 #else
-	if (over)
+	if (cleared && !demo)
 	{
-		pictures_opening();
-		next = pictures_select();
+		if (over)                               /* Game_NextStep: the bad ending after Last Utopia, the good one after Chaotic Space */
+			ending_play(cur_level == 0x0D);
+		else if (cur_level == 7)                /* KnuxCutscn: the emerald, the ruin's fall, the plane */
+			ruin_scene();
+		else if (cur_level == 0x0C)             /* CSIntro: Eggman goes into his machine */
+			chaos_scene();
 	}
-	if (card)
+	if (over)
+		next = opening();
+	else if (card | more)
 		pictures_card(next);
 #endif
 	__asm
@@ -340,8 +394,10 @@ static void act_again(void)
 	__endasm;
 	SMS_displayOff();
 	level_black();
+#ifdef DIRECT
 	if (over)
 		cur_player_chr = option_tails << 2;
+#endif
 	if (over || next != act_number)
 		act_load(next);
 	if (over)
@@ -401,11 +457,11 @@ void main(void)
 #ifndef DIRECT
 	SMS_setFrameInterruptHandler(count_vblank);
 	__asm__("ei");
-	pictures_opening();
-	act_number = pictures_select();
-	pictures_card(act_number);
-#endif
+	save_load();
+	act_number = opening();
+#else
 	cur_player_chr = option_tails << 2;
+#endif
 	act_load(act_number);
 	play_start();
 	level_rings_start();
@@ -472,6 +528,20 @@ void main(void)
 		hold = (keys & PORT_A_KEY_UP ? PAD_UP : 0) | (keys & PORT_A_KEY_DOWN ? PAD_DOWN : 0)
 		       | (keys & PORT_A_KEY_LEFT ? PAD_LEFT : 0) | (keys & PORT_A_KEY_RIGHT ? PAD_RIGHT : 0)
 		       | (keys & PORT_A_KEY_1 ? PAD_A : 0) | (keys & PORT_A_KEY_2 ? PAD_B : 0);
+#ifndef DIRECT
+		if (demo)
+		{
+			if (hold & (PAD_A | PAD_B) || start_pressed())
+				demo_quit = 1;
+			hold = pictures_demo();
+			if (demo_quit || hold == 0xFF || death_mode)
+			{
+				act_again();
+				hold = 0;
+			}
+		}
+		else
+#endif
 		if (start_pressed() && !death_mode && !act_cleared)
 			pause();
 		pad_press = hold & ~pad_hold;

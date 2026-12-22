@@ -105,7 +105,7 @@ static void coconuts(Object *o)
 {
 	static const uint8_t climbs[18] = { 3, 3, 1, 1, 3, 3, 2, 2, 1, 1, 3, 3, 2, 2, 1, 1, 2, 2 };
 	const uint8_t mode = ARG(o, 1), phase = ARG(o, 2) & 1, faces = player.x >= o->x ? 2 : 0;
-	uint8_t six, pause;
+	uint8_t rest, pause;
 	Object *nut;
 
 	if (!o->a)                                  /* Obj1D_NextClimb */
@@ -118,13 +118,13 @@ static void coconuts(Object *o)
 			o->c = 1;
 		if (++o->b == 18)
 			o->b = 0;
-		six = o->c == 6;                        /* (step mod 6 == 0: spa's quotient) */
+		rest = o->c == 6 ? 0 : o->c;            /* ClimbStep mod 6 */
 		if (mode == 1)
-			pause = ((o->c & 1) == phase) && six + phase != 4;
+			pause = ((o->c & 1) == phase) && rest + phase != 4;
 		else if (mode == 2)
 			pause = (o->c & 1) == phase;
 		else
-			pause = phase == six;
+			pause = phase == rest;
 		if (pause)
 			o->timer = 0x14;
 	}

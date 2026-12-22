@@ -31,7 +31,9 @@ uint8_t coll_angle;
 uint8_t coll_radius_x, coll_radius_y;
 uint8_t coll_reach_x, coll_reach_y;
 
+#ifndef __SDCC
 static uint8_t half;                                /* the tile's collision half (GetCollDataPtr's record) */
+#endif
 static uint8_t pixel;                               /* the pixel's place in the map: row * 8 + column */
 
 #ifndef __SDCC
@@ -51,9 +53,11 @@ struct cell_kept { uint16_t x, top; uint8_t half; uint8_t pad[3]; };
 #else
 #define CELLS 32
 #endif
+#if defined(__SDCC) && !defined(SPA)
+__at(0xDD00) struct cell_kept cells[CELLS];         /* a page of its own, after level.c's variant_in (tools/build.py's GAME_PAGES) */
+static uint8_t cell_slot;                           /* the low byte of one's address */
+#else
 static struct cell_kept cells[CELLS];
-#ifdef __SDCC
-static struct cell_kept *cell_slot;
 #endif
 static uint8_t cell_index;                          /* the cell's place in its block: ((top >> 3) & 3) * 4 + ((x >> 3) & 3) */
 
@@ -82,10 +86,11 @@ void coll_start(void) __banked
    under the act spa reads its plane's list far past its end (other data of its ROM, which the Game Gear does not
    have): there the port finds half 0, nothing. An x past the act's width reads on into the next row, as spa's does */
 #ifdef __SDCC
-/* x in HL, y in DE, plane on the stack, which the function pops (SDCC's sdcccall(1)); the C below is the same */
-void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
+/* x in HL, y in DE, the plane in probe_plane (0 or 1); the half in A, and pixel; the C below is the same. ~330 cycles for a cell
+   that is kept */
+static uint8_t probe_plane;
+static void tile_at(void) __naked
 {
-	(void)x; (void)y; (void)plane;
 	__asm
 	ld	a, e                ; pixel = ((~y & 7) << 3) | (x & 7)
 	cpl
@@ -102,73 +107,58 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	and	a, #0xF8
 	ld	c, a
 	ld	b, h
-	ld	hl, (_coll_top)     ; DE = top & ~7, top = COLL_SIZE_Y - 1 - y
+	ld	hl, (_coll_top)     ; DE = top & ~7, top = COLL_SIZE_Y - 1 - y; + 1 on plane 2
 	or	a, a
 	sbc	hl, de
 	ex	de, hl
+	ld	a, (_probe_plane)
+	ld	l, a
 	ld	a, e
 	and	a, #0xF8
-	ld	e, a
-	ld	hl, #2              ; + 1 on plane 2
-	add	hl, sp
-	ld	a, (hl)
-	or	a, a
-	jr	Z, 00005$
-	inc	e
-00005$:
-	ld	a, c                ; the cell's slot: cells + (top bits 3-5 : x bits 3-4) * 8
-	and	a, #0x18
-	ld	l, a
-	ld	h, #0
-	ld	a, e
-	and	a, #0x38
-	add	a, a
-	add	a, a
-	jr	NC, 00006$
-	inc	h
-00006$:
 	or	a, l
-	add	a, #<(_cells)
+	ld	e, a
+	and	a, #0x38            ; the cell's slot: cells + (top bits 3-5 : x bits 3-4) * 8
+	add	a, a
+	add	a, a
 	ld	l, a
-	ld	a, h
-	adc	a, #>(_cells)
-	ld	h, a
+	ld	a, c
+	and	a, #0x18
+	or	a, l
+	ld	l, a
+	ld	h, #0xDD            ; cells
 	ld	a, (hl)
 	cp	a, c
 	jr	NZ, 00001$
-	inc	hl
+	inc	l
 	ld	a, (hl)
-	dec	hl
 	cp	a, b
-	jr	NZ, 00001$
-	inc	hl
-	inc	hl
+	jr	NZ, 00006$
+	inc	l
 	ld	a, (hl)
 	cp	a, e
 	jr	NZ, 00007$
-	inc	hl
+	inc	l
 	ld	a, (hl)
-	dec	hl
 	cp	a, d
-	jr	NZ, 00007$
-	inc	hl
-	inc	hl
+	jr	NZ, 00005$
+	inc	l
 	ld	a, (hl)
-	ld	(_half), a
-	pop	hl
-	inc	sp
-	jp	(hl)
+	ret
+00005$:
+	dec	l
 00007$:
-	dec	hl
-	dec	hl
+	dec	l
+00006$:
+	dec	l
 00001$:
-	ld	(_cell_slot), hl
+	ld	a, l
+	ld	(_cell_slot), a
 	ld	(hl), c
-	inc	hl
+	inc	l
 	ld	(hl), b
-	inc	hl
+	inc	l
 	ld	(hl), e
-	inc	hl
+	inc	l
 	ld	(hl), d
 	ld	a, e                ; cell_index = ((top >> 1) & 0x0C) | ((x >> 3) & 3)
 	rrca
@@ -204,6 +194,7 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 00003$:
 	ld	l, a
 	ld	h, #0
+	push	de
 	push	hl
 	add	hl, hl
 	ld	de, #_map_row_at
@@ -230,6 +221,7 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	ld	a, (hl)
 	ld	(_ROM_bank_to_be_mapped_on_slot2), a
 	ex	de, hl
+	pop	bc                  ; C: bit 0 the plane
 	ld	e, (hl)
 	inc	hl
 	ld	d, (hl)             ; DE = the block: its index's bits 0-7; bit 8 and its bank
@@ -238,9 +230,6 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	ld	hl, #_blocks_bank
 	add	a, (hl)
 	ld	(_ROM_bank_to_be_mapped_on_slot2), a
-	ld	hl, #2              ; C = the plane (0 or not), again
-	add	hl, sp
-	ld	c, (hl)
 	ld	a, d                ; HL = 0xB800 + index * 4 + plane * 2
 	and	a, #1
 	ld	h, a
@@ -251,8 +240,7 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	add	a, #0xB8
 	ld	h, a
 	ld	a, (_coll_cells_bank)
-	inc	c
-	dec	c
+	bit	0, c
 	jr	Z, 00004$
 	set	1, l
 	ld	a, (_coll_cells_bank + 1)
@@ -266,14 +254,14 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	ld	e, a
 	ld	a, (de)
 00008$:
-	ld	(_half), a
-	ld	hl, (_cell_slot)
-	ld	bc, #4
-	add	hl, bc
-	ld	(hl), a
-	pop	hl
-	inc	sp
-	jp	(hl)
+	ld	b, a
+	ld	a, (_cell_slot)
+	add	a, #4
+	ld	l, a
+	ld	h, #0xDD
+	ld	(hl), b
+	ld	a, b
+	ret
 	__endasm;
 }
 #else
@@ -306,6 +294,7 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane)
 }
 #endif
 
+#ifndef __SDCC
 /* the half's angle: byte 0 the floor's, byte 1 the wall's */
 static uint8_t angle_of(uint8_t which)
 {
@@ -313,52 +302,6 @@ static uint8_t angle_of(uint8_t which)
 }
 
 /* The place of the pixel in the half's map (byte 2: the floor map, byte 4: the wall map), the tables bank mapped */
-#ifdef __SDCC
-static const uint8_t *map_at(uint8_t which) __naked
-{
-	(void)which;
-	__asm
-	ld	c, a
-	ld	a, #COLL_TABLES_BANK
-	ld	(_ROM_bank_to_be_mapped_on_slot2), a
-	ld	a, (_half)
-	ld	l, a
-	ld	h, #0x20            ; 0x8000 once doubled twice
-	ld	e, a
-	ld	d, #0
-	add	hl, hl
-	add	hl, de
-	add	hl, hl              ; half * 6 + 0x8000
-	ld	b, #0
-	add	hl, bc
-	ld	e, (hl)
-	inc	hl
-	ld	d, (hl)
-	ld	hl, (_pixel)
-	ld	h, #0x80
-	add	hl, de
-	ex	de, hl
-	ret
-	__endasm;
-}
-
-/* The next n pixels from p on, a stride apart: how many are left (the found one with them) at the first one with ground,
-   its value in scan_value; 0: none has any. chk1 and chk3 look for a negative pixel, chk2 and chk4 for a positive one.
-   ~50 cycles a pixel */
-static uint8_t scan_value;
-#define SCAN(name, stride, test) \
-static uint8_t name(const uint8_t *p, uint16_t n) __naked \
-{ \
-	(void)p; (void)n; \
-	__asm__("ld	b, e\n	ld	de, #" stride "\n00141$:\n	ld	a, (hl)\n	or	a, a\n" test \
-	        "00142$:\n	add	hl, de\n	djnz	00141$\n	ld	a, b\n	ret\n" \
-	        "00143$:\n	ld	(_scan_value), a\n	ld	a, b\n	ret\n"); \
-}
-SCAN(scan1, "-1", "	jp	M, 00143$\n")
-SCAN(scan2, "1", "	jp	M, 00142$\n	jr	NZ, 00143$\n")
-SCAN(scan3, "8", "	jp	M, 00143$\n")
-SCAN(scan4, "-8", "	jp	M, 00142$\n	jr	NZ, 00143$\n")
-#else
 static const uint8_t *map_at(uint8_t which)
 {
 	const uint8_t *tables = BANK(COLL_TABLES_BANK), *def = tables + half * 6 + which;
@@ -380,9 +323,9 @@ static uint8_t scan(const uint8_t *p, uint8_t n, int8_t stride, uint8_t negative
 #define scan2(p, n) scan(p, n, 1, 0)
 #define scan3(p, n) scan(p, n, 8, 1)
 #define scan4(p, n) scan(p, n, -8, 0)
-#endif
 
 #define MAP_OFFSET(p) ((uint16_t)((p) - BANK(COLL_TABLES_BANK)))
+#endif
 
 PushBox push_boxes[PUSH_BOXES];
 uint8_t push_count;
@@ -557,6 +500,112 @@ int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y)
 }
 #endif
 
+#ifdef __SDCC
+static uint16_t probe_x, probe_y;                   /* the point, which goes on by the tiles */
+static uint8_t probe_left;                          /* the pixels still to look at */
+static int8_t probe_dist;                           /* how far it has gone */
+
+/* The probes in assembly (the C below is the same, and says what they do): x in HL, y in DE, the plane and the reach on the
+   stack, which they pop. BYTE: where the half has its map's offset (2 the floor's, 4 the wall's); ROOM: from the pixel in A, the pixels to
+   the tile's edge; STRIDE and TEST: the scan (jumps to 00005$ at the pixel, to 00004$ when it is none); BACK: STRIDE's opposite for the
+   axis: GO is what it does to A = the way gone; ANGLE: the half's byte with the angle; NOTHING: what follows the scan that found none.
+   ~2,000 cycles a call in play, tile_at with them */
+#define PROBE(BYTE, ROOM, STRIDE, TEST, GO, AXIS, AXIS_GO, ANGLE, NOTHING) \
+	__asm__("	ld	(_probe_x), hl\n	ld	(_probe_y), de\n	pop	hl\n	pop	bc\n	push	hl\n" \
+	        "	ld	a, c\n	or	a, a\n	jr	Z, 00001$\n	ld	a, #1\n00001$:\n	ld	(_probe_plane), a\n" \
+	        "	ld	a, b\n	ld	(_probe_left), a\n	xor	a, a\n	ld	(_probe_dist), a\n" \
+	        "00002$:\n	ld	hl, (_probe_x)\n	ld	de, (_probe_y)\n	call	_tile_at\n" \
+	        "	ld	e, a\n	ld	d, #0\n	ld	l, a\n	ld	h, #0x20\n	add	hl, hl\n	add	hl, de\n	add	hl, hl\n"    /* 0x8000 + half * 6 */ \
+	        "	ld	a, #" COLL_TABLES_TEXT "\n	ld	(_ROM_bank_to_be_mapped_on_slot2), a\n" \
+	        "	ld	c, #" BYTE "\n	ld	b, d\n	add	hl, bc\n	push	hl\n	ld	e, (hl)\n	inc	hl\n	ld	d, (hl)\n" \
+	        "	ld	a, (_pixel)\n	ld	l, a\n	ld	h, #0x80\n	add	hl, de\n" \
+	        ROOM "	inc	a\n	ld	c, a\n" \
+	        "	ld	a, (hl)\n	cp	a, #0x7F\n	jr	NZ, 00003$\n" \
+	        "	ld	a, (_probe_left)\n	sub	a, c\n	jr	C, 00007$\n	jr	Z, 00007$\n	jp	00006$\n" \
+	        "00003$:\n	ld	a, (_probe_left)\n	cp	a, c\n	jr	NC, 00008$\n	ld	c, a\n" \
+	        "00008$:\n	ld	b, c\n	ld	de, #" STRIDE "\n00009$:\n	ld	a, (hl)\n	or	a, a\n" TEST \
+	        "00004$:\n	add	hl, de\n	djnz	00009$\n" \
+	        "	ld	a, (_probe_left)\n	sub	a, c\n	jp	NZ, 00006$\n	sbc	hl, de\n" \
+	        "00007$:\n	pop	de\n	ld	a, l\n	add	a, #" SPA_LOW_TEXT "\n	ld	(_coll_angle), a\n	ld	hl, #0\n	ld	(_coll_push), hl\n" NOTHING \
+	        "00006$:\n	ld	(_probe_left), a\n	pop	hl\n	ld	a, (_probe_dist)\n" GO "	ld	(_probe_dist), a\n" \
+	        "	ld	hl, (" AXIS ")\n	ld	b, #0\n" AXIS_GO "	ld	(" AXIS "), hl\n	jp	00002$\n" \
+	        "00005$:\n	ld	e, a\n	ld	a, c\n	sub	a, b\n	ld	c, a\n	ld	a, (_probe_dist)\n" GO "	add	a, e\n" \
+	        "	ld	l, a\n	rlca\n	sbc	a, a\n	ld	h, a\n	ld	(_coll_push), hl\n" \
+	        "	pop	hl\n	ld	de, #(" ANGLE " - " BYTE ")\n	add	hl, de\n	ld	a, (hl)\n	ld	(_coll_angle), a\n	ret\n")
+#define TEXT_OF(n) #n
+#define TEXT(n) TEXT_OF(n)
+#define COLL_TABLES_TEXT TEXT(COLL_TABLES_BANK)
+#define SPA_LOW_TEXT "(0xAA - " TEXT(COLL_MAPS) " & 0xFF)"   /* SPA_LOW */
+/* the solid objects, once a scan has found none: the point is where it is less the way gone */
+#define BOXES(side, angle, AXIS) \
+	"	ld	a, (_push_count)\n	or	a, a\n	ret	Z\n	ld	a, (_probe_dist)\n	ld	e, a\n	rlca\n	sbc	a, a\n	ld	d, a\n" \
+	"	ld	hl, (" AXIS ")\n	or	a, a\n	sbc	hl, de\n	ld	(" AXIS "), hl\n	ld	hl, (_probe_y)\n	push	hl\n	ld	de, (_probe_x)\n" \
+	"	ld	a, #" side "\n	call	_box_push\n	ld	(_coll_push), de\n	ld	a, d\n	or	a, e\n	ret	Z\n	ld	a, #" angle "\n	ld	(_coll_angle), a\n	ret\n"
+#define BY_COLUMN "	ld	a, (_pixel)\n	and	a, #7\n"
+#define BY_ROW "	ld	a, (_pixel)\n	rrca\n	rrca\n	rrca\n	and	a, #7\n"
+#define FROM_THE_OTHER "	xor	a, #7\n"
+#define NEGATIVE "	jp	M, 00005$\n"
+#define POSITIVE "	jp	M, 00004$\n	jr	NZ, 00005$\n"
+#define LESS "	sub	a, c\n"
+#define MORE "	add	a, c\n"
+#define LESS_16 "	or	a, a\n	sbc	hl, bc\n"
+#define MORE_16 "	add	hl, bc\n"
+
+/* BGCollChk1: scans the floor map left from the point for a wall (a negative pixel) */
+void coll_near1(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach;
+	PROBE("2", BY_COLUMN, "-1", NEGATIVE, LESS, "_probe_x", LESS_16, "0", BOXES("4", "0x40", "_probe_x"));
+}
+
+/* BGCollChk2: scans the floor map right from the point for a wall (a positive pixel) */
+void coll_near2(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach;
+	PROBE("2", BY_COLUMN FROM_THE_OTHER, "1", POSITIVE, MORE, "_probe_x", MORE_16, "0", BOXES("8", "0xC0", "_probe_x"));
+}
+
+/* BGCollChk3: scans the wall map down from the point for a ceiling (a negative pixel) */
+void coll_near3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach;
+	PROBE("4", BY_ROW FROM_THE_OTHER, "8", NEGATIVE, LESS, "_probe_y", LESS_16, "1", BOXES("2", "0x80", "_probe_y"));
+}
+
+static void near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach;
+	PROBE("4", BY_ROW, "-8", POSITIVE, MORE, "_probe_y", MORE_16, "1", "	ret\n");
+}
+
+/* BGCollChk4: scans the wall map up from the point for a floor (a positive pixel), after the solid objects' tops */
+void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach;
+	__asm
+	ld	a, (_push_count)
+	or	a, a
+	jp	Z, _near4
+	push	hl
+	push	de
+	push	de
+	ex	de, hl
+	ld	a, #1
+	call	_box_push
+	ld	(_coll_push), de
+	ld	a, d
+	or	a, e
+	pop	de
+	pop	hl
+	jp	Z, _near4
+	xor	a, a
+	ld	(_coll_angle), a
+	pop	hl
+	pop	bc
+	jp	(hl)
+	__endasm;
+}
+#else
 /* a probe that found nothing: the solid objects. The point is where the scan is less the pixels it has gone */
 #define BOXES(side, angle, px, py) \
 	if (push_count && (coll_push = box_push(side, px, py)) != 0) coll_angle = angle
@@ -636,6 +685,7 @@ void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 	PROBE(4, (uint8_t)~y & 7, scan4, -8, +, y, 1);
 	}
 }
+#endif
 
 /* coll_near1, 2 or 3 by side, from any bank: in asm because the bank is full (a wrapper in C each is as long as this) */
 #ifdef __SDCC
@@ -756,6 +806,30 @@ void coll_sine(uint8_t angle, int16_t factor, int16_t *cosine, int16_t *sine) __
 	*sine = scaled(s, factor);
 }
 
+#ifdef __SDCC
+/* small * 0x100 / large, small under large: coll_atan's division in assembly */
+static uint8_t ratio(uint16_t small, uint16_t large) __naked
+{
+	(void)small;
+	(void)large;
+	__asm
+	ld	bc, #0x0800
+1$:
+	add	hl, hl
+	or	a, a
+	sbc	hl, de
+	jr	NC, 2$
+	add	hl, de
+2$:
+	ccf
+	rl	c
+	djnz	1$
+	ld	a, c
+	ret
+	__endasm;
+}
+#endif
+
 /* CalcAngle: the angle (0x100 the turn) of the vector (x, y), from AtanTable */
 uint8_t coll_atan(int16_t x, int16_t y) __banked
 {
@@ -774,6 +848,9 @@ uint8_t coll_atan(int16_t x, int16_t y) __banked
 	swap = 0x100;                               /* small * 0x100 / large, a bit at a time (a 32-bit division took ~12,000 cycles) */
 	if (small != large)
 	{
+#ifdef __SDCC
+		swap = ratio(small, large);
+#else
 		swap = 1;
 		do
 		{
@@ -787,6 +864,7 @@ uint8_t coll_atan(int16_t x, int16_t y) __banked
 		}
 		while (swap < 0x100);
 		swap &= 0xFF;
+#endif
 	}
 	angle = BANK(COLL_TABLES_BANK)[COLL_ATAN + swap];
 	if (steep)

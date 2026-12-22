@@ -51,8 +51,8 @@ static void load(uint8_t slot)
 
 	if (def[1] == 1 && option_easy)
 		return;
-	if (type == 0x11 || type == 0x13)
-		return;                                 /* the ones no handler is for: the big ring, the Duel's wall */
+	if (type == 0x13)
+		return;                                 /* no handler is for it: the Duel's wall */
 	if (type >= ZONE_FIRST && comes_unseen[(type >> 3) - (ZONE_FIRST >> 3)] >> (type & 7) & 1
 	    && (uint16_t)((def[2] | def[3] << 8) - cam.pos_x + 0x40) < 0x120 && (uint16_t)((def[4] | def[5] << 8) - cam.pos_y + 0x40) < 0x118)
 	{
@@ -613,7 +613,7 @@ void objects_start(void) __banked
 	block_x = 0xFF;
 	recheck = 0;
 	push_count = 0;
-	act_cleared = 0;
+	act_cleared = special_due = 0;
 	boss_on = 0;
 	goal_state = 0;
 	level_shake = 0;
@@ -692,10 +692,60 @@ static void capsule(Object *o)
 	solid(o, &button, 1);
 }
 
+/* Obj11: with 50 rings, once the act is cleared, 30 steps and 30 more flickering; touched, the special stage comes after the tally */
+uint8_t special_due;
+static void big_ring(Object *o)
+{
+	static const uint8_t frames[6] = { 0, 1, 2, 2, 1, 0 };
+	static const uint8_t flicker[4] = { 0xE3, 0x99, 0x9A, 0xA4 };   /* FlickerBits: its bits after the first, 1: seen */
+	static const Box body = { -13, -26, 26, 52 };
+	uint8_t n;
+	if (ring_count < 50 && o->state < 2 || !act_cleared)
+	{
+		o->state = 0;
+		return;
+	}
+	if (!o->state)
+	{
+		o->state = 1;
+		o->timer = 30;
+	}
+	if (o->ani && TOUCHED(o, &body))
+	{
+		special_due = 1;
+		OBJECT_SOUND(0xA5);
+		o->type = SPARKLE;
+		o->ani = 0;
+		return;
+	}
+	if (!--o->timer)
+	{
+		if (o->state == 2)
+		{
+			remove(o);
+			return;
+		}
+		o->state = 2;
+		o->timer = 30;
+	}
+	n = o->b;                                   /* its turn */
+	if (++o->b == 18)
+		o->b = 0;
+	o->ani = 1;                                 /* (its body comes with its first frame) */
+	o->flip = n >= 9 ? 0x80 : 0;
+	if (o->state == 2)
+	{
+		const uint8_t at = 30 - o->timer;
+		if (!(flicker[at >> 3] >> (7 - (at & 7)) & 1))
+			return;
+	}
+	show(o, FRAME_BigRing_0 + frames[n / 3]);
+}
+
 /* by the type; 0: not ported (load leaves it out) */
 static void (*const handlers[])(Object *) = {
 	0, spikes, spikes, path_swap, spring, spring, spring, spring, spring, spring, spring, spring, item, puzzle, lamp_post, signpost,
-	capsule, 0, 0, 0, path_entry, path_entry, path_entry, path_entry
+	capsule, big_ring, 0, 0, path_entry, path_entry, path_entry, path_entry
 };
 static void (*const made_handlers[])(Object *) = { sparkle, lost_ring, boom, flicky, icon, shell };
 
@@ -777,6 +827,9 @@ void objects_step(void) __banked
 		break;
 	case 7:
 		zone_last_utopia();
+		break;
+	case 8:
+		zone_chaotic_space();
 		break;
 	}
 #endif

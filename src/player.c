@@ -1024,8 +1024,82 @@ void player_die(void)
 	player.invinc_tmr = 0xC8;
 }
 
-/* Plr_FrameChecks: the timers (the camera's, water's and CheckBGDeath are not ported; the rings in the tiles are
-   game.c's) */
+#ifndef SPA
+/* the bigger push of a side's two points (BGCollChk1 to 4, a reach of 8) */
+static int16_t crush_push(uint8_t side, int16_t x, int16_t y, int16_t other_x, int16_t other_y)
+{
+	int16_t first = 0;
+	uint8_t second = 0;
+
+	for (;;)
+	{
+		if (side == 1)
+			coll_near1(x, y, player.coll_plane, 8);
+		else if (side == 2)
+			coll_near2(x, y, player.coll_plane, 8);
+		else if (side == 3)
+			coll_near3(x, y, player.coll_plane, 8);
+		else
+			coll_near4(x, y, player.coll_plane, 8);
+		if (second)
+			break;
+		second = 1;
+		first = coll_push;
+		x = other_x;
+		y = other_y;
+	}
+	return magnitude(first) > magnitude(coll_push) ? first : coll_push;
+}
+
+/* CheckBGDeath: pushed from both sides at once (CheckBG1), or from the feet and the head (CheckBG2), and not by a pixel each, which is
+   only their touch. The level alone does not crush: it is looked at only beside a solid object's box, and across or upright as the
+   box is */
+static void check_crushed(void)
+{
+	const PushBox *box = push_boxes;
+	const int16_t right = player.x + coll_radius_x - push_x, top = player.y + coll_radius_y - push_y;
+	const int16_t left = right - 2 * coll_radius_x, bottom = top - 2 * coll_radius_y;
+	uint8_t n = push_count, ways = 0, x_in, y_in;
+	int16_t one, two;
+
+	do
+	{
+		if ((int16_t)box->left <= right + 1 && (int16_t)box->right >= left - 1 && (int16_t)box->bottom <= top + 1 && (int16_t)box->top >= bottom - 1)
+		{
+			x_in = (int16_t)box->left <= right && (int16_t)box->right >= left;
+			y_in = (int16_t)box->bottom <= top && (int16_t)box->top >= bottom;
+			if (y_in)
+				ways |= 1;
+			if (x_in)
+				ways |= 2;
+		}
+		box++;
+	}
+	while (--n);
+	if (ways & 1)
+	{
+		one = crush_push(1, player.x + coll_radius_x + 1, player.y + coll_radius_y, player.x + coll_radius_x + 1, player.y - coll_radius_y);
+		if (one)
+		{
+			two = crush_push(2, player.x - coll_radius_x - 1, player.y + coll_radius_y, player.x - coll_radius_x - 1, player.y - coll_radius_y);
+			if (two && one + two)
+				player_die();
+		}
+	}
+	if (ways & 2)
+	{
+		one = crush_push(3, player.x + coll_radius_x, player.y + coll_radius_y + 1, player.x - coll_radius_x, player.y + coll_radius_y + 1);
+		if (one)
+		{
+			two = crush_push(4, player.x + coll_radius_x, player.y - coll_radius_y - 1, player.x - coll_radius_x, player.y - coll_radius_y - 1);
+			if (two && one + two)
+				player_die();
+		}
+	}
+}
+#endif
+
+/* Plr_FrameChecks: the timers (the camera's and water's are not ported; the rings in the tiles are game.c's) */
 void frame_checks(void)
 {
 	player.flags &= ~8;
@@ -1051,7 +1125,14 @@ void frame_checks(void)
 	player.spr_flags = (player.spr_flags & ~2) | ((player.blink_tmr & 1) << 1);
 	if (player.speed_up_tmr && !(player_timer & 0x0F))      /* SpeedUpTimeout */
 		player.speed_up_tmr--;
-	if (player.y < 0x40 && !death_mode)     /* CheckDeathPit (CheckBGDeath before it is not ported) */
+#ifndef SPA
+	if (push_count && !death_mode && player.state != ST_PATH)
+	{
+		load_coll();
+		check_crushed();
+	}
+#endif
+	if (player.y < 0x40 && !death_mode)     /* CheckDeathPit */
 		player_die();
 	check_water();
 }
@@ -1831,7 +1912,10 @@ void player_step(void) __banked
 		death_fall();
 		break;
 	case (uint16_t)ST_DEATH_WAIT:               /* (and Plr_ActClrIdle: player_objects.c) */
-		main_action();
+		if ((uint16_t)player.ani_script == 0xFFFF)     /* (he runs: Plr_ScnRunRight) */
+			setup_obj_ani();
+		else
+			main_action();
 		break;
 	}
 	player_steps++;

@@ -23,8 +23,8 @@
 #include "object_sprites.h"
 #include "tally_data.h"
 
-enum { BEGIN, SETTLE, TEXT, WAIT, COUNT, END, FADE };
-uint8_t tally_phase;
+enum { BEGIN, SETTLE, TEXT, WAIT, COUNT, END, FADE, CLEAR };
+uint8_t tally_phase, tally_then;
 
 #define TEXT_CELLS 4                /* the text's cells a step */
 #define NUMBERS 3
@@ -42,6 +42,7 @@ static uint8_t entries[3 * TALLY_COLOURS];     /* each colour of the text in lin
 static uint8_t digits[TOTAL][DIGITS];           /* the bonuses'; the score has its own (game.c) */
 static uint8_t shown[NUMBERS][DIGITS], slots[NUMBERS][DIGITS];
 static uint16_t under[NUMBERS][DIGITS];         /* the level's entry where a digit went, FFFFh: not read yet */
+static uint16_t under_text[TALLY_CELLS];        /* and where its words did */
 static const uint8_t number_y[NUMBERS] = { 10, 12, 15 };
 
 /* TCard_TimeLims, TCard_TimeBonus: up to so many steps, so much, counted by so much */
@@ -141,19 +142,35 @@ static uint8_t take_slot(void)
 	return slot;
 }
 
+/* A cell of the Pocket's screen in the name table */
+static uint16_t place_of(uint8_t x, uint8_t y)
+{
+	uint8_t row = first_row + y;
+	while (row >= 28)
+		row -= 28;
+	return row * 32 + ((first_column + x) & 31);
+}
+
+/* The level's entry again in the cell; the slot is not used any more */
+static void take_away(uint8_t x, uint8_t y, uint8_t slot, uint16_t entry)
+{
+	level_text_slots[level_text_count] = slot;
+	level_text_places[level_text_count] = place_of(x, y);
+	level_text_entries[level_text_count] = entry;
+	level_text_count++;
+}
+
 /* The glyph over the cell (x, y) of the Pocket's screen, in the slot; *entry: the level's there, 0 to read it */
 static void put(uint8_t x, uint8_t y, uint8_t glyph, uint8_t slot, uint16_t *entry)
 {
 	const uint8_t made = level_text_count;
 	uint8_t *tile = level_text_tiles + made * 32;
 	const uint8_t *from, *in_line = entries;
-	uint8_t row = first_row + y, line, k;
+	uint8_t line, k;
 	uint16_t number = glyph;
-	uint16_t place, cell_entry, swap, *top, *bottom;
+	uint16_t cell_entry, swap, *top, *bottom;
+	const uint16_t place = place_of(x, y);
 
-	while (row >= 28)
-		row -= 28;
-	place = row * 32 + ((first_column + x) & 31);
 	if (*entry == 0xFFFF)
 	{
 		read_count = 2;
@@ -435,6 +452,19 @@ uint8_t tally_step(void) __banked
 		cam.min_x = cam.pos_x + 4 < cam.max_x ? cam.pos_x + 4 : cam.max_x;
 	if (act_cleared < 2)
 		return 0;
+	if (tally_phase == BEGIN && tally_then == TALLY_END)
+	{
+		while (level_text_on)
+			__asm__("halt");
+		level_text_count = 0;
+		colours(0);
+		level_text_on = 1;
+		tally_phase = FADE;
+		cell = 8;
+		timer = 1;
+		tally_then = 0;
+		return 0;
+	}
 	if (tally_phase == BEGIN)
 	{
 		begin();
@@ -476,6 +506,7 @@ uint8_t tally_step(void) __banked
 		{
 			entry = 0xFFFF;
 			put(place[0], place[1], cell, take_slot(), &entry);
+			under_text[cell] = entry;
 		}
 		if (n && show_numbers())
 		{
@@ -500,10 +531,36 @@ uint8_t tally_step(void) __banked
 	case END:
 		if (!--timer)
 		{
-			tally_phase = FADE;
-			cell = 8;
+			tally_phase = tally_then ? CLEAR : FADE;
+			cell = tally_then ? 0 : 8;
+			next_slot = 0;
 			timer = 1;
 		}
+		break;
+	case CLEAR:                                 /* the words go away as they came, then each number in a step */
+		SMS_mapROMBank(act_bank);
+		count_cells = *(const uint8_t *)TALLY_COUNT_AT;
+		memcpy(places, (const uint8_t *)TALLY_CELLS_AT + cell * 2, sizeof places);
+		SMS_mapROMBank(TALLY_BANK);
+		if (cell < count_cells)
+		{
+			place = places;
+			for (n = TEXT_CELLS; n && cell < count_cells; n--, cell++, place += 2)
+				take_away(place[0], place[1], take_slot(), under_text[cell]);
+			break;
+		}
+		if (timer <= NUMBERS)
+		{
+			for (n = 0; n < DIGITS; n++)
+				if (slots[timer - 1][n])
+					take_away(NUMBER_X + n, number_y[timer - 1], slots[timer - 1][n], under[timer - 1][n]);
+			timer++;
+			break;
+		}
+		colours(0);
+		tally_phase = BEGIN;
+		tally_then = TALLY_GONE;
+		act_cleared = 1;
 		break;
 	case FADE:
 		if (--timer)

@@ -7,8 +7,10 @@
 #include "SMSlib.h"
 #include "acts.h"
 #include "pictures.h"
+#include "save.h"
 #include "pictures_data.h"
 #include "game.h"
+#include "player.h"
 #include "sound.h"
 
 extern const unsigned char picture_first_bank;
@@ -32,7 +34,7 @@ volatile unsigned char picture_shown;
 __sfr __at 0x00 start_port;                     /* bit 7: START, 0 when it is held */
 static unsigned char last_keys, pressed;
 static const unsigned char *set_at;
-static const struct { unsigned char bank; unsigned int at; } card_places[] = { CARD_PLACES };
+static const struct { unsigned char bank; unsigned int at; unsigned char number; } card_places[] = { CARD_PLACES };
 static unsigned char dark[64];                  /* the 2 lines of colours, darker */
 
 /* count bytes (0: 256) to VRAM, in VBLANK or with the screen off */
@@ -63,8 +65,8 @@ static void put_rows(const unsigned int *from, unsigned char row, unsigned char 
 		vram_out(0x3800 + ((row + 3) * 32 + 6) * 2, (const unsigned char *)from, 40);
 }
 
-/* a set's first picture, with the lines of colours at lines and the scroll; around it, its first cell */
-static void put_picture_at(unsigned char set, unsigned int at, const unsigned char *lines, unsigned char scroll)
+/* a set's first picture, the screen off, and the scroll; around it, its first cell */
+static void put_hidden(unsigned char set, unsigned int at, unsigned char scroll)
 {
 	const unsigned char *tiles;
 	unsigned int count;
@@ -87,10 +89,21 @@ static void put_picture_at(unsigned char set, unsigned int at, const unsigned ch
 	for (count = 32 * 28; count; count--)
 		SMS_setTile(MAPS[0]);
 	put_rows(MAPS, 0, 18);
+}
+
+/* the screen on, with the lines of colours at lines */
+static void show_picture(const unsigned char *lines)
+{
 	SMS_waitForVBlank();
 	GG_loadBGPalette(lines);
 	GG_loadSpritePalette(lines + 32);
 	SMS_displayOn();
+}
+
+static void put_picture_at(unsigned char set, unsigned int at, const unsigned char *lines, unsigned char scroll)
+{
+	put_hidden(set, at, scroll);
+	show_picture(lines);
 }
 
 #define put_picture(set, lines, scroll) put_picture_at(set, 0x8000, lines, scroll)
@@ -166,22 +179,37 @@ static void ring_steps(void)
 	}
 }
 
-/* the title's text: 0 none, 1 the copyright, 2 PRESS 1 too, 3 the menu on START, 4 on OPTIONS */
+/* the title's strips are after the SEGA logo: its own bank is full */
+static void title_strip(unsigned int at, unsigned char row, unsigned char rows)
+{
+	SMS_mapROMBank(picture_first_bank + SEGA);
+	put_rows((const unsigned int *)TITLE_STRIPS + at, row, rows);
+	SMS_mapROMBank(picture_first_bank + TITLE);
+}
+
+/* the title's text: 0 none, 1 the copyright, 2 PRESS 1 too, 3 the menu on START, 4 on OPTIONS; 5 to 7 the one with CONTINUE, on each */
 static void title_text(unsigned char text)
 {
-	put_rows(MAPS + TITLE_TEXTS + text * 80, 14, 4);
+	title_strip(TITLE_TEXTS + text * 80, 14, 4);
 }
 
 static unsigned char title_frame, title_hand;
+static unsigned int title_still;               /* the frames since a key, down (TitleScr.DemoTmr) */
+#define STILL 1800
+static unsigned char chosen;                   /* the title's menu's: 0 START, 1 CONTINUE */
 
 static unsigned char title_wait(void)          /* a frame of the title, its hand moving; as wait_frame */
 {
 	static const unsigned char hands[4] = { 1, 0, 2, 0 };
 	const unsigned char fire = wait_frame();
+	if (pressed)
+		title_still = STILL;
+	else if (title_still)
+		title_still--;
 	if ((++title_frame & 15) == 8)
 	{
 		title_hand = (title_hand + 1) & 3;
-		put_rows(MAPS + TITLE_HANDS + hands[title_hand] * 140, 1, 7);
+		title_strip(hands[title_hand] * 140, 1, 7);
 	}
 	return fire;
 }
@@ -256,21 +284,64 @@ static void options(void)
 	}
 }
 
-void pictures_opening(void) __banked
+/* the demos' pads (Demo_NSI1Keys, Demo_CCZ1Keys): steps, keys. The first ones wait in spa for the act's card too: that is taken off */
+#define DEMO_STEPS 561                         /* DemoTmr's 630, without the card's */
+static const unsigned char demo_keys[PICTURES_DEMOS][65] = { {
+	6, 0, 114, PAD_RIGHT, 14, 0, 15, PAD_RIGHT, 29, PAD_RIGHT | PAD_A, 52, PAD_RIGHT, 24, PAD_RIGHT | PAD_A,
+	45, PAD_RIGHT, 2, 0, 7, PAD_LEFT, 13, 0, 3, PAD_DOWN, 2, PAD_DOWN | PAD_A, 16, 0, 3, PAD_RIGHT, 3, 0, 4, PAD_DOWN,
+	1, PAD_DOWN | PAD_A, 2, PAD_A, 1, 0, 205, PAD_RIGHT, 0 }, {
+	11, 0, 53, PAD_RIGHT, 13, PAD_RIGHT | PAD_A, 33, PAD_RIGHT, 17, 0, 46, PAD_RIGHT, 4, 0, 5, PAD_RIGHT,
+	6, PAD_RIGHT | PAD_A, 7, PAD_RIGHT, 6, 0, 18, PAD_LEFT, 5, 0, 5, PAD_LEFT, 5, 0, 4, PAD_LEFT, 4, 0, 8, PAD_LEFT, 3, 0,
+	3, PAD_RIGHT, 25, 0, 3, PAD_LEFT, 7, 0, 5, PAD_LEFT, 109, 0, 7, PAD_RIGHT, 3, 0, 10, PAD_LEFT, 7, 0, 28, PAD_RIGHT,
+	24, 0, 76, PAD_RIGHT, 0 } };
+static unsigned char demo, demo_left;
+static const unsigned char *demo_at;
+static unsigned int demo_steps;
+
+static unsigned char demo_start(void)
+{
+	demo = demo == 1 ? 2 : 1;
+	demo_at = demo_keys[demo - 1];
+	demo_left = *demo_at++;
+	demo_steps = DEMO_STEPS;
+	return demo;
+}
+
+unsigned char pictures_demo(void) __banked
+{
+	const unsigned char keys = *demo_at;
+	if (!--demo_steps)
+		return 0xFF;
+	if (demo_left && !--demo_left)
+	{
+		demo_left = *++demo_at;
+		if (demo_left)
+			demo_at++;
+		else
+			demo_at--;                          /* (it stays on the last) */
+	}
+	return keys;
+}
+
+unsigned char pictures_opening(unsigned char title) __banked
 {
 	unsigned char i, at;
+	const unsigned char lines = save_next == 0xFF ? 2 : 3;
 	last_keys = 0xFF;
 	sound_stop();
-	put_picture(SEGA, FIRST_LINES, 0);
-	if (!wait_frames(20))
+	if (!title)
 	{
-		sound_sega();
-		wait_frames(20);
+		put_picture(SEGA, FIRST_LINES, 0);
+		if (!wait_frames(20))
+		{
+			sound_sega();
+			wait_frames(20);
+		}
+		fade_out();
+		put_picture(SPLASH, FIRST_LINES, 0);
+		wait_frames(150);
+		fade_out();
 	}
-	fade_out();
-	put_picture(SPLASH, FIRST_LINES, 0);
-	wait_frames(150);
-	fade_out();
 	put_picture(RING, FIRST_LINES, RING_SCROLL);
 	OBJECT_SOUND(0x83);
 	ring_steps();
@@ -287,43 +358,62 @@ void pictures_opening(void) __banked
 	GG_loadSpritePalette(LINES + 32);
 	title_text(1);
 	sound_song = 0x21;
+	title_still = STILL;
 	while (!title_wait())
+	{
 		if (!(title_frame & 15))                /* the text: 32 frames on, 16 off; the hand on the other half */
 			title_text((title_frame & 0x30) == 0x30 ? 1 : 2);
+		if (!title_still)
+			goto demo;
+	}
 	OBJECT_SOUND(0x80);
-	at = 0;
+	at = lines - 2;                             /* (CONTINUE, when there is) */
 	for (;;)
 	{
-		title_text(3 + at);
+		title_text((lines == 3 ? 5 : 3) + at);
 		for (;;)
 		{
 			title_wait();
 			if (pressed)
 				break;
+			if (!title_still)
+				goto demo;
 		}
 		if (pressed & (PORT_A_KEY_UP | PORT_A_KEY_DOWN))
 		{
 			OBJECT_SOUND(0x82);
-			at ^= 1;
+			if (pressed & PORT_A_KEY_UP)
+				at = at ? at - 1 : lines - 1;
+			else
+				at = at + 1 == lines ? 0 : at + 1;
 		}
 		else if (pressed & (PORT_A_KEY_1 | START))
 		{
 			OBJECT_SOUND(0x80);
-			if (!at)
+			if (at != lines - 1)
 			{
+				chosen = at;
 				sound_song = SOUND_NO_SONG;
 				break;
 			}
 			sound_song = 0x31;
 			options();
+			save_write();
 			sound_song = 0x21;
 			put_picture(TITLE, FIRST_LINES, 0);
 			title_hand = 1;                     /* (the picture's) */
+			title_still = STILL;
 		}
 	}
 	SMS_waitForVBlank();
 	SMS_displayOff();
 	picture_shown = 0;
+	return 0;
+
+demo:
+	sound_song = SOUND_NO_SONG;
+	fade_out();
+	return demo_start();
 }
 
 /* ---- the continue screen (spa's continue.c): a step is 2 frames ---- */
@@ -542,20 +632,83 @@ unsigned char pictures_continue(unsigned char left) __banked
 	return digit == 0xFF;
 }
 
-static void put_card(unsigned char act)
+/* ---- the acts' cards (spa's title_cards.c): the zone's name is the background, which its scroll slides; Sonic and ACT 1 or 2
+   are sprites. A step is 2 frames ---- */
+
+#define CARD_SONIC_X 0x14
+#define CARD_ACT_X 0x38
+#define CARD_ROWS 5                             /* the name's first row and rows, with ZONE's */
+#define CARD_ROWS_HIGH 7
+
+static unsigned char card_bank, card_number, card_pose, card_x, sonic_card_x, act_card_x;   /* (card_x: how far to the right the name is) */
+
+static void card_image(unsigned char image, unsigned char x, unsigned char y)
 {
-	put_picture_at(CARDS + card_places[act].bank, card_places[act].at, (const unsigned char *)card_places[act].at + 4, 0);
+	const unsigned char *piece = (const unsigned char *)CARD_SPRITES + 4 + image * 3;
+	unsigned char count = *piece;
+	piece = *(const unsigned char **)(piece + 1);
+	for (; count; count--, piece += 3)
+		SMS_addSprite((unsigned char)(48 + x + piece[0]), (unsigned char)(24 - 4 + y + piece[1]), piece[2]);
+}
+
+/* the sprites at their places, for the next VBLANK */
+static void card_sprites(void)
+{
+	SMS_mapROMBank(picture_first_bank + CARDS + CARD_SPRITES_BANK);
+	SMS_initSprites();
+	card_image(card_pose, sonic_card_x, 0x60);
+	if (card_number < 2)
+		card_image(3 + card_number, act_card_x, 0x62);
+	SMS_mapROMBank(card_bank);
+}
+
+/* the picture's last 4 columns, or nothing there: while the name is far to the right they would be seen at the left */
+static void card_columns(unsigned char there)
+{
+	unsigned char row;
+	for (row = CARD_ROWS; row < CARD_ROWS + CARD_ROWS_HIGH; row++)
+		vram_out(0x3800 + ((row + 3) * 32 + 6 + 16) * 2, (const unsigned char *)(MAPS + (there ? row * 20 + 16 : 0)), 8);
+}
+
+/* act's card, in its place or (coming) before anything of it but Sonic is on the screen */
+static void put_card(unsigned char act, unsigned char coming)
+{
+	const unsigned char *tiles;
+	unsigned int count;
+
+	card_number = card_places[act].number;
+	card_pose = coming ? 0 : 2;
+	card_x = coming ? 0x80 : 0;
+	sonic_card_x = coming ? 0x50 : CARD_SONIC_X;
+	act_card_x = coming ? (unsigned char)-0x1C : CARD_ACT_X;
+	card_bank = picture_first_bank + CARDS + card_places[act].bank;
+	put_hidden(CARDS + card_places[act].bank, card_places[act].at, 0);
+	if (coming)
+		card_columns(0);
+	SMS_mapROMBank(picture_first_bank + CARDS + CARD_SPRITES_BANK);
+	tiles = *(const unsigned char **)(CARD_SPRITES + 2);
+	for (count = 0; count < *(const unsigned int *)CARD_SPRITES; count += 8, tiles += 256)
+		vram_out(0x2000 + count * 32, tiles, 0);
+	card_sprites();
+	SMS_copySpritestoSAT();
+	SMS_setBGScrollX(card_x);
+	show_picture(LINES);
 }
 
 unsigned char pictures_select(void) __banked
 {
-	unsigned char act = 0, was = 0xFF, now;
+	unsigned char act = 0, was = 0xFF, now, last = acts_count - 1;
 
-	if (!(SMS_getKeysStatus() & PORT_A_KEY_2))
+	if (chosen)                                 /* CONTINUE: the acts it has been to (spa has a screen of its own for it: ContSel) */
+	{
+		last = save_cleared < last ? save_cleared : last;
+		act = save_next < last ? save_next : last;
+	}
+	else if (!(SMS_getKeysStatus() & PORT_A_KEY_2))
 		return 0;
 	for (;;)
 	{
-		put_card(act);
+		put_card(act, 0);
 		do
 		{
 			SMS_waitForVBlank();
@@ -566,18 +719,54 @@ unsigned char pictures_select(void) __banked
 		if (pressed & PORT_A_KEY_1)
 			return act;
 		if (pressed & PORT_A_KEY_RIGHT)
-			act = act + 1 == acts_count ? 0 : act + 1;
+			act = act == last ? 0 : act + 1;
 		else
-			act = act ? act - 1 : acts_count - 1;
+			act = act ? act - 1 : last;
 	}
 }
 
 void pictures_card(unsigned char act) __banked
 {
+	unsigned char step;
+
 	last_keys = 0xFF;
-	put_card(act);
-	wait_frames(100);
+	put_card(act, 1);
+	for (step = 0; step < 67; step++)
+	{
+		if (step >= 10 && step < 17)            /* TitleCard_Slide */
+		{
+			card_x = step == 16 ? 0 : card_x - 0x14;
+			if (step >= 13)
+				sonic_card_x = card_x + CARD_SONIC_X;
+		}
+		else if (step >= 21 && step < 26)       /* TCardAct_In */
+			act_card_x = step == 25 ? CARD_ACT_X : act_card_x + 0x14;
+		else if (step == 27 || step == 28)      /* TitleCard_Anim2 */
+			card_pose++;
+		else if (step >= 61)                    /* TitleCard_Out, TCardAct_Out */
+		{
+			card_x += 0x16;
+			if (step < 63)
+				sonic_card_x -= 0x16;
+			else
+				act_card_x -= 0x16;
+		}
+		card_sprites();
+		if (wait_frame())
+			break;
+		SMS_setBGScrollX(card_x);
+		SMS_copySpritestoSAT();
+		if (wait_frame())
+			break;
+		if (step == 13)
+			card_columns(1);
+		else if (step == 64)
+			card_columns(0);
+	}
 	SMS_waitForVBlank();
 	SMS_displayOff();
+	SMS_setBGScrollX(0);
+	SMS_initSprites();
+	SMS_copySpritestoSAT();
 	picture_shown = 0;
 }

@@ -18,6 +18,7 @@ import argparse
 import re
 import sys
 from collections import Counter
+from itertools import product
 from pathlib import Path
 
 from PIL import Image
@@ -25,7 +26,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gg_format  # noqa: E402
 from convert import pack  # noqa: E402
-from convert_objects import palette_of  # noqa: E402
+from convert_objects import named_layouts, palette_of, picture  # noqa: E402
 from convert_player import pieces_of, tile_pixels  # noqa: E402
 from grab_pictures import FADE_FRAMES, RING_FRAMES  # noqa: E402
 
@@ -38,6 +39,7 @@ PRESS_WIDTH = 56                                # PRESS is in the first 56 pixel
 ONE = ("..3331..", ".33331..", "333331..", "113331..", "..3331..", "..3331..", "..3331..", "..1111..")   # gg_edits.txt's 1
 OPTIONS_TILES = ("1E37", "1E38", "1E39", "1E3A", "1E3B", "1E23", "1E25")     # gg_edits.txt's OPTIONS
 MENU_ROWS = range(120 - TITLE_TOP, 142 - TITLE_TOP)      # the menu's lines; under them, the title's copyright
+SAVED_ROWS, SAVED_DOWN = range(115 - TITLE_TOP, 145 - TITLE_TOP), 4     # with CONTINUE; so many lines lower, all in TEXT_ROWS
 UNSIGNED = 9                                    # the last of FADE_FRAMES with no copyright
 HAND_ROWS, TEXT_ROWS = (1, 7), (14, 4)          # the strips' first row and rows (src/pictures.c)
 OPTION_ROWS = (3, 5, 7, 9, 15)
@@ -83,24 +85,24 @@ def press_one(clean, pressed):
     return out
 
 
-def menu_options(clean, menu):
-    """clean with the title's menu: menu's START and arrow, and OPTIONS where its GO TO ROOM is"""
+def menu_options(clean, menu, menu_rows=MENU_ROWS, down=0):
+    """clean with the title's menu: menu's START (and CONTINUE) and arrow, and OPTIONS where its GO TO ROOM is, down lines lower"""
     text = (HERE / "assets" / "gg_edits.txt").read_text(encoding="utf-8")
     tiles = {name: rows.split() for name, rows in re.findall(r"^\[tile (\w+)\]\n((?:[.123]{8}\n){8})", text, re.M)}
     out = [list(row) for row in clean]
-    spots = [(x, y) for y in MENU_ROWS for x in range(WIDTH - 32) if menu[y][x] != clean[y][x]]     # (TM is at the right)
+    spots = [(x, y) for y in menu_rows for x in range(WIDTH - 32) if menu[y][x] != clean[y][x]]     # (TM is at the right)
     rows = sorted({y for _, y in spots})
-    second = next(b for a, b in zip(rows, rows[1:]) if b > a + 1)       # GO TO ROOM's first line
+    second = [b for a, b in zip(rows, rows[1:]) if b > a + 1][-1]       # GO TO ROOM's first line
     left = min(x for x, y in spots if y < second and menu[y][x] == text_colours(clean, menu, spots)[0])    # START's S
     white, dark = text_colours(clean, menu, spots)
     for x, y in spots:
         if y < second or x < left - 1:
-            out[y][x] = menu[y][x]
+            out[y + down][x] = menu[y][x]
     for n, name in enumerate(OPTIONS_TILES):
         for j, row in enumerate(tiles[name]):
             for i, c in enumerate(row):
                 if c != ".":
-                    out[second + j][left + n * 8 + i] = white if c == "3" else dark
+                    out[second + down + j][left + n * 8 + i] = white if c == "3" else dark
     return out
 
 
@@ -186,29 +188,125 @@ def one_picture(name, path, top):
     return [made.bank(made.entries(cells))], {}
 
 
+# the cards' sprites: Sonic standing, raising his hand and with it up, then ACT 1 and ACT 2 (the number's place from the word's:
+# title_cards.txt's scripts); his place and the word's when they are in (TitleCard_Slide, TCardAct_In)
+CARD_SONIC, CARD_ACT = (0x14, 0x60), (0x38, 0x62)
+CARD_IMAGES = ((("title_cards_f0", 0x4E, 0, 0),), (("TitleCard_f0", 0x4E, 0, 0),), (("TitleCard_f1", 0x4E, 0, 0),),
+               (("TCardAct_f0", 0x4F, 0, 0), ("TCard_f0", 0x4D, 18, 4)), (("TCardAct_f0", 0x4F, 0, 0), ("TCard_f2", 0x4D, 20, 4)))
+
+
+def card_images():
+    rom, named = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc").read_bytes(), named_layouts("D:/vs-cheviman/spa-decomp/assets/sprites")
+    out = []
+    for layers in CARD_IMAGES:
+        image = {}
+        for name, colours, dx, dy in reversed(layers):
+            image |= {(x + dx, y + dy): c for (x, y), c in picture(rom, [(name, colours)], named).items()}
+        out.append(image)
+    return out
+
+
+def cuts_of(image):
+    """image cut in sprites for each of the 8 heights its rows of tiles can be at; in a row each is at the leftmost pixel left"""
+    out = []
+    for dy in range(8):
+        cut = []
+        for top in range(-64 - dy, 64, 8):
+            columns = sorted({x for x, y in image if top <= y < top + 8})
+            while columns:
+                cut.append((columns[0], top))
+                columns = [x for x in columns if x >= columns[0] + 8]
+        out.append(cut)
+    return out
+
+
+def card_sprites(images, line, at):
+    """The tiles' count and the tiles' address; for each image its pieces' count and address; the pieces (x, y, tile); the tiles.
+    The cuts are the ones with the fewest lines with over 8 sprites when all is in its place, then the fewest sprites"""
+    entry_of = {c: line.index(c, 1) for c in {c for image in images for c in image.values()}}
+    cuts = [cuts_of(image) for image in images]
+    lines = [[Counter((CARD_SONIC if n < 3 else CARD_ACT)[1] + top + j for _, top in cut for j in range(8)) for cut in cuts[n]]
+             for n in range(len(images))]
+    over = lambda one, other: sum(max(0, one[y] + other[y] - 8) for y in one)
+    worst, chosen = None, None
+    for one, two in product(range(8), repeat=2):
+        numbers = [lines[3][one], lines[4][two]]
+        poses = [min((sum(over(lines[n][dy], number) for number in numbers), len(cuts[n][dy]), dy) for dy in range(8)) for n in range(3)]
+        found = sum(p[0] for p in poses), sum(p[1] for p in poses) + len(cuts[3][one]) + len(cuts[4][two])
+        if worst is None or found < worst:
+            worst, chosen = found, [p[2] for p in poses] + [one, two]
+    tiles, pieces = {}, []
+    for image, cut in zip(images, (cuts[n][dy] for n, dy in enumerate(chosen))):
+        left_over, piece = dict(image), b""
+        for left, top in cut:
+            tile = tuple(entry_of.get(left_over.pop((left + i, top + j), None), 0) for j in range(8) for i in range(8))
+            piece += bytes((left & 255, top & 255, tiles.setdefault(tile, len(tiles))))
+        pieces.append(piece)
+        if left_over:
+            sys.exit("the cards' sprites: some pixels are in no sprite")
+    out, place = b"", 0x8000 + at + 4 + 3 * len(images)
+    for piece in pieces:
+        out += bytes((len(piece) // 3,)) + place.to_bytes(2, "little")
+        place += len(piece)
+    data = len(tiles).to_bytes(2, "little") + place.to_bytes(2, "little") + out + b"".join(pieces)
+    return data + b"".join(bytes(gg_format.encode_tile(list(tile))) for tile in tiles), \
+        f"the cards' sprites: {len(tiles)} tiles, {worst[0]} past 8 on a line"
+
+
 def cards(acts):
-    """The acts' cards, as many as fit in each bank; CARD_PLACES: each one's bank and its place in it"""
-    banks, places = [], []
+    """The acts' cards, as many as fit in each bank: the zone's name, and Sonic and the act's number as sprites, which come in and
+    go (src/pictures.c). CARD_PLACES: each one's bank, its place in it and its number (0 ACT 1, 1 ACT 2, 2 none); CARD_SPRITES"""
+    banks, places, images = [], [], card_images()
+
+    def drawn(screen, image, at, colour=lambda c: c):
+        for (x, y), c in image.items():
+            if 0 <= at[0] + x < WIDTH and 0 <= at[1] + y < len(screen):
+                screen[at[1] + y][at[0] + x] = colour(c)
+
+    def add(n, data, said):
+        banks[n] = banks[n][0] + data, "; ".join(filter(None, (banks[n][1], said)))
+    sprite_line = None
     for act in acts:
-        cells = cells_of(colours_of(PICTURES / f"{act}.bmp", TOP))
+        kind = {"act1": 0, "act2": 1}.get(act.rsplit("_", 1)[-1], 2)
+        screen = lines_of(PICTURES / f"{act}_name.bmp")
+        drawn(screen, images[0], CARD_SONIC, lambda c: 0xFFF)
+        whole = [list(row) for row in screen]
+        if kind < 2:
+            drawn(whole, images[3 + kind], CARD_ACT)
+        drawn(whole, images[2], CARD_SONIC)
+        if whole != lines_of(PICTURES / f"{act}.bmp"):
+            sys.exit(f"{act}: its card is not its name, Sonic and its number")
+        cells = cells_of(screen[TOP:TOP + HEIGHT])
         made = Set(act, cells)
+        if any(key is not None for key in made.keys[1][1:]):
+            sys.exit(f"{act}: its name's colours are in both lines")
+        his = sorted({c for image in images for c in image.values()})
+        sprite_line = made.keys[1] = ([made.back] + his + [None] * 15)[:16]
         maps = made.entries(cells)
         size = len(made.bank(maps)[0])
         if not banks or len(banks[-1][0]) + size > 16384:
             banks.append((b"", ""))
         at = len(banks[-1][0])
-        data, said = made.bank(maps, at=at)
-        banks[-1] = banks[-1][0] + data, "; ".join(filter(None, (banks[-1][1], said)))
-        places.append((len(banks) - 1, at))
-    return banks, {"CARD_PLACES": ", ".join(f"{{ {bank}, 0x{0x8000 + at:X} }}" for bank, at in places)}
+        add(-1, *made.bank(maps, at=at))
+        places.append((len(banks) - 1, at, kind))
+    size = len(card_sprites(images, sprite_line, 0)[0])
+    room = [n for n, (data, _) in enumerate(banks) if len(data) + size <= 16384]
+    if not room:
+        banks.append((b"", ""))
+        room = [len(banks) - 1]
+    at = len(banks[room[0]][0])
+    add(room[0], *card_sprites(images, sprite_line, at))
+    return banks, {"CARD_PLACES": ", ".join(f"{{ {bank}, 0x{0x8000 + at:X}, {kind} }}" for bank, at, kind in places),
+                   "CARD_SPRITES_BANK": room[0], "CARD_SPRITES": f"0x{0x8000 + at:X}"}
 
 
 def title():
-    """The title: the picture with no text, the hand's 3 places, the text's 5 (none, the copyright, PRESS 1, the menu on START and
-    on OPTIONS), the sky's palettes from black"""
+    """The title: the picture with no text, the hand's 3 places, the text's 8 (none, the copyright, PRESS 1, the menu on START and
+    on OPTIONS, the one with CONTINUE on each), the sky's palettes from black"""
     hands = [colours_of(PICTURES / f"title_{n}.bmp", TITLE_TOP) for n in (0, 1, 2)]
     pressed = colours_of(PICTURES / "title_press.bmp", TITLE_TOP)
     menus = [colours_of(PICTURES / f"menu_{n}.bmp", TITLE_TOP) for n in (0, 1)]
+    saved = [colours_of(PICTURES / f"menu_saved_{n}.bmp", TITLE_TOP) for n in (0, 1, 2)]
     signed = hands[0]
     steps = [colours_of(PICTURES / f"opening_{n}.bmp", TITLE_TOP) for n in FADE_FRAMES]
     # the lines under the menu, from the last step with no copyright yet, in the colours that come of its
@@ -219,10 +317,12 @@ def title():
             if signed[y][x] == steps[-1][y][x]:
                 comes.setdefault(early[y][x], Counter())[signed[y][x]] += 1
     clean = signed[:MENU_ROWS.stop] + [[comes[c].most_common(1)[0][0] for c in row] for row in early[MENU_ROWS.stop:]]
-    screens = [clean, signed, press_one(signed, pressed), *(menu_options(clean, menu) for menu in menus)]
+    screens = [clean, signed, press_one(signed, pressed), *(menu_options(clean, menu) for menu in menus),
+               *(menu_options(clean, menu, SAVED_ROWS, SAVED_DOWN) for menu in saved)]
     parts = [cells_of(clean)] + [cells_of(s, *HAND_ROWS) for s in hands] + [cells_of(s, *TEXT_ROWS) for s in screens]
-    made = Set("title", [cell for part in parts[:-2] for cell in part], menu=[cell for part in parts[-2:] for cell in part])
-    maps = b"".join(made.entries(part) for part in parts)
+    made = Set("title", [cell for part in parts[:-5] for cell in part], menu=[cell for part in parts[-5:] for cell in part])
+    maps = made.entries(parts[0])
+    strips = b"".join(made.entries(part) for part in parts[1:])      # (after the SEGA logo's: the title's bank is full)
     # the sky comes up in the palette: a colour in each step is what most of its pixels that do not change place are then
     seen = [{} for _ in steps]
     for y in range(HEIGHT):
@@ -234,8 +334,7 @@ def title():
     first = min(range(3), key=lambda n: sum(a != b for y in range(56) for a, b in zip(hands[n][y], steps[-1][y])))
     data, said = made.bank(maps + palettes)
     said += f", {made.changed} of the menu's pixels in the nearest colour, the fade's hand is {first}"
-    hand_cells, text_cells = HAND_ROWS[1] * 20, TEXT_ROWS[1] * 20
-    return [(data, said)], {"TITLE_HANDS": 360, "TITLE_TEXTS": 360 + 3 * hand_cells, "TITLE_FADE": 0x8000 + 68 + len(maps),
+    return [(data, said)], {"strips": strips, "TITLE_TEXTS": 3 * HAND_ROWS[1] * 20, "TITLE_FADE": 0x8000 + 68 + len(maps),
                             "TITLE_FADES": len(steps)}
 
 
@@ -474,6 +573,8 @@ def main():
         path.unlink()
     kept.unlink(missing_ok=True)
     done = [job() for job in jobs]              # (one after the other: 12 s, in 8 threads 31)
+    strips, (logo, said) = done[2][1].pop("strips"), done[0][0][0]
+    done[0] = [(checked("sega", logo + strips), said)], {"TITLE_STRIPS": 0x8000 + len(logo)}
     bank, places = args.first_bank, {}
     for banks, where in done:
         places |= where

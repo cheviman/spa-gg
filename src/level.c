@@ -159,9 +159,12 @@ void level_column_run(void) __naked
 	00105$:
 		ld	(_run_left), a
 		ld	a, e
+		exx                         ; the other registers: B how many, H variant_in's page
+		ld	b, a
+		ld	h, #0xDC
+		exx
 		ld	de, (_queue_end)
 	00106$:
-		.db	0x08                ; ex af,af (the assembler wants the quote, SDCC does not)
 		ld	a, c
 		ld	(de), a
 		inc	de
@@ -171,21 +174,19 @@ void level_column_run(void) __naked
 		ld	a, (hl)             ; the slot
 		ld	(de), a
 		inc	de
-		inc	hl
-		push	hl
-		push	bc
-		ld	c, a
+		inc	l
+		exx
+		ld	l, a
+		exx
 		ld	a, (hl)             ; the entry's high byte
 		and	a, #0x1E
 		ld	(de), a
 		inc	de
 		xor	a, (hl)             ; and the variant
-		ld	l, c
-		ld	h, #0xDC            ; variant_in
+		exx
 		cp	a, (hl)
 		call	NZ, bring_tile
-		pop	bc
-		pop	hl
+		exx
 		ld	a, l                ; the cell under it: 8 bytes on, in the same 32
 		add	a, #7
 		ld	l, a
@@ -193,33 +194,34 @@ void level_column_run(void) __naked
 		ld	a, c
 		add	a, #32
 		ld	c, a
-		jr	NC, 00107$
-		inc	b
-	00107$:
+		jr	C, 00107$
+		jp	P, 00108$
 		ld	a, b
 		cp	a, #3
 		jr	NZ, 00108$
-		bit	7, c
-		jr	Z, 00108$
 		res	7, c
 		ld	b, #0
+		jr	00108$
+	00107$:
+		inc	b
 	00108$:
-		.db	0x08                ; ex af,af (the assembler wants the quote, SDCC does not)
-		dec	a
-		jr	NZ, 00106$
+		exx
+		dec	b
+		exx
+		jp	NZ, 00106$
 		ld	(_queue_end), de
 		ld	a, (_run_left)
 		or	a, a
 		jp	NZ, 00101$
 		ret
 
-	; bring_tile: the slot at HL (variant_in) gets the variant A: its tile is queued. Keeps DE
+	; bring_tile: the slot at HL (variant_in) gets the variant A: its tile is queued. Keeps H and BC
 	bring_tile:
+		push	bc
 		ld	(hl), a
 		rlca
 		rlca
 		rlca
-		push	de
 		ld	c, a
 		ld	b, l
 		ld	h, #0
@@ -244,7 +246,8 @@ void level_column_run(void) __naked
 		ld	(hl), #0
 		inc	hl
 		ld	(_tile_queue_end), hl
-		pop	de
+		pop	bc
+		ld	h, #0xDC
 		ret
 	__endasm;
 }
@@ -303,9 +306,12 @@ void level_row_run(void) __naked
 	00405$:
 		ld	(_run_left), a
 		ld	a, e
+		exx                         ; the other registers: B how many, H variant_in's page
+		ld	b, a
+		ld	h, #0xDC
+		exx
 		ld	de, (_queue_end)
 	00406$:
-		.db	0x08                ; ex af,af (the assembler wants the quote, SDCC does not)
 		ld	a, c
 		ld	(de), a
 		inc	de
@@ -315,22 +321,20 @@ void level_row_run(void) __naked
 		ld	a, (hl)             ; the slot
 		ld	(de), a
 		inc	de
-		inc	hl
-		push	hl
-		push	bc
-		ld	c, a
+		inc	l
+		exx
+		ld	l, a
+		exx
 		ld	a, (hl)             ; the entry's high byte
 		and	a, #0x1E
 		ld	(de), a
 		inc	de
 		xor	a, (hl)             ; and the variant
-		ld	l, c
-		ld	h, #0xDC            ; variant_in
+		exx
 		cp	a, (hl)
 		call	NZ, bring_tile
-		pop	bc
-		pop	hl
-		inc	hl
+		exx
+		inc	l
 		; the place a column right, modulo 32 columns
 		inc	c
 		ld	a, c
@@ -340,9 +344,10 @@ void level_row_run(void) __naked
 		sub	a, #32              ; (B stays: inc c does not carry into it)
 		ld	c, a
 	00407$:
-		.db	0x08                ; ex af,af (the assembler wants the quote, SDCC does not)
-		dec	a
-		jr	NZ, 00406$
+		exx
+		dec	b
+		exx
+		jp	NZ, 00406$
 		ld	(_queue_end), de
 		ld	a, (_run_left)
 		or	a, a
@@ -796,18 +801,16 @@ void level_take_wall(unsigned int x, unsigned int y)
 	taking_wall = 0;
 }
 
-/* Takes the ring in the 16x16 cell of the act's pixel (x, y), y down; 1 when there was one (spa's BreakFGCell) */
-unsigned char level_take_ring(unsigned int x, unsigned int y)
+static unsigned int take_x, take_y, take_n;     /* level_take_ring's point, and what find_ring says of it */
+
+/* the ring take_n, or the wall's cell */
+static unsigned char take_found(void)
 {
-	unsigned char column, bit, k;
-	unsigned int n, cell_x, cell_y;
+	unsigned int x = take_x, y = take_y, cell_x, cell_y;
+	const unsigned int n = take_n;
+	const unsigned char column = x >> 5;
+	unsigned char bit, k;
 	const unsigned char *under;
-	if (x >= LEVEL_WIDTH * 32 || y >= LEVEL_HEIGHT * 32)
-		return 0;
-	column = x >> 5;
-	n = find_ring(column, (unsigned char)(y >> 3) & 0xFE | ((unsigned char)x & 0x10 ? 1 : 0));
-	if (n == NO_RING)
-		return 0;
 	bit = ring_bit[(unsigned char)n & 7];
 	if ((rings_taken[n >> 3] | wall_bits[n >> 3] ^ taking_wall) & bit)
 		return 0;
@@ -824,6 +827,61 @@ unsigned char level_take_ring(unsigned int x, unsigned int y)
 			put_cell(under, row_place((unsigned char)(y - window_y)) + (x & 31));
 	}
 	return 1;
+}
+
+/* Takes the ring in the 16x16 cell of the act's pixel (x, y), y down; 1 when there was one (spa's BreakFGCell). Most have none:
+   ~400 cycles */
+unsigned char level_take_ring(unsigned int x, unsigned int y) __naked
+{
+	(void)x;
+	(void)y;
+	__asm
+		ld	(_take_x), hl
+		ld	(_take_y), de
+		ld	b, l
+		ld	a, h
+		cp	a, #0x20
+		jr	NC, 02301$
+		add	hl, hl
+		add	hl, hl
+		add	hl, hl
+		ld	a, (_act)           ; the width
+		ld	c, h                ; the column
+		dec	a
+		cp	a, h
+		jr	C, 02301$
+		ld	a, d
+		cp	a, #0x20
+		jr	NC, 02301$
+		ex	de, hl
+		add	hl, hl
+		add	hl, hl
+		add	hl, hl
+		ld	a, (_act + 1)       ; the height
+		dec	a
+		cp	a, h
+		jr	C, 02301$
+		add	hl, hl
+		add	hl, hl
+		ld	a, h                ; the place: y >> 3 without its last bit, and the half of the column
+		and	a, #0xFE
+		bit	4, b
+		jr	Z, 02302$
+		inc	a
+	02302$:
+		ld	l, a
+		ld	a, c
+		call	_find_ring
+		ld	a, d
+		and	a, e
+		inc	a
+		ret	Z                   ; (NO_RING; A 0)
+		ld	(_take_n), de
+		jp	_take_found
+	02301$:
+		xor	a, a
+		ret
+	__endasm;
 }
 
 /* All the act's rings back (a new act, a new life) */
@@ -903,13 +961,106 @@ void level_turn_rings(unsigned char timer)
 }
 
 /* The scroll registers for the camera: the GG screen is the display's x 48-207, y 24-167 */
-static void set_scroll(void)
+static unsigned int most_x, most_y;             /* level_start's: the camera's last place in the act, */
+static unsigned int most_column, most_row;      /* and the window's */
+static unsigned int to_x, to_y;                 /* the window's place for the camera */
+
+/* The camera kept in the act (a cell short of its edge, so that the screen's 21st column and 19th row stay in it), its scroll
+   registers, and to_x, to_y: the window's first cell for the camera's, MARGIN before it, kept in the act (the window then holds more
+   on the other side). 0 when that is the window's place. ~900 cycles; in C they were 3,000 */
+static unsigned char aim(int x, int y) __naked
 {
-	unsigned int y = camera_y + 224 - 24;
-	while (y >= 224)
-		y -= 224;
-	scroll_x = (unsigned char)(48 - camera_x);
-	scroll_y = (unsigned char)y;
+	(void)x;
+	(void)y;
+	__asm
+		ld	bc, (_most_x)
+		call	02201$
+		ld	(_camera_x), hl
+		ld	a, #48
+		sub	a, l
+		ld	(_scroll_x), a
+		ld	bc, (_most_column)
+		call	02204$
+		ld	(_to_x), hl
+		ex	de, hl
+		ld	bc, (_most_y)
+		call	02201$
+		ld	(_camera_y), hl
+		push	hl
+		ld	bc, #200            ; (camera_y + 224 - 24) % 224: 256 is 32 more
+		add	hl, bc
+		ld	a, h
+		ld	h, #0
+		cp	a, #7               ; (7 of them are 224: nothing)
+		jr	C, 02208$
+		sub	a, #7
+	02208$:
+		rrca
+		rrca
+		rrca
+		ld	c, a
+		ld	b, h
+		add	hl, bc
+		ld	bc, #-224
+	02206$:
+		add	hl, bc
+		jr	C, 02206$
+		ld	a, l
+		add	a, #224
+		ld	(_scroll_y), a
+		pop	hl
+		ld	bc, (_most_row)
+		call	02204$
+		ld	(_to_y), hl
+		ld	bc, (_level_window_y)
+		or	a, a
+		sbc	hl, bc
+		jr	NZ, 02207$
+		ld	hl, (_to_x)
+		ld	bc, (_level_window_x)
+		sbc	hl, bc
+		jr	NZ, 02207$
+		xor	a, a
+		ret
+	02207$:
+		ld	a, #1
+		ret
+	; HL from 0 to BC
+	02201$:
+		bit	7, h
+		jr	NZ, 02203$
+	02202$:
+		or	a, a
+		sbc	hl, bc
+		jr	NC, 02205$
+		add	hl, bc
+		ret
+	02205$:
+		ld	h, b
+		ld	l, c
+		ret
+	02203$:
+		ld	hl, #0
+		ret
+	; HL / 8 - MARGIN, from 0 to BC
+	02204$:
+		ld	a, l
+		srl	h
+		rra
+		srl	h
+		rra
+		srl	h
+		rra
+		ld	l, a
+		or	a, h
+		jr	Z, 02203$
+		dec	hl
+		ld	a, l
+		or	a, h
+		jr	Z, 02203$
+		dec	hl
+		jr	02202$
+	__endasm;
 }
 
 /* A step's scroll is the next flush's. The cells and the tiles need no such thing: the ones of the step after it may go
@@ -1000,6 +1151,12 @@ void level_flush_isr(void)
 	if (queue_head != queue_end && tile_queue_head == tile_queue_end && sent < ISR_CELL_TILES)
 	{
 		cell_cap = (ISR_CELL_TILES - sent) * ISR_TILE_CELLS;
+		sent = 0xFF - SMS_getVCount();      /* the VBLANK's lines left, an entry and a quarter each: it can begin late (compact_queues) */
+		if (sent > 0x3F || sent < 4)
+			return;
+		sent += sent >> 2;
+		if (cell_cap > sent)
+			cell_cap = sent;
 		level_flush_cells();
 	}
 #endif
@@ -1037,16 +1194,6 @@ static unsigned char room(void)
 	       && (unsigned int)(tile_queue_end - tile_queue) <= (QUEUE_TILES - WINDOW_W) * 4;
 }
 
-/* The window's first cell for the camera's first cell c: MARGIN before it, kept in the act (the window then holds
-   more on the other side) */
-static unsigned int window_at(unsigned int c, unsigned int cells, unsigned int size)
-{
-	if (c < MARGIN)
-		return 0;
-	c -= MARGIN;
-	return c > cells - size ? cells - size : c;
-}
-
 /* The whole window brought at once, the screen off (a camera jump past the margin). It takes several frames: the
    frame interrupt is held off, since its read of the VDP's status between the two bytes of an address sent to the
    control port would make the VDP take the next byte as the address's first (the tiles then go elsewhere) */
@@ -1060,10 +1207,9 @@ static void level_bring_all(void)
 	flush_lines = 0;
 	tile_queue_head = tile_queue_end = tile_queue;
 	queue_head = queue_end = queue_cells;
-	window_x = window_at(camera_x >> 3, LEVEL_WIDTH * 4, WINDOW_W);
-	window_y = window_at(camera_y >> 3, LEVEL_HEIGHT * 4, WINDOW_H);
+	window_x = to_x;
+	window_y = to_y;
 	window_place_y = (window_y % 28) * 32;
-	set_scroll();
 	for (k = 0; k < WINDOW_H; k++)
 	{
 		level_bring_row(window_y + k, row_place(k));
@@ -1088,14 +1234,6 @@ static void level_bring_all(void)
 	__asm
 		ei
 	__endasm;
-}
-
-/* The camera kept in the act: a cell short of its edge, so that the screen's 21st column and 19th row stay in it */
-static void set_camera(int x, int y)
-{
-	int most_x = LEVEL_WIDTH * 32 - 168, most_y = LEVEL_HEIGHT * 32 - 152;
-	camera_x = x < 0 ? 0 : x > most_x ? most_x : x;
-	camera_y = y < 0 ? 0 : y > most_y ? most_y : y;
 }
 
 /* The border's colour, which is the whole screen's while it is off, is line 1's first: black, until level_start has the
@@ -1139,7 +1277,11 @@ void level_start(int x, int y)
 #endif
 	level_black();
 	patch_on = level_patch_on = 0;              /* (a boss's, of the life before) */
-	set_camera(x, y);
+	most_x = LEVEL_WIDTH * 32 - 168;
+	most_y = LEVEL_HEIGHT * 32 - 152;
+	most_column = LEVEL_WIDTH * 4 - WINDOW_W;
+	most_row = LEVEL_HEIGHT * 4 - WINDOW_H;
+	aim(x, y);
 	level_bring_all();
 	__asm
 		di
@@ -1162,12 +1304,13 @@ void level_start(int x, int y)
    JUMP cells, or one the queues have no room for, brings it again with the screen off (a frame black) */
 void level_move(int x, int y)
 {
-	unsigned int to_x, to_y;
-	unsigned char runs = 0;                     /* the columns and rows this step has brought */
-	set_camera(x, y);
-	set_scroll();
-	to_x = window_at(camera_x >> 3, LEVEL_WIDTH * 4, WINDOW_W);
-	to_y = window_at(camera_y >> 3, LEVEL_HEIGHT * 4, WINDOW_H);
+	static unsigned char runs;                  /* the columns and rows this step has brought */
+	if (!aim(x, y))
+	{
+		compact_queues();
+		return;
+	}
+	runs = 0;
 	if (to_x + JUMP < window_x || window_x + JUMP < to_x || to_y + JUMP < window_y || window_y + JUMP < to_y)
 		goto jump;
 	compact_queues();

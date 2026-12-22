@@ -5,7 +5,10 @@
 
 extern volatile unsigned char picture_shown;    /* a picture is on: the frame interrupt leaves the VDP alone */
 
-void pictures_opening(void) __banked;                    /* the logo, ChevimanPorts's splash and the title, until a button */
+#define PICTURES_DEMOS 2
+unsigned char pictures_opening(unsigned char title) __banked;       /* the logo and ChevimanPorts's splash (not with title), the title, until a
+                                                           button: 0; or 30 seconds with none: the demo to play, 1 or 2 */
+unsigned char pictures_demo(void) __banked;              /* the demo's pad in a step; FFh: it has ended */
 unsigned char pictures_continue(unsigned char left) __banked;     /* CONTINUE ?, with so many left: 1 when one is taken */
 unsigned char pictures_select(void) __banked;            /* with 2 held as the title ends: LEFT and RIGHT go through the acts' cards,
                                                            1 takes one; the act's number, 0 without it */

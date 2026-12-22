@@ -19,9 +19,10 @@ reference each piece is ported from and checked against, as at the start of this
 (`--spa`, stage 5's measures) stays as a reference, 6 times over the budget.
 
 What it has (22-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
-tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, the 13 acts
-one after the other, from Neo South Island to Last Utopia, with their objects, enemies and bosses, the HUD (time, rings, lives), the capsules, the acts' end with the tally, the pause, the breakable walls, the rings lost when hurt,
-the pits and the deaths, the lampposts, the Game Over and the Continue; after Last Utopia, or with no continue taken, the title again.
+tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, CONTINUE when there is a save, OPTIONS), the attract
+demo, the acts' cards with their movement, the 14 acts one after the other, from Neo South Island to Last Utopia and, with the six emeralds, Chaotic Space, with their objects, enemies and bosses, the HUD (time, rings, lives), the capsules, the acts' end with the tally, the pause, the breakable walls, the rings lost when hurt,
+the pits, the crushing and the other deaths, the lampposts, the big rings and the six special stages with their results, the scenes after Knuckles, after Silver Sonic
+and before Chaotic Space, the bad and the good ending with the credits, the save, the Game Over and the Continue.
 
 - A step is shown 2 VBLANKs after the last by the frame interrupt (main.c's count_vblank), and the next one is computed
   meanwhile, so only the average has to be under 119,472 cycles. Holding right in act 1: ~109,600 on average before the sound (about a
@@ -30,11 +31,11 @@ the pits and the deaths, the lampposts, the Game Over and the Continue; after La
 - The acts are banks of data (src/acts.h, tools/pack_acts.py): one more act is one more name in build.py's GAME_ACTS,
   its card in tools/grab_pictures.py, and its objects' types.
 - OPTIONS is spa's GAME OPTION without AUTO POWER OFF: DIFFICULTY (EASY leaves out the objects with parameter 1), TIME OUT
-  (10 minutes kill him), PLAYER (1, 3 or 5 lives), and PLAY AS, the port's (21-12-2026, Sebas). They last until the
-  console is turned off. GO TO ROOM's trial, duel and puzzle rooms are not in the port.
+  (10 minutes kill him), PLAYER (1, 3 or 5 lives), and PLAY AS, the port's (21-12-2026, Sebas). They are kept
+  in the save. GO TO ROOM's trial, duel and puzzle rooms are not in the port.
 - Tails plays as Sonic does, as in spa (curPlayerChr 4), where only the duel's second player has him: his frames, his
   scripts and his tails (game.c's tails_draw). The sprites' line of colours has his six instead of Sonic's, so each act has its objects'
-  frames twice (pack_acts.py). The card and the HUD's icon stay Sonic's, as spa's. `--tails` starts the option on him.
+  frames twice (pack_acts.py). In the special stages he is Sonic: spa has no drawings of Tails there. The card and the HUD's icon stay Sonic's, as spa's. `--tails` starts the option on him.
 - The opening's ring is a stream of steps, a VBLANK's worth each (convert_pictures.py's ring); it follows the Pocket's frames 809 to 1058.
 - The logo, the title and the cards are pictures of the Pocket's own screens (tools/grab_pictures.py runs the reference
   emulator, tools/convert_pictures.py makes the tiles; none of it is in the repository).
@@ -73,26 +74,38 @@ the pits and the deaths, the lampposts, the Game Over and the Continue; after La
   (96 bytes). Its frames are declared in tools/frames/ZONE.py, by spa's names and palettes. What each one simplifies is said in its file's comments.
   `--zone NAME` builds a ROM with that zone only.
 - The bosses (22-12-2026): the first one and the last are in the name table (wider than the 64 pixels 8 sprites give), the others sprites
-  (src/boss_code.h has what they share). A boss made of sprites blinks when it is hit, instead of the palette's flash. Knuckles' ruin scene, with
-  Eggman and the plane, Silver Sonic's flight through the wall, and the bad and good endings are not there: after each boss the act ends with its tally, and after the last one, the title.
-- The Game Over and the Continue (22-12-2026; src/pictures.c): spa's screens and count. The continues are 2, a constant (src/game.c), until the special
-  stages that give them are in.
+  (src/boss_code.h has what they share). A boss made of sprites blinks when it is hit, instead of the palette's flash. Silver Sonic gets up after his
+  tally, runs, turns, flees and goes through the wall, and the player after him (tally.h's tally_then); so does Sonic turn Super after Last Utopia's, with the six emeralds.
+- The Game Over and the Continue (22-12-2026; src/pictures.c): spa's screens and count. A game starts with no continues, as spa's; the special stages give them.
+- The special stages (22-12-2026; src/special_stage.c, src/special_result.c, tools/convert_special.py): the big ring at an act's end (type 11h, with 50 rings) leads to the
+  zone's. The tube's pictures are streamed into the table that is not shown; rings, bombs, the counts of rings to have, the emerald, then the results with their
+  bonus and the flower's continue. Their variables lie over the acts' (tools/build.py's over_acts), zeroed after. Simplified: the signs in 2 or 3 lines, the pause
+  without its word.
+- Chaotic Space (22-12-2026; src/zone_chaotic_space.c, src/chaotic_sky.c): after Last Utopia with the six emeralds. Super Sonic flies in 8 directions, 50 rings that go one by
+  one, the machine and its end. The horizon is the backdrop's colour changed line by line by the line interrupt (58 bytes a frame written in the display, on purpose).
+- The endings, the credits and the scenes (22-12-2026; src/ending.c, tools/convert_ending.py, tools/convert_ruin.py): the bad ending after Last Utopia without the emeralds, up to GET MORE CHAOS
+  EMERALD!, the good one after Chaotic Space; before that act Eggman goes into his machine (tools/convert_chaos.py). The scenes with characters are recordings of spa's own, a picture every 2 frames, always with Sonic, as spa's.
+- The save (22-12-2026; src/save.c): the cartridge's RAM has the next act, the farthest one, the emeralds and the options, with a checksum; CONTINUE lets one choose among the acts reached.
+- The demo (22-12-2026): after 30 seconds of still title, spa's two recorded pads (Demo_NSI1Keys, Demo_CCZ1Keys) play Neo South Island 1 and Cosmic Casino 1 in turns.
+- The crushing (22-12-2026; player.c's check_crushed): CheckBGDeath's, against floors, ceilings and walls, for all that pushes him.
+- The ring counter blinks in red while there are none.
 - The acts' choice, for trying them: START with button 2 held in the title shows the cards; left and right change it, button 1 starts.
 - `--direct` builds it without those screens, for the key scripts of the checks.
-- Checked in every act (22-12-2026): random keys from its start and from random objects' places (local/fuzzall.py), 23 runs of 1,200 frames with Sonic and 10 with
-  Tails: 28.7 to 30.0 steps a second, no VDP write in the display, none stopped nor reset. The worst places, several objects at full speed on slopes, go down to
-  about 27 for some seconds.
+- Checked in every act (22-12-2026): random keys from its start and from random objects' places (local/fuzzall.py), 4 runs of 1,500 frames an act with each player:
+  29.5 to 30.0 steps a second, 1.4% of the steps late at most (3.6% in Chaotic Space), no VDP write in the display but its horizon, none stopped nor reset.
+- The objects against spa's (22-12-2026; local/objcmp.py): acts 1 to 12 entered beside each object in both games, their places step by step. What moves on the screen
+  moves as spa's, but for the phase: spa loads an object by blocks of 192 pixels and loads it again when it goes out of them; the port, by its distance.
 - Checked: zone1's 297 steps are spa's; 13 frames' VRAM as the act; 16 runs with random keys of 1,500 frames in act 1, none
   out of the act; act 2's pipe, ramp, 4 platforms and slanted spring looked at, not compared with spa's steps; Tails in act 1 beside the
   reference's screens, in the pipe and the ramp, and 12 runs with random keys, none out of the act; each option's effect. The sound: 9,000 frames of act
   1's song and the 18 effects the acts use are the converted ones, register by register (tools/check_sound.py, tools/ggrun.mjs
   --psg), and the voice its samples; the song's notes are like the reference's sound (0.82, 0.33 against another place of it).
   Not heard by anyone yet, nor on a console.
-- Space: the ROM takes 239 of its 256 banks; the special stage is ~230 KB as it is, and the 17 left are 272 KB. Knuckles as a player does not fit beside it
-  (Sonic's frames take 12 banks), and spa has about 35 drawings of him, none walking nor running (Sonic: 133).
+- Space: the ROM takes 251 of its 256 banks. Knuckles as a player does not fit (Sonic's frames take 12 banks), and spa has about 35 drawings of him, none walking nor running (Sonic: 133).
 - tools/host_test.py does not build against today's decompiled C (RefreshCameras and others changed); the checks against spa are the reference emulator's.
-- Missing: the special stages and their ring (11; 13 is only for the duel mode), Chaotic Space, the endings and the credits, the cards' movement, the
-  save (the options too), the death between a wall and a block that comes sideways (CheckBGDeath: only Cosmic Casino's blocks crush, up and down).
+- The whole game in one go (22-12-2026; local/story.mjs, each act's end and the special stages' rings poked): START, 14 acts, six special stages, the scenes, the good ending, the title.
+- Missing: nothing of the story's game that is known. Left out on purpose (docs/cuts.md): the duel, the puzzle and its pieces, the time trial with its best times, GO TO ROOM. Not
+  tried: a real console.
 
 ## 0. Tools and the empty ROM
 
@@ -594,13 +607,13 @@ Options), the save in the cartridge's RAM (SRAMWorkData, without the cut modes' 
 
 ## 7. All the acts
 
-Zones 2 to 6, the bosses, Last Utopia (done 22-12-2026: the top of this file), Chaotic Space.
+Zones 2 to 6, the bosses, Last Utopia, Chaotic Space (done 22-12-2026: the top of this file).
 
 - Check: zone2 ... zone6, boss_*, last_utopia, chaotic_space as the reference; cycles per step for each act.
 
 ## 8. The special stage
 
-The 78 tube pictures streamed into a double name table over 2 frames, the rings, the clear messages.
+The 78 tube pictures streamed into a double name table over 2 frames, the rings, the clear messages (done 22-12-2026: the top of this file).
 
 - Check: special_stage, special_stage_1, special_stage_7 as the reference.
 

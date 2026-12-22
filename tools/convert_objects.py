@@ -16,7 +16,7 @@ and pieces are the same in several is in the ROM once.
 Files: object_sprites_bankN.bin: the tables (each: the HUD's tiles, then bank, address and count by frame * 4 + flip /
 40h), then the frames (tiles, pieces); object_sprites.h: a FRAME_ name for each common frame, frames_ZONE.h: for each of
 the zone's; objects.json: where each act's
-tables are; <act>/object_palette.bin and <act>/tails/: the act's line 1 with the free entries filled.
+tables are, and what goes in the holes (--holes: the free ends of the levels' banks, which take frames before any new bank); <act>/object_palette.bin and <act>/tails/: the act's line 1 with the free entries filled.
 """
 import argparse
 import json
@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from convert_player import CARTRIDGE_BASE, ORIENTATIONS, BANK_SIZE, pieces_of, tile_pixels  # noqa: E402
-from object_frames import ALL_TURNS, AS_IT_IS, BOSS_ACTS, BOSS_COMMON, FRAMES, HUD, HUD_LETTERS, ZONES, zone_frames, zone_of  # noqa: E402
+from object_frames import ALL_TURNS, AS_IT_IS, BOSS_ACTS, BOSS_COMMON, FRAMES, HUD, HUD_LETTERS, HUD_NO_RINGS, ZONES, zone_frames, zone_of  # noqa: E402
 
 PAL_COLLECTION = 0x23C748
 ZONE = {}                                       # the acts' zones' tools/frames
@@ -183,11 +183,12 @@ def act_frames(rom, folder, pictures, hud, tails):
     zone = ZONE[zone_of(act)]
     images = {name: pictures[zone.__name__, name] if layers and (tails or not name.startswith("TailsTails")) else {}
               for name, layers in frames_of(act)}
-    line = fill_line(line, [*images.values(), *hud])
+    own = {name: entries for name in images for start, entries in getattr(zone, "OWN_ENTRIES", {}).items() if name.startswith(start)}
+    line = fill_line(line, [*(image for name, image in images.items() if name not in own), *hud[:-1]])      # (HUD_NO_RINGS goes in the colours there are)
     usable = [e for e in range(1, 16) if (line[e] or e >= 10) and not (act == "aerobase" and e in (8, 9))]     # (its flames', which
                                                 # change: tools/convert.py's FLAMES)
     entry_of = {c: min(usable, key=lambda e: (distance(c, line[e]), e))
-                for image in [*images.values(), *hud] for c in image.values() if c is not None}
+                for image in [*(image for name, image in images.items() if name not in own), *hud] for c in image.values() if c is not None}
     fight, of_boss = [zone.BOSS_COLOURS.get(e, c) for e, c in enumerate(line)], {}
     boss_frames = {name for name, _ in BOSS_COMMON + zone.BOSS_FRAMES} if act == zone.BOSS_ACT else ()
     if zone.BOSS_COLOURS:                       # (9: the body's own black, src/boss.c; Silver Sonic's frames do use it, by a colour of its own)
@@ -201,7 +202,7 @@ def act_frames(rom, folder, pictures, hud, tails):
             if kept != number:
                 frames.append(frames[kept - number])
                 continue
-            tiles, pieces = tiles_of(turn(image), of_boss if of_boss and name in boss_frames else entry_of)
+            tiles, pieces = tiles_of(turn(image), own.get(name) or (of_boss if of_boss and name in boss_frames else entry_of))
             if len(pieces) > 96:
                 sys.exit(f"{name}: a frame of {len(pieces) // 2} tiles: src/sprites.c takes 48 at most")
             frames.append((tiles + pieces, len(pieces) // 2))
@@ -223,6 +224,7 @@ def main():
     parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-bank", type=int, required=True)
+    parser.add_argument("--holes", default="{}", help="JSON: a bank before these and the bytes it has already")
     args = parser.parse_args()
     ZONE.update((name, zone_frames(name)) for name in ZONES if name == "neo_south_island"      # (src/boss.c's)
                 or any(zone_of(act.name) == name for act in args.acts))
@@ -231,7 +233,7 @@ def main():
     listed = {(ZONE[zone_of(act.name)].__name__, name): layers for act in args.acts for name, layers in frames_of(act.name) if layers}
     pictures = {name: picture(rom, layers, named) for name, layers in listed.items()}
     pictures |= {name: stacked(image) for name, image in pictures.items() if name[1] in ("GameOver", "TimeOver")}
-    hud = [picture(rom, [layer], named) for layer in HUD] + [letter(rom, at) for at in HUD_LETTERS]
+    hud = [picture(rom, [layer], named) for layer in HUD] + [letter(rom, at) for at in HUD_LETTERS] + [picture(rom, [HUD_NO_RINGS], named)]
     work = [(act, tails) for act in args.acts for tails in (False, True)]
     with ThreadPoolExecutor(16) as pool:
         made = list(pool.map(lambda one: act_frames(rom, one[0], pictures, hud, one[1]), work))
@@ -246,9 +248,16 @@ def main():
         tables.append((first + n, 0x8000 + room[n]))
         room[n] += size
     banks, place = [bytearray()], {}
+    holes = {int(bank): used for bank, used in json.loads(args.holes).items()}
+    fills = {bank: bytearray() for bank in holes}
     for _, _, frames, _ in made:
         for data, _ in frames:
             if data in place:
+                continue
+            bank = next((bank for bank, used in holes.items() if used + len(fills[bank]) + len(data) <= BANK_SIZE), None)
+            if bank is not None:
+                place[data] = bank, 0x8000 + holes[bank] + len(fills[bank])
+                fills[bank] += data
                 continue
             if len(banks[-1]) + len(data) > BANK_SIZE:
                 banks.append(bytearray())
@@ -269,7 +278,7 @@ def main():
         places.setdefault(act.name, []).extend(at)
         print(f"{act.name}{', Tails' if tails else ''}: the farthest colours: {far}")
     last = first + len(heads) + len(banks) - 1
-    (out / "objects.json").write_text(json.dumps({"places": places, "last_bank": last}))
+    (out / "objects.json").write_text(json.dumps({"places": places, "last_bank": last, "fills": {bank: data.hex() for bank, data in fills.items() if data}}))
     names = {name: n for n, (name, _) in enumerate(FRAMES + BOSS_COMMON)}
     for zone, module in ZONE.items():
         (out / f"frames_{zone}.h").write_text(
@@ -279,14 +288,15 @@ def main():
     (out / "object_sprites.h").write_text(
         "/* tools/convert_objects.py: the objects' frames and the HUD's tiles (src/sprites.c) */\n"
         "#ifndef OBJECT_SPRITES_H\n#define OBJECT_SPRITES_H\n#include \"acts.h\"\n"
-        f"#define HUD_TILES {len(HUD) + len(HUD_LETTERS)}\n"
+        f"#define HUD_TILES {len(HUD) + len(HUD_LETTERS) + 1}\n"
         + "".join(f"#define FRAME_{name} {n}\n" for name, n in names.items()) +
         "/* a frame: its bank, its tiles (then its pieces) and their count */\n"
         "typedef struct { unsigned char bank; const unsigned char *tiles; unsigned char count; } ObjectFrame;\n"
         "/* the act's, in OBJECT_DATA_BANK: the HUD's tiles, then the table (frame * 4 + flip / 40h) */\n"
         "#define OBJECT_DATA_BANK act.object_bank\n#define hud_tiles ((const unsigned char *)act.object_at)\n"
-        f"#define object_frames ((const ObjectFrame *)(act.object_at + {(len(HUD) + len(HUD_LETTERS)) * 32}))\n#endif\n", encoding="utf-8", newline="\n")
-    print(f"{len(listed)} object frames in {len(args.acts)} acts: banks {first} to {last}, {len(heads)} of tables")
+        f"#define object_frames ((const ObjectFrame *)(act.object_at + {(len(HUD) + len(HUD_LETTERS) + 1) * 32}))\n#endif\n", encoding="utf-8", newline="\n")
+    print(f"{len(listed)} object frames in {len(args.acts)} acts: banks {first} to {last}, {len(heads)} of tables, "
+          f"{sum(map(len, fills.values())):,} bytes in the levels' banks")
 
 
 if __name__ == "__main__":

@@ -395,47 +395,49 @@ static void start(Object *o)
 	}
 }
 
+static void step_one(Object *o)
+{
+	uint8_t type = o->type;
+
+	if (type == BOSS)
+		return;
+	if (o->state == FRESH)
+	{
+		o->state = 0;
+		start(o);
+		type = o->type;
+	}
+	if (type == RING)
+	{
+		if (ring_seen(o))
+			ring(o);
+		else if (plane.ring_x >> 8 & 0x80)
+			left_behind(o);
+		return;
+	}
+	switch (type)
+	{
+	case MOVING_SPIKES:
+		moving_spikes(o);
+		break;
+	case NEBULA:
+		nebula(o);
+		break;
+	case BALKIRY:
+		balkiry(o);
+		break;
+	case BOMB:
+		bomb_step(o);
+		break;
+	default:
+		break;
+	}
+}
+
+#include "object_loop.h"
+
 void zone_sky_chase(void) __banked
 {
-	Object *o;
-	uint8_t n, type;
-
-	for (o = objects, n = OBJECTS; n; n--, o++)
-	{
-		type = o->type;
-		if (type < ZONE_FIRST || !IS_ZONE(type))
-			continue;
-		if (o->state == FRESH)
-		{
-			o->state = 0;
-			start(o);
-			type = o->type;
-		}
-		if (type == RING)
-		{
-			if (ring_seen(o))
-				ring(o);
-			else if (plane.ring_x >> 8 & 0x80)
-				left_behind(o);
-			continue;
-		}
-		switch (type)
-		{
-		case MOVING_SPIKES:
-			moving_spikes(o);
-			break;
-		case NEBULA:
-			nebula(o);
-			break;
-		case BALKIRY:
-			balkiry(o);
-			break;
-		case BOMB:
-			bomb_step(o);
-			break;
-		default:
-			break;
-		}
-	}
+	step_all();
 	plane_step();
 }

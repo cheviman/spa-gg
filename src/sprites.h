@@ -4,7 +4,7 @@
 #define SPRITES_H
 
 #ifndef SPA
-/* the HUD: the SAT's first sprites, each at its own place for good; HUD_TILE(n) is the tile each one shows */
+/* the HUD: the SAT's first sprites, each at its own place for good; HUD_TILE(n) is the tile each one shows (sprites_commit takes it) */
 #define HUD_TIME 0                  /* minutes, the colon, tens of seconds, seconds */
 #define HUD_RING_ICON 4
 #define HUD_RINGS 5                 /* three digits */
@@ -16,13 +16,15 @@
 #define HUD_RING_TILE (HUD_FIRST_TILE + 11)
 #define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
 #define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E */
-extern unsigned char sat_xn[];
+#define HUD_NO_RINGS_TILE (HUD_FIRST_TILE + 21)  /* the red 0 */
+extern unsigned char hud_xn[];
 extern unsigned char sat_count;     /* the step's sprites so far: 64, the SAT is full */
-#define HUD_TILE(n) sat_xn[(n) * 2 + 1]
+#define HUD_TILE(n) hud_xn[(n) * 2 + 1]
 
 void sprites_pause(void);           /* the word PAUSE over the step shown: the next sprites_flush has it */
 void hud_start(void);               /* its tiles to VRAM (the display off) and its places */
 void hud_low(unsigned char on);      /* 1: the rings by the lives and no time, for a boss as wide as the 8 sprites of a line; 0: as always */
+void hud_gone(void);                /* none of it, until the next hud_start */
 
 /* An object's frame (convert_objects.py's FRAME_ * 4 + flip / 40h) drawn from the Pocket's screen point (x, y), y down:
    *held is the object's own, the place its last frame has in VRAM (SPRITE_NONE at first). Until a new frame's tiles

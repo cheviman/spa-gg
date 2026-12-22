@@ -32,6 +32,8 @@ def words(data):
 def collision_of(act):
     """each plane's blocks of the act as their 16 collision cells, by rows"""
     level = str(SPA / "assets" / "levels" / act)
+    if act == "chaotic_space":                  # (no level in spa: nothing to run into)
+        return [[bytes(16)] * (18 * 16)] * 2    # (tools/convert_chaotic_space.py's WIDE and HIGH)
     blocks, _ = read_words(in_zone(level, "blocks.txt"))
     collision, _ = read_words(in_zone(level, "collision.txt"))
 
@@ -96,7 +98,7 @@ def packed(folder):
         chunks.append(bank + b"".join((0x8000 + at[n][pair[n]] * 16).to_bytes(2, "little") for _, *pair in some for n in (0, 1)))
     blocks_bank = place(chunks)
     data = b"".join(bytes((n % BLOCKS & 255, n % BLOCKS >> 8 | n // BLOCKS << 1)) for n in block_map)
-    rows = BANK // (width * 2)
+    rows = min(BANK // (width * 2), 255)
     map_bank = place([data[i:i + rows * width * 2] for i in range(0, len(data), rows * width * 2)])
     cells_bank = [place([b"".join(kept[0])])] * 2
     if kept[0] is not kept[1]:

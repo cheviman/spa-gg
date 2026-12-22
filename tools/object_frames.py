@@ -16,6 +16,7 @@ HUD = ([(0x0296 + 6 * n, HUD_PALETTE) for n in range(10)]           # HexNumSpri
        + [(0x28FC + 6 * n, HUD_PALETTE) for n in range(4)]          # HUDRingSprPtrs: the turning ring
        + [(0x2898, 0x00)])                                          # the life icon
 HUD_LETTERS = (0x240F9A, 0x240F5A, 0x240F7A, 0x240F8A, 0x240F6A)     # the pause's: SmallFnt_P, A, U, S, E
+HUD_NO_RINGS = (0x03A0, 0x20)                   # ShowHUD_Rings: the 0 of HUDNumbers in FlashPal, shown in turns while there are no rings
 
 ITEM_PALETTES = (0x8B, 0x8B, 0x8B, 0x00, 0x8C)  # Obj0C_IconPals: the shield, ten rings, invincibility, a life, the shoes
 
@@ -43,6 +44,7 @@ FRAMES = [
     ("SignSpin_2", [("Obj0F_SpinLp_f3", 5), ("Obj0F_SpinLp_f4", 4)]),
     ("SignSpin_3", [("Obj0F_SpinLp_f5", 5), ("Obj0F_SpinLp_f6", 4)]),
     *[(f"Puzzle_{k}", [(f"Obj0D_Loop_f{n}", 0x45), ("Obj0D_Loop_f1", 0x89)]) for k, n in enumerate((0, 2, 3, 4))],
+    *[(f"BigRing_{k}", [(f"Obj11_Loop_f{k}", 0x1B)]) for k in range(3)],     # the special stage's
     ("GameOver", [(0x4602, 0x00)]),             # Game_GetOverTxt's, each word a line here (convert_objects.py's stacked)
     ("TimeOver", [(0x465C, 0x00)]),
     *[(f"TailsTails_{k}", [(layout, 0x1B9)]) for k, layout in enumerate(     # TailsTailsSpr's 3 lists: up or down, across, slanted
@@ -68,8 +70,10 @@ AS_IT_IS = ("RingSparkle", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp"
 ALL_TURNS = ("SpringU", "TailsTails")
 
 # Each zone's own are in tools/frames/ZONE.py: FRAMES, the ones of its enemies and things (src/zone_ZONE.c); BOSS_FRAMES, its
-# boss's, which only BOSS_ACT has; BOSS_COLOURS, what the fight puts in entries of line 1; AS_IT_IS, ALL_TURNS as above
-ZONES = ("neo_south_island", "secret_plant", "cosmic_casino", "aquatic_relix", "sky_chase", "aerobase", "gigantic_angel", "last_utopia")
+# boss's, which only BOSS_ACT has; BOSS_COLOURS, what the fight puts in entries of line 1; AS_IT_IS, ALL_TURNS as above;
+# OWN_ENTRIES, for the frames whose names begin so, each colour's entry of line 1, which the zone's code gives its colours
+ZONES = ("neo_south_island", "secret_plant", "cosmic_casino", "aquatic_relix", "sky_chase", "aerobase", "gigantic_angel", "last_utopia",
+         "chaotic_space")
 
 
 def zone_of(act):

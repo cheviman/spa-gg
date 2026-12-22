@@ -39,7 +39,7 @@ CELLS = 72                                      # room for the text's cells
 GOALS = {"0F": 90, "10": 124}
 SCREEN_END = 160 + 64                           # the camera's left at the act's end, from the act's right
 # an act that ends after its boss, with no such thing: the columns and the rows its last screen can have
-ENDS = {"last_utopia": (range(96, 144), range(4, 30)), "aquatic_relix/act2": (range(790, 820), range(60, 83)),
+ENDS = {"chaotic_space": (range(20), range(20)), "last_utopia": (range(96, 144), range(4, 30)), "aquatic_relix/act2": (range(790, 820), range(60, 83)),
         "aerobase": (range(534, 562), range(26, 50)), "gigantic_angel/act2": (range(480, 512), range(26, 50))}
 
 
@@ -74,7 +74,8 @@ def on_screen(folder, info):
     """the entries of line 0 and the slots on the act's last screen (None: the act has no such end)"""
     wide, high = (n // 8 for n in info["size"])
     blocks, blocks_map, tiles, walls = ((folder / name).read_bytes() for name in ("blocks.bin", "map.bin", "tiles.bin", "walls.bin"))
-    goal = [line.split() for line in (SPA_LEVELS / info["act"] / "objects.txt").read_text(encoding="utf-8").splitlines()
+    listed = SPA_LEVELS / info["act"] / "objects.txt"      # (Chaotic Space has none)
+    goal = [line.split() for line in (listed.read_text(encoding="utf-8") if listed.exists() else "").splitlines()
             if line.split()[:1] == ["obj"] and line.split()[1] in GOALS]
     if not goal and info["act"] not in ENDS:
         return None
@@ -136,7 +137,7 @@ class Tally:
         for colour in wanted:
             if free:
                 line[free.pop(0)] = colour
-        card = self.rom[CARD_OF_ACT - CARTRIDGE_BASE + LEVELS.index(info["act"])]
+        card = self.rom[CARD_OF_ACT - CARTRIDGE_BASE + [*LEVELS, "chaotic_space"].index(info["act"])]
         cells = self.sets[card][0]
         # the slots the act has not, then the ones its last screen does not show
         slots = [*range(taken, 255), *(n for n in range(taken) if n not in seen)][:len(cells) + DIGIT_CELLS]

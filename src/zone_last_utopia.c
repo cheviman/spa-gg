@@ -4,11 +4,11 @@
 
    The act: Eggman runs away, the player runs in after him to the boss, a machine with an arm. It dashes across the
    screen, shoots its fist, spins with its arms out, or catches the player and throws him. Beaten, Eggman flies off to the
-   platform's end, and touching him there ends the act.
+   platform's end, and touching him there ends the act. With the six Chaos Emeralds the player turns Super after the tally and
+   flies away, to Chaotic Space (super_step); without them the bad ending comes (ending.c).
 
    The body is in the name table (tools/convert_boss_last_utopia.py) by 4 pixels, through level.c's patch, as boss.c's;
-   the rest are sprites. What spa's has and this one does not: its bob as it waits, 4 of the 8 turns of its spin, the way
-   to the extra boss (all the Chaos Emeralds and this one's) and the bad ending. */
+   the rest are sprites. What spa's has and this one does not: its bob as it waits, 4 of the 8 turns of its spin. */
 #include "object_code.h"
 #define TARGET_GG
 #include "SMSlib.h"
@@ -18,6 +18,8 @@
 #include "boss6_data.h"
 #include "frames_last_utopia.h"
 #include "game.h"
+#include "save.h"
+#include "tally.h"
 
 #define ST_LU_WAIT_START 0x399964UL
 #define ST_WALKING 0x399EE5UL
@@ -71,6 +73,7 @@ typedef struct
 	int16_t gem_x, gem_y, gem_speed_x, gem_speed_y;
 	uint8_t gem_x_frac, gem_y_frac;
 	uint8_t held_arm, held_fist, held_face, held_gem, held_fire;
+	uint8_t super, super_phase;
 	Boom booms[BOOMS];
 	uint8_t shown_column, shown_row, shown_pose, shown_flip, shown_window_x, shown_window_y;     /* the body on the screen */
 } LastUtopia;
@@ -1361,8 +1364,141 @@ static void wait_boss(void)
 	}
 }
 
+/* ---- after the tally, with the six emeralds (SonicTurnSuper, Boss6_Sup...) ---- */
+
+enum { SUPER_NONE, SUPER_TALLY, SUPER_WAIT, SUPER_RISE, SUPER_HOVER, SUPER_READY, SUPER_DASH, SUPER_GONE };
+enum { NORMAL, YELLOW, WHITE };
+
+/* Boss6_SupSetPal: Super Sonic's frames are in Sonic's six entries, whoever plays */
+static void super_colours(uint8_t which)
+{
+	static const uint16_t bodies[] = { 0xF55, 0x0DF, 0xFFF };
+	uint16_t *const line = level_text_colours + 16;
+	line[10] = 0xFFF;
+	line[11] = bodies[which];
+	line[12] = 0x000;
+	line[13] = which ? 0x4AF : 0x2CF;
+	line[14] = which ? 0x04F : 0x00F;
+	line[15] = 0x080;
+	level_text_count = 0;
+	level_text_colours_on = 1;
+	level_text_on = 1;
+}
+
+/* Boss6_SupBob; lu.speed_x is not used until the dash: the height he hovers at */
+static void super_bob(void)
+{
+	int16_t cosine, sine;
+	lu.super_phase += 8;
+	coll_sine(lu.super_phase, 8, &cosine, &sine);
+	lu.y = lu.speed_x + sine;
+}
+
+static void super_step(void)
+{
+	/* Boss6_SupBits: SupRisePals, SupFlashPals1, SupFlashPals2; 3 the end */
+	static const uint8_t bits[8] = { 0x00, 0x40, 0x02, 0x09, 0x09, 0x49, 0x92, 0xE4 };
+	uint8_t which;
+
+	if (lu.super == SUPER_TALLY)
+	{
+		if (tally_then != TALLY_GONE)
+			return;
+		player_hold(cur_player_chr ? ANI_STAND_TAILS : ANI_STAND);      /* SetPlrWait2 */
+		player.spr_flags &= 0x7F;
+		player.speed_x = 0;
+		cam.min_x = cam.max_x = cam.pos_x;
+		hud_gone();
+		lu.timer = 0x2D;                        /* Boss6_PreSuper */
+		lu.super = SUPER_WAIT;
+		return;
+	}
+	if (lu.super == SUPER_GONE)
+		return;
+	if (lu.super == SUPER_WAIT)
+	{
+		if (--lu.timer)
+			return;
+		lu.x = player.x;
+		lu.y = player.y;
+		lu.x_frac = lu.y_frac = 0;
+		player.x = cam.pos_x - 200;             /* Plr_SetFixedSpr: he is not seen */
+		lu.speed_x = 0;
+		lu.speed_y = 0x800;
+		lu.held_face = SPRITE_NONE;
+		OBJECT_SOUND(0xAC);
+		lu.super = SUPER_RISE;
+	}
+	while (level_text_on)                       /* the last step's colours */
+		__asm__("halt");
+	switch (lu.super)
+	{
+	case SUPER_RISE:
+		go_y();
+		lu.speed_y -= 0x180;
+		if (lu.speed_y < 0xC0)
+			lu.speed_y = 0xC0;
+		which = bits[lu.timer >> 2] >> ((lu.timer & 3) << 1) & 3;
+		if (which == 3)
+		{
+			lu.super_phase = 0;
+			lu.speed_x = lu.y;
+			lu.timer = 0x2D;
+			lu.super = SUPER_HOVER;
+			which = YELLOW;
+		}
+		else
+			lu.timer++;
+		super_colours(which);
+		break;
+	case SUPER_HOVER:
+		super_bob();
+		super_colours(lu.timer & 1 ? WHITE : YELLOW);
+		if (!--lu.timer)
+		{
+			lu.timer = 5;
+			lu.super = SUPER_READY;
+		}
+		break;
+	case SUPER_READY:
+		super_bob();
+		super_colours(lu.timer & 1 ? WHITE : YELLOW);   /* Boss6_SupFlash */
+		if (!--lu.timer)
+		{
+			lu.speed_x = 0x1000;
+			OBJECT_SOUND(0xA2);
+			lu.super = SUPER_DASH;
+		}
+		break;
+	case SUPER_DASH:
+		go_x();
+		lu.timer--;
+		super_colours(lu.timer & 1 ? WHITE : YELLOW);
+		if (lu.x - cam.pos_x > 160 + 0x20)
+		{
+			tally_then = TALLY_END;             /* Boss6_EndAct */
+			act_cleared = 2;
+			lu.super = SUPER_GONE;
+			return;
+		}
+		break;
+	}
+	draw(lu.super < SUPER_READY ? FRAME_LUSuper_0 : FRAME_LUSuper_1 + (lu.timer & 1), 0, lu.x, lu.y, &lu.held_face);
+}
+
 void zone_last_utopia(void) __banked
 {
+	if (!lu.super && act_cleared == 2 && (save_emeralds & 0x3F) == 0x3F)
+	{
+		tally_then = TALLY_THEN;
+		lu.super = SUPER_TALLY;
+	}
+	if (lu.super)
+	{
+		super_step();
+		if (lu.super > SUPER_TALLY)
+			return;
+	}
 	if (lu.intro != INTRO_DONE)
 		intro();
 	else if (!lu.phase)
