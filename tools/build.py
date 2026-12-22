@@ -166,7 +166,7 @@ LEFT_OUT_SOURCES = ()                           # src's files not compiled
 SOUNDS = 126                                # spa's songs and effects
 GAME_PAGES = 0xDC00                         # src/level.c's table at a page of its own: the game's variables end before it
 BOSS_ACT = "neo_south_island_act2"
-BOSS_BANKED = ("boss", "player_objects",)           # and the third
+BOSS_BANKED = ("boss", "player_objects", "goal", "tally")           # and the third
 OBJECTS_BANKED = ("objects", "anim")        # the game's second code bank, with their tables (--spa: anim in the first)
 GAME_ONLY = ("level", "game", "acts", "pictures", "sound", *BOSS_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
 SPA_ONLY = ("spa_level", "board", "flash", "hardware", "layer", "screen", "spa_hand", "spa_play", "spa_sprites", "spa_video",
@@ -442,6 +442,9 @@ def main():
         palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
         run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
              palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(coll_last)])
+        run([sys.executable, HERE / "tools" / "convert_tally.py", *[HERE / "build" / "levels" / act for act in acts],
+             "--palettes", generated, "--out", generated, "--first-bank", str(coll_last + 1)])
+        coll_last += len(acts)
     else:
         run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
         last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))

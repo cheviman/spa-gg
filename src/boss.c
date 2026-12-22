@@ -15,6 +15,7 @@
 #include "boss_data.h"
 #include "camera.h"
 #include "game.h"
+#include "goal.h"
 #include "level.h"
 #include "object_sprites.h"
 #include "objects.h"
@@ -116,6 +117,7 @@ uint8_t boss_touch(int16_t at_x, int16_t at_y) __banked
 		return 0;
 	/* Boss0_Load, Boss0_Init */
 	boss_on = 1;
+	goal_state = 0;
 	phase = WAIT;
 	timer = 0x3C;
 	hits = option_easy ? 6 : 8;
@@ -500,6 +502,7 @@ static void fight(void)                         /* boss0_main */
 		invulnerable = 0x1E;
 		if (!--hits)
 		{
+			game_score(4, 1);                   /* AddScore1000 */
 			beaten();
 			return;
 		}

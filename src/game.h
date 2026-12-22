@@ -13,6 +13,8 @@ void game_restart(void);            /* the act again after a death: the life les
 void game_step(void);
 void game_add_rings(int16_t rings);
 void game_add_life(void);
+extern uint8_t score_digits[8];      /* spa's score, a digit each: shown at an act's end (tally.c) */
+void game_score(uint8_t digit, uint8_t count);      /* AddScore: count (up to 9) more in the digit: 5 the hundreds, 4 the thousands */
 void game_song_back(void);          /* RestoreBGM: the act's song, after a boss's */
 void game_sounds(void);             /* the act's song, each step */
 

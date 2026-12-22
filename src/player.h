@@ -77,6 +77,7 @@ void player_step(void) __banked;
 void player_die(void);              /* (player.c's bank) */
 
 /* what the objects do to him (objects.c), after his step */
+uint8_t player_clear_pose(void) __banked;                           /* Plr_ActClear: 1 when he has taken his pose, on the ground */
 void player_kill(void) __banked;                                    /* player_die */
 void player_hurt(void) __banked;                                    /* Plr_Hurt: thrown back */
 uint8_t player_spring(uint8_t dir, uint8_t red) __banked;

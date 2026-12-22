@@ -678,6 +678,37 @@ static void flush_patch(void)
 	patch_on = 0;
 }
 
+unsigned char level_text_tiles[TEXT_TILES * 32], level_text_slots[TEXT_TILES];
+unsigned int level_text_places[TEXT_TILES], level_text_entries[TEXT_TILES], level_text_colours[32];
+unsigned char level_text_count, level_text_colours_on;
+volatile unsigned char level_text_on;
+
+static void flush_text(void)
+{
+	const unsigned int *tile = (const unsigned int *)level_text_tiles;
+	unsigned int address;
+	unsigned char k;
+	if (level_text_colours_on)
+	{
+		patch_control = 0;
+		patch_control = 0xC0;
+		send_entries(level_text_colours, 32);
+		level_text_colours_on = 0;
+	}
+	for (k = 0; k < level_text_count; k++, tile += 16)
+	{
+		address = 0x4000 | (unsigned int)level_text_slots[k] << 5;
+		patch_control = (unsigned char)address;
+		patch_control = (unsigned char)(address >> 8);
+		send_entries(tile, 16);
+		address = 0x7800 | level_text_places[k] << 1;
+		patch_control = (unsigned char)address;
+		patch_control = (unsigned char)(address >> 8);
+		send_entries(level_text_entries + k, 1);
+	}
+	level_text_on = 0;
+}
+
 void level_queue_tile(unsigned int tile, unsigned char slot)
 {
 	unsigned int *to = (unsigned int *)tile_queue_end;
@@ -862,6 +893,13 @@ void level_flush(void)
 /* and after the sprites' table, TILE_CAP tiles, while the VBLANK lasts */
 void level_flush_rest(void)
 {
+#ifdef PLAY
+	if (level_text_on)                          /* (nothing else waits then) */
+	{
+		flush_text();
+		return;
+	}
+#endif
 	SMS_saveROMBank();
 	flush_cap = TILE_CAP;
 	level_flush_tiles();
@@ -874,6 +912,13 @@ void level_flush_isr(void)
 {
 	unsigned char *const first = tile_queue_head;
 	unsigned char sent;
+#ifdef PLAY
+	if (level_text_on && isr_tiles <= ISR_TILES - TEXT_TILES)
+	{
+		flush_text();
+		return;
+	}
+#endif
 	SMS_saveROMBank();
 	flush_cap = ISR_TILE_CAP;
 #ifdef PLAY

@@ -3,8 +3,11 @@
 #include "player.h"
 #include "collision.h"
 #include "camera.h"
+#include "anim.h"
 
 #define ST_WALKING 0x399EE5UL
+#define ST_CLEAR_IDLE 0x39AA11UL        /* (Death_Wait's) */
+#define BOX_STAND 0x39939EUL
 #define ST_ROLLING 0x399F3BUL
 #define ST_SPRING_JUMP 0x39A98AUL
 #define ST_CSCREW_RIGHT 0x39A18EUL
@@ -69,3 +72,26 @@ void player_corkscrew_end(void) __banked
 	player.gnd_speed = magnitude(player.speed_x);
 }
 
+
+/* Plr_ActClear, once he is on the ground (Game_ClearPose): he stands, turned to the screen's middle; his state is then
+   Plr_ActClrIdle's, which only draws him, as the death's wait */
+uint8_t player_clear_pose(void) __banked
+{
+	if (player.flags & 2 || (uint16_t)player.state == (uint16_t)ST_PATH_MOVING)
+		return 0;
+	if (player.body_box != BOX_STAND)           /* Plr_HBox_Unroll */
+	{
+		player.body_box = BOX_STAND;
+		player.atk_box = 0;
+		player.radius_x = 7;
+		player.radius_y = 0x0D;
+		player.y += 3;
+		player.flags &= ~4;
+	}
+	set_ani_script(cur_player_chr ? ANI_CLEAR_TAILS : ANI_CLEAR);
+	player.spr_flags &= 0x7F;
+	if (player.x - cam.pos_x > 0x50)
+		player.spr_flags |= 0x80;
+	player.state = ST_CLEAR_IDLE;
+	return 1;
+}

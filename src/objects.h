@@ -5,8 +5,7 @@
 #include "banked.h"
 #include <stdint.h>
 
-extern uint8_t act_cleared;         /* steps since the signpost was touched (0: not yet), up to ACT_CLEAR_STEPS */
-#define ACT_CLEAR_STEPS 220
+extern uint8_t act_cleared;         /* 1: the goal was touched (the time stops, nothing hurts him), 2: his pose and the tally (tally.c) */
 
 void objects_start(void) __banked;  /* an act's start: none is in play, none was destroyed */
 void objects_step(void) __banked;   /* after the player's step, between sprites_prepare() and sprites_end() */

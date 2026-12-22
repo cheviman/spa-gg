@@ -28,6 +28,15 @@ extern unsigned int level_patch_x, level_patch_y, level_window_x;
 extern unsigned int level_patch_colours[2];     /* line 1's entries BOSS_SKIN and BOSS_OUTLINE */
 extern unsigned char level_patch_on;             /* the step's flush has them to send */
 extern unsigned char level_patch_rows, level_patch_columns, level_shake;
+/* Text over the level (tally.c), while it stays still: the tiles, their slots, their cells' places in the name table and
+   entries, and the 32 colours, sent in a VBLANK once level_text_on is set, which it clears */
+#define TEXT_TILES 8
+extern unsigned char level_text_tiles[TEXT_TILES * 32], level_text_slots[TEXT_TILES];
+extern unsigned int level_text_places[TEXT_TILES], level_text_entries[TEXT_TILES], level_text_colours[32];
+extern unsigned char level_text_count, level_text_colours_on;
+extern volatile unsigned char level_text_on;
+extern unsigned char *queue_head, *queue_end, *tile_queue_head, *tile_queue_end;    /* what waits for a VBLANK */
+
 void level_queue_tile(unsigned int tile, unsigned char slot);       /* a tile by the act's numbers, for a slot of no cell */
 
 void level_rings_start(void);

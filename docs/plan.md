@@ -20,7 +20,7 @@ reference each piece is ported from and checked against, as at the start of this
 
 What it has (22-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
 tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, Neo South Island's acts 1 and 2
-one after the other, the HUD (time, rings, lives), both acts' objects but the capsule, act 2's boss, the pause, the breakable walls, the rings lost when hurt,
+one after the other, the HUD (time, rings, lives), both acts' objects, act 2's boss and its capsule, the acts' end with the tally, the pause, the breakable walls, the rings lost when hurt,
 the pits and the deaths, the lampposts; with no lives left, or after act 2, the title again.
 
 - A step is shown 2 VBLANKs after the last by the frame interrupt (main.c's count_vblank), and the next one is computed
@@ -50,6 +50,15 @@ the pits and the deaths, the lampposts; with no lives left, or after act 2, the 
   sprites. The cells it covers in part show the sky and not the posts behind; it does not bounce at each blow. Plane 1's totem in the
   arena goes as it comes, as spa's. For the fight line 1's entries 8 and 9 are Eggman's skin and the body's black, which is white every
   other step after a hit (spa's Boss0_PalHit). 29.7 steps a second, no VDP write in the display.
+- Act 2's capsule (22-12-2026; src/goal.c): it is in the act's cells as it stands closed (tools/convert.py's capsule_pictures; the act's
+  own map does not have it: spa's object draws it), and what it shows open is in the breakable walls' list, taken a row a step. The lock, the three
+  doors and the animals are sprites. Its yellow is line 1's entry 9, the boss's black before. For the 18 steps between the button
+  and the doors the lock stays drawn where it was, besides the one that flies off.
+- The acts' end (22-12-2026; src/tally.c, tools/convert_tally.py): he keeps the pad until the sign stops or the capsule's 90 steps, then his pose,
+  SONIC (TAILS) GOT THROUGH ACT n, the time's and the rings' bonus counted into the score (1 or 2: at once), the fade. The text is laid over the
+  level's tiles, read back from VRAM, each cell in a slot the act leaves free (act 1 has 83, the text and 16 digits take them all); its colours go in line 0's
+  entries the act's last screen does not use. It comes cell by cell, 4 a step, not sliding in, and is on the level's cells: up to 4 lines from
+  the original's place. The score: 100 a badnik, 1,000 the boss, the bonuses; it is seen only there, as in spa.
 - START pauses with the word PAUSE, the song going on, as spa. The HUD's lives are 4 lines higher than spa's place, which the
   Game Gear's 144 lines leave at the edge.
 - A waterfall's cells (exactly half of a cell's pixels) have no priority bit: with it they covered Sonic, the badniks and the HUD.
@@ -63,9 +72,9 @@ the pits and the deaths, the lampposts; with no lives left, or after act 2, the 
   1's song and the 18 effects the acts use are the converted ones, register by register (tools/check_sound.py, tools/ggrun.mjs
   --psg), and the voice its samples; the song's notes are like the reference's sound (0.82, 0.33 against another place of it).
   Not heard by anyone yet, nor on a console.
-- Missing: act 2's capsule (10: a signpost is in its place); the special stage's ring (11; 13 is
-  only for the duel mode); the act's tally, the Game Over, the
-  fades between acts and the cards' movement; Continue; the save (the options too); gigantic_angel's act 2 (272 rows of cells, the converter takes 254).
+- Missing: the special stage's ring (11; 13 is
+  only for the duel mode); the Game Over, the
+  cards' movement; Continue; the save (the options too); gigantic_angel's act 2 (272 rows of cells, the converter takes 254).
 
 ## 0. Tools and the empty ROM
 

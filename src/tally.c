@@ -1,0 +1,412 @@
+/* spa-gg: the act cleared (spa's DoActClear, Game_ClearPose and LoadTitleCard): the camera goes to the act's end, the
+   player takes his pose, SONIC GOT THROUGH ACT n comes with the time's and the rings' bonus, they are counted into the
+   score and the screen fades out.
+
+   Spa has the text on plane 1. Here each of its cells is laid over the level's tile that is there, once the camera is
+   still: the tile is read back from VRAM (a taken ring or the open capsule is then as it is seen), the text's pixels go
+   over it (tools/convert_tally.py has them ready) and the result goes to a slot the act does not use (level_text_...).
+   A number's digit is laid again over the same tile each time it changes. In the boss's code bank. */
+#include "tally.h"
+#include "sound.h"
+#define TARGET_GG
+#include "SMSlib.h"
+#include <string.h>
+#include "acts.h"
+#include "anim.h"
+#include "camera.h"
+#include "game.h"
+#include "goal.h"
+#include "level.h"
+#include "objects.h"
+#include "player.h"
+#include "tally_data.h"
+
+enum { BEGIN, SETTLE, TEXT, WAIT, COUNT, END, FADE };
+uint8_t tally_phase;
+
+#define TEXT_CELLS 4                /* the text's cells a step */
+#define NUMBERS 3
+enum { TIME_BONUS, RING_BONUS, TOTAL };
+#define NUMBER_X 10
+#define DIGITS 8
+#define HUNDREDS 5                  /* the digit of the hundreds: all of them are multiples of 100 */
+#define BLANK 10
+
+static uint8_t timer, posed, still, cell, sound_count, next_slot, first_row, first_column;
+static uint16_t time_left, rings_left;          /* in hundreds */
+static uint8_t time_step;
+static uint8_t digits[TOTAL][DIGITS];           /* the bonuses'; the score has its own (game.c) */
+static uint8_t shown[NUMBERS][DIGITS], slots[NUMBERS][DIGITS];
+static uint16_t under[NUMBERS][DIGITS];         /* the level's entry where a digit went */
+static const uint8_t number_y[NUMBERS] = { 10, 12, 15 };
+
+/* TCard_TimeLims, TCard_TimeBonus: up to so many steps, so much, counted by so much */
+static const struct { uint16_t limit, bonus; uint8_t step; } time_bonuses[] = {
+	{ 0x384, 500, 3 }, { 0x546, 100, 2 }, { 0x708, 50, 1 }, { 0xA8C, 40, 1 }, { 0xE10, 30, 1 }, { 0x1518, 20, 1 },
+	{ 0x1C20, 10, 1 }, { 0x2328, 5, 1 }, { 0xFFFF, 0, 1 }
+};
+
+/* count bytes from VRAM's address. The frame interrupt writes the VDP's address too: held off (~1,300 cycles for a tile) */
+static uint8_t read_count;
+static void read_vram(uint16_t address, void *to) __naked
+{
+	(void)address;
+	(void)to;
+	__asm
+		ld	a, (_read_count)
+		ld	b, a
+		di
+		ld	a, l
+		out	(0xBF), a
+		ld	a, h
+		out	(0xBF), a
+		ex	de, hl
+		nop
+		nop
+		nop
+	00001$:
+		in	a, (0xBE)
+		ld	(hl), a
+		inc	hl
+		djnz	00001$
+		ei
+		ret
+	__endasm;
+}
+
+/* A tile mirrored left to right, by the table at TALLY_MIRROR (a page) */
+static void mirror(uint8_t *tile) __naked
+{
+	(void)tile;
+	__asm
+		ex	de, hl
+		ld	h, #TALLY_MIRROR_PAGE
+		ld	b, #32
+	00011$:
+		ld	a, (de)
+		ld	l, a
+		ld	a, (hl)
+		ld	(de), a
+		inc	de
+		djnz	00011$
+		ret
+	__endasm;
+}
+
+/* The glyph's rows (what stays of the tile, then the 4 planes) over the tile */
+static void lay(uint8_t *tile, const uint8_t *glyph) __naked
+{
+	(void)tile;
+	(void)glyph;
+	__asm
+		ld	b, #8
+	00021$:
+		ld	a, (de)
+		inc	de
+		ld	c, a
+		.rept	4
+		ld	a, (de)
+		inc	de
+		push	af
+		ld	a, (hl)
+		and	a, c
+		ld	(hl), a
+		pop	af
+		or	a, (hl)
+		ld	(hl), a
+		inc	hl
+		.endm
+		djnz	00021$
+		ret
+	__endasm;
+}
+
+/* The glyph over the cell (x, y) of the Pocket's screen, in the slot; *entry: the level's there, 0 to read it */
+static void put(uint8_t x, uint8_t y, uint8_t glyph, uint8_t slot, uint16_t *entry)
+{
+	const uint8_t made = level_text_count;
+	uint8_t *tile = level_text_tiles + made * 32;
+	const uint8_t *from = (const uint8_t *)TALLY_GLYPHS_AT + (glyph + (cur_player_chr ? TALLY_GLYPHS : 0)) * TALLY_GLYPH_BYTES;
+	uint8_t row = first_row + y, line, k;
+	uint16_t place, cell_entry, swap, *top, *bottom;
+
+	while (row >= 28)
+		row -= 28;
+	place = row * 32 + ((first_column + x) & 31);
+	if (!*entry)
+	{
+		read_count = 2;
+		read_vram(0x3800 + place * 2, entry);
+	}
+	cell_entry = *entry;
+	line = (cell_entry >> 8) & 8;
+	read_count = 32;
+	read_vram((cell_entry & 0x1FF) * 32, tile);
+	if (cell_entry & 0x200)
+		mirror(tile);
+	if (cell_entry & 0x400)
+		for (top = (uint16_t *)tile, bottom = top + 14, k = 4; k; k--, bottom -= 4)
+		{
+			swap = *top;
+			*top++ = *bottom;
+			*bottom++ = swap;
+			swap = *top;
+			*top++ = *bottom;
+			*bottom++ = swap;
+		}
+	lay(tile, line ? from + TALLY_GLYPH_BYTES / 2 : from);
+	level_text_slots[made] = slot;
+	level_text_places[made] = place;
+	level_text_entries[made] = slot | line << 8;
+	level_text_count = made + 1;
+}
+
+static void set_number(uint8_t *to, uint16_t hundreds)
+{
+	memset(to, 0, DIGITS);
+	while (hundreds >= 100)
+	{
+		hundreds -= 100;
+		to[HUNDREDS - 2]++;
+	}
+	while (hundreds >= 10)
+	{
+		hundreds -= 10;
+		to[HUNDREDS - 1]++;
+	}
+	to[HUNDREDS] = (uint8_t)hundreds;
+}
+
+static void take_from(uint8_t *number, uint8_t hundreds)
+{
+	uint8_t *digit = number + HUNDREDS;
+	if (*digit >= hundreds)
+	{
+		*digit -= hundreds;
+		return;
+	}
+	*digit += 10 - hundreds;
+	while (!*--digit)
+		*digit = 9;
+	(*digit)--;
+}
+
+/* TCard_ShowNums: the digits that changed; 1 when all of them are in */
+static uint8_t show_numbers(void)
+{
+	uint8_t n, k, digit, leading;
+	const uint8_t *number;
+	for (n = 0; n < NUMBERS; n++)
+	{
+		number = n == TOTAL ? score_digits : digits[n];
+		leading = 1;
+		for (k = 0; k < DIGITS; k++)
+		{
+			digit = *number++;
+			if (digit || k == DIGITS - 1)
+				leading = 0;
+			if (leading)
+				digit = BLANK;
+			if (digit == shown[n][k])
+				continue;
+			if (level_text_count == TEXT_TILES)
+				return 0;
+			if (!slots[n][k])
+			{
+				if (next_slot == 0xFF)          /* (no slot left: tools/convert_tally.py looks after it) */
+					continue;
+				slots[n][k] = next_slot++;
+			}
+			shown[n][k] = digit;
+			put(NUMBER_X + k, number_y[n], TALLY_CELLS + digit, slots[n][k], &under[n][k]);
+		}
+	}
+	return 1;
+}
+
+static void begin(void)
+{
+	uint8_t n = 0;
+	sound_fast = 0;
+	sound_song = 0x24;
+	while (level_time >= time_bonuses[n].limit)
+		n++;
+	time_left = time_bonuses[n].bonus;
+	time_step = time_bonuses[n].step;
+	rings_left = ring_count;
+	set_number(digits[TIME_BONUS], time_left);
+	set_number(digits[RING_BONUS], rings_left);
+	memset(shown, BLANK, sizeof shown);
+	memset(slots, 0, sizeof slots);
+	memset(under, 0, sizeof under);
+	posed = still = cell = 0;
+}
+
+/* The two lines of colours: the text's, and the sprites' as they are */
+static void colours(void)
+{
+	SMS_mapROMBank(act_bank);
+	memcpy(level_text_colours + 16, (const void *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32), 32);
+	SMS_mapROMBank(TALLY_BANK + act_number);
+	memcpy(level_text_colours, (const void *)TALLY_LINE_AT, 32);
+	if (goal_state)
+		level_text_colours[16 + 9] = level_patch_colours[1];    /* the capsule's yellow */
+	level_text_colours_on = 1;
+}
+
+static void darker(void)
+{
+	uint16_t *colour = level_text_colours, c;
+	uint8_t n, k, low;
+	for (n = 32; n; n--)
+	{
+		c = *colour;
+		low = (uint8_t)c;
+		if (low & 0x0F)
+			low -= low & 0x0E ? 2 : 1;
+		if (low & 0xF0)
+			low -= low & 0xE0 ? 0x20 : 0x10;
+		k = c >> 8;
+		if (k)
+			k -= k & 0x0E ? 2 : 1;
+		*colour++ = low | k << 8;
+	}
+	level_text_colours_on = 1;
+}
+
+/* TCard_Tally: a step of the count; 1 when both bonuses are spent */
+static uint8_t count(void)
+{
+	uint8_t step, k, sum, carry;
+	uint8_t *number;
+	if (pad_hold & (PAD_A | PAD_B))             /* TCard_TallyAll */
+	{
+		for (step = 0; step < TOTAL; step++)
+		{
+			carry = 0;
+			number = digits[step];
+			for (k = HUNDREDS + 1; k--;)
+			{
+				sum = score_digits[k] + number[k] + carry;
+				carry = sum >= 10;
+				score_digits[k] = carry ? sum - 10 : sum;
+				number[k] = 0;
+			}
+		}
+		time_left = rings_left = 0;
+		return 1;
+	}
+	if (!time_left && !rings_left)
+		return 1;
+	if (time_left)
+	{
+		step = time_left < time_step ? (uint8_t)time_left : time_step;
+		time_left -= step;
+		take_from(digits[TIME_BONUS], step);
+		game_score(HUNDREDS, step);
+	}
+	if (rings_left)                             /* (GetCountStep always says one ring) */
+	{
+		rings_left--;
+		take_from(digits[RING_BONUS], 1);
+		game_score(HUNDREDS, 1);
+	}
+	if (++sound_count == 3)                     /* TallySnd_Main */
+	{
+		sound_count = 0;
+		OBJECT_SOUND(0xA8);
+	}
+	return 0;
+}
+
+uint8_t tally_step(void) __banked
+{
+	const uint8_t *place;
+	uint16_t entry;
+	uint8_t n;
+
+	/* DoActClear: the camera stays at the act's end (4 pixels a step to it) */
+	if (cam.min_x < cam.max_x)
+		cam.min_x = cam.pos_x + 4 < cam.max_x ? cam.pos_x + 4 : cam.max_x;
+	if (act_cleared < 2)
+		return 0;
+	if (tally_phase == BEGIN)
+	{
+		begin();
+		tally_phase = SETTLE;
+	}
+	if (!posed)
+		posed = player_clear_pose();
+	if (tally_phase == SETTLE)
+	{
+		if (posed && cam.pos_x == cam.last_x && cam.pos_y == cam.last_y && !(cam.speed_x | cam.speed_y)
+		    && queue_head == queue_end && tile_queue_head == tile_queue_end)
+			still++;
+		else
+			still = 0;
+		if (still < 4)
+			return 0;
+		tally_phase = TEXT;
+		first_column = (uint8_t)((camera_x + 4) >> 3);
+		entry = camera_y >> 3;
+		while (entry >= 28)
+			entry -= 28;
+		first_row = (uint8_t)entry;
+		colours();
+		next_slot = *(const uint8_t *)TALLY_SLOT_AT;
+		return 0;
+	}
+	while (level_text_on)                       /* the last step's go in the next VBLANK */
+		__asm__("halt");
+	SMS_mapROMBank(TALLY_BANK + act_number);
+	level_text_count = 0;
+	switch (tally_phase)
+	{
+	case TEXT:
+		place = (const uint8_t *)TALLY_CELLS_AT + cell * 2;
+		for (n = TEXT_CELLS; n && cell < *(const uint8_t *)TALLY_COUNT_AT; n--, cell++, place += 2)
+		{
+			entry = 0;
+			put(place[0], place[1], cell, next_slot++, &entry);
+		}
+		if (n && show_numbers())
+		{
+			tally_phase = WAIT;
+			timer = 0x3C;
+			sound_count = 2;
+		}
+		break;
+	case WAIT:
+		if (!--timer)
+			tally_phase = COUNT;
+		break;
+	case COUNT:
+		n = count();
+		if (show_numbers() && n)
+		{
+			OBJECT_SOUND(0xA6);
+			tally_phase = END;
+			timer = 0x1E;
+		}
+		break;
+	case END:
+		if (!--timer)
+		{
+			tally_phase = FADE;
+			cell = 8;
+			timer = 1;
+		}
+		break;
+	case FADE:
+		if (--timer)
+			break;
+		if (!cell--)
+			return 1;
+		timer = 3;
+		darker();
+		break;
+	}
+	if (level_text_count | level_text_colours_on)
+		level_text_on = 1;
+	return 0;
+}

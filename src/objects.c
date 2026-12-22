@@ -13,6 +13,7 @@
 #include "camera.h"
 #include "collision.h"
 #include "game.h"
+#include "goal.h"
 #include "level.h"
 #include "level_data.h"
 #include "object_sprites.h"
@@ -129,8 +130,6 @@ static void load(uint8_t slot)
 
 	if (def[1] == 1 && option_easy)
 		return;
-	if (type == CAPSULE)                        /* TODO: act 2's capsule is not ported: the signpost is there */
-		type = SIGNPOST;
 	if (type > FALLING || !is_ported(type))
 		return;                                 /* not ported yet */
 	o = make(type, def[2] | def[3] << 8, def[4] | def[5] << 8);
@@ -490,6 +489,7 @@ static void explode(Object *o, uint8_t badnik)
 	o->ani = 0;
 	if (badnik)
 	{
+		game_score(5, 1);
 		flicky = make(FLICKY, o->x, o->y);
 		if (flicky)
 		{
@@ -809,8 +809,7 @@ static void signpost(Object *o)
 		else if (!(o->ani & 7))
 		{
 			o->state = 3;
-			sound_fast = 0;
-			sound_song = 0x24;
+			act_cleared = 2;
 		}
 		break;
 	}
@@ -1133,6 +1132,7 @@ void objects_start(void) __banked
 	push_count = 0;
 	act_cleared = 0;
 	boss_on = 0;
+	goal_state = 0;
 	level_shake = 0;
 	lamp_passed = game_lamp_passed ? lamp_passed : 0;
 }
@@ -1271,10 +1271,18 @@ static void boss(Object *o)
 	}
 }
 
+/* Obj10: only its button is solid, on top (3 pixels to the right of its point in the list) */
+static void capsule(Object *o)
+{
+	static const Box button = { -8, 0x35, 0x16, 5 };
+	o->y -= goal_step(o->x + 3, o->y, player.stand_obj && stand_at == &o->x);
+	solid(o, &button, 1);
+}
+
 /* by the type; 0: not ported (load leaves it out) */
 static void (*const handlers[])(Object *) = {
 	0, spikes, spikes, path_swap, spring, spring, spring, 0, spring, spring, spring, spring, item, puzzle, lamp_post, signpost,
-	0, 0, boss, 0, path_entry, path_entry, path_entry, path_entry, platform, platform, platform, platform, wall, coconuts, 0, 0, chopper, buzzer, corkscrew,
+	capsule, 0, boss, 0, path_entry, path_entry, path_entry, path_entry, platform, platform, platform, platform, wall, coconuts, 0, 0, chopper, buzzer, corkscrew,
 	0, 0, 0, 0, falling,
 	sparkle, lost_ring, boom, flicky, icon, shell, shot, shot, debris
 };
@@ -1290,8 +1298,6 @@ void objects_step(void) __banked
 	uint8_t n, type;
 
 	push_count = 0;
-	if (act_cleared && act_cleared < ACT_CLEAR_STEPS)
-		act_cleared++;
 	bring();
 	player_boxes();
 	for (o = objects, n = OBJECTS; n; n--, o++)

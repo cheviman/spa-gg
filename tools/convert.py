@@ -45,6 +45,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots as slots_of_tiles  # noqa: E402
 import gg_format  # noqa: E402
+from convert_objects import named_layouts, palette_of, picture  # noqa: E402
 from measure import LEVELS, in_zone, read_tiles, read_words  # noqa: E402
 
 BACKDROP = 0x0F0F
@@ -152,7 +153,45 @@ def wall_places(level_dir, rows):
             places |= {(left - i, top - j) for i in (0, 1) for j in (0, 1)}
     if "neo_south_island/act2" in Path(level_dir).as_posix():     # plane 1 in the boss's arena, which spa clears (InitBossPlane)
         places |= {(x, y) for x in BOSS_PLANE1[0] for y in BOSS_PLANE1[1]}
+        places |= {(x, y) for x in CAPSULE_PLACES[0] for y in CAPSULE_PLACES[1]}
     return sorted(places)
+
+
+# Act 2's capsule (Obj10): spa has its roof, column and base on plane 1 (Obj10_Cells1, in tiles and a palette the object loads) and its
+# button and doors as sprites. Here all of it is the act's cells, as it stands closed; what the 16x16 cells of CAPSULE_PLACES
+# show once it is open (the button down, no doors: src/goal.c takes them as a breakable wall's) is in the walls' list
+CAPSULE_ACT = "neo_south_island/act2"
+CAPSULE_X, CAPSULE_Y = 0x1773, 0x200            # its point, y bottom-up
+CAPSULE_PLACES = range(373, 377), range(38, 42)
+# plane 1's cells as spa's VRAM has them in this act (Obj10_Cells2, Obj10_Tiles2), from its top left: the tile, a the sky's
+# palette or b the grey one, - mirrored; the act's map does not have them
+CAPSULE_CELLS = ("0a 1a 2b 1a- 0a-", "3a 4a 5b 4a- 3a-", ". . 6b . .", ". . 6b . .", "7b 8b 9b 8b- 7b-", "Aa Bb Cb Bb- Aa-")
+CAPSULE_TILES, CAPSULE_SKY = 0x25003C, (0xE60, 0xAAA, 0x000)
+CAPSULE_YELLOW, CAPSULE_GREY = 0x163, 0x15F
+CAPSULE_CLOSED = [(f"Capsule_f{n}", (CAPSULE_GREY, CAPSULE_YELLOW)[n in (0, 2, 5, 7)]) for n in range(9)]
+CAPSULE_OPEN = [("Capsule_f9", CAPSULE_YELLOW), ("Capsule_f10", CAPSULE_GREY)]
+CAPSULE_COLOURS = {0x0EE: 0x2CF, 0x333: 0x000}  # line 1's nearest: its yellow, its dark grey
+CAPSULE_ENTRY = 9                               # where its yellow is put once the boss is over (src/goal.c)
+
+
+def capsule_pictures(decomp, rom, rows):
+    """the capsule closed and open: {(x, y): colour} in the act's pixels, y down"""
+    named = named_layouts(Path(decomp, "assets", "sprites"))
+    y0 = rows * 8 - 1 - CAPSULE_Y
+    left, top = (CAPSULE_X - 0x13) // 8, (y0 - 0x2F) // 8
+    plane = {}
+    for y, row in enumerate(CAPSULE_CELLS):
+        for x, cell in enumerate(row.split()):
+            if cell == ".":
+                continue
+            colours = CAPSULE_SKY if cell[1] == "a" else palette_of(rom, CAPSULE_GREY)
+            at = CAPSULE_TILES - ROM_BASE + int(cell[0], 16) * 16
+            lines = [int.from_bytes(rom[at + 2 * r:at + 2 * r + 2], "little") for r in range(8)]
+            pixels = gg_format.flip_tile([line >> (14 - 2 * k) & 3 for line in lines for k in range(8)], cell.endswith("-"), False)
+            plane |= {((left + x) * 8 + n % 8, (top + y) * 8 + n // 8): colours[p - 1] for n, p in enumerate(pixels) if p}
+    return [{at: CAPSULE_COLOURS.get(c, c) for at, c in (plane | {
+        (CAPSULE_X + x, y0 + y): c for (x, y), c in picture(rom, layers, named).items()}).items()}
+        for layers in (CAPSULE_CLOSED, CAPSULE_OPEN)]
 
 
 def ramp_cells(level_dir, rows, columns):
@@ -213,6 +252,15 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
 
     for cell in ramp_cells(level_dir, rows, columns):
         shows[cell] = False
+    opened = {}                                 # the capsule's cells once open: their 64 colours
+    if level == CAPSULE_ACT:
+        closed, burst = capsule_pictures(decomp, rom, rows)
+        for y in range(CAPSULE_PLACES[1].start * 2, CAPSULE_PLACES[1].stop * 2):
+            for x in range(CAPSULE_PLACES[0].start * 2, CAPSULE_PLACES[0].stop * 2):
+                under = [BACKDROP if p is None else p for p in cell_pixels(back[y][x], tiles, palettes[1], collection)]
+                cells = [tuple(image.get((x * 8 + n % 8, y * 8 + n // 8), under[n]) for n in range(64)) for image in (closed, burst)]
+                merged[y * columns + x], opened[x, y] = cells
+                shows[y * columns + x] = False
 
     # the ring cells: a kind for each pair of ring tile and plane 2 cell; each kind's 4 frames and the cell without
     # the ring go after the grid's cells, so that the colours are packed with them
@@ -232,11 +280,15 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     # what the breakable walls' cells show once broken: plane 2's
     walls = wall_places(level_dir, rows)
     wall_kinds, wall_first = {}, len(merged)
+
+    def under_wall(x, y):                       # (the capsule's as they are, another's by plane 2's cell)
+        return opened.get((x, y)) or back[y][x]
+
     for x, y in walls:
         for j, i in ((0, 0), (0, 1), (1, 0), (1, 1)):
-            wall_kinds.setdefault(back[y * 2 + j][x * 2 + i], len(wall_kinds))
+            wall_kinds.setdefault(under_wall(x * 2 + i, y * 2 + j), len(wall_kinds))
     for b_cell in wall_kinds:
-        merged.append(tuple(BACKDROP if p is None else p for p in cell_pixels(b_cell, tiles, palettes[1], collection)))
+        merged.append(b_cell if len(b_cell) == 64 else tuple(BACKDROP if p is None else p for p in cell_pixels(b_cell, tiles, palettes[1], collection)))
     if any(merged[c] != merged[grid_cells + k * 5] for c, k in ring_cell.items()):
         sys.exit(f"{level}: RingTileData's first frame is not the act's ring")
 
@@ -266,10 +318,16 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     held = set(line0)
     made_one = {cell: tuple(same.get(c, c) for c in cell) for cell in colours_of}
     merged = [made_one[cell] for cell in merged]
-    line1 = line1 + [0] * (15 - len(shared) - len(line1)) + list(shared)
+    line1 = line1 + [None] * (15 - len(shared) - len(line1)) + list(shared)
     palette = [backdrop] + line0 + [0] * (15 - len(line0)) + [backdrop] + line1
     index = [{c: i + 1 for i, c in enumerate(line0)} | {BACKDROP: 0},
              {c: i + 1 for i, c in reversed(list(enumerate(line1)))} | {BACKDROP: 0}]
+    palette = [c or 0 for c in palette]
+    if level == CAPSULE_ACT:                    # its yellow has an entry the level leaves free
+        assert line1[CAPSULE_ENTRY - 1] is None and all(c >= wall_first or opened.get((c % columns, c // columns)) for c, cell in
+                                                        enumerate(merged) if CAPSULE_COLOURS[0x0EE] in cell), "2CF is not the capsule's only"
+        index[1][CAPSULE_COLOURS[0x0EE]] = CAPSULE_ENTRY
+    line1 = [c or 0 for c in line1]
 
     # tiles kept once with their flips; cells as the act's entries; blocks kept once
     tile_ids, tile_data, entries = {}, [], []
@@ -302,7 +360,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     starts = [sum(x // 2 < column for x, _ in places) for column in range(columns // 4 + 1)]
     ring_under = [[gone[ring_cell[cell]] for cell in ((y * 2 + j) * columns + x * 2 + i for j in (0, 1) for i in (0, 1))]
                   for x, y in places]           # each ring's 4 cells once it is taken
-    wall_under = [[wall_gone[wall_kinds[back[y * 2 + j][x * 2 + i]]] for j in (0, 1) for i in (0, 1)] for x, y in walls]
+    wall_under = [[wall_gone[wall_kinds[under_wall(x * 2 + i, y * 2 + j)]] for j in (0, 1) for i in (0, 1)] for x, y in walls]
     # each tile's place in VRAM (tools/slots.py)
     shown = [[1 << (entries[y * columns + x] & 0xFFF) for x in range(columns)] for y in range(rows)]
     for c, k in ring_cell.items():
@@ -342,6 +400,8 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     decoded = [gg_format.decode_tile(stored[i:i + 32]) for i in range(0, len(stored), 32)]
     cram = (folder / "palette.bin").read_bytes()
     colours = [int.from_bytes(cram[i:i + 2], "little") for i in range(0, 64, 2)]
+    if level == CAPSULE_ACT:
+        colours[16 + CAPSULE_ENTRY] = CAPSULE_COLOURS[0x0EE]
     stored = (folder / "blocks.bin").read_bytes()
     stored_blocks = [[int.from_bytes(stored[i + j:i + j + 2], "little") for j in range(0, 32, 2)]
                      for i in range(0, len(stored), 32)]
@@ -361,7 +421,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
                for pair in set(zip(merged, read))}
     differ = sum(differs[pair] for pair in zip(merged, read))
     if differ:
-        for picture, cells in (("pocket.png", map(pocket_cell, merged)), ("gg.png", map(stored_cell, read))):
+        for picture, cells in (("pocket.png", map(pocket_cell, merged[:grid_cells])), ("gg.png", map(stored_cell, read))):
             image = Image.new("RGB", (columns * 8, rows * 8))
             for number, cell in enumerate(cells):
                 for p, c in enumerate(cell):

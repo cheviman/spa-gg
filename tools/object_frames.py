@@ -65,4 +65,10 @@ BOSS_FRAMES = [
     ("BossEscape", [("Boss0_f1", 0x157), ("Boss0_f2", 0x156), ("Boss0_f0", 0x12F)]),
     ("BossWreck", [("Boss0_f11", 0x12F)]),
     *[(f"BossBoom_{k}", [(f"BossExplodeLd_f{k}", 0x15C + (k > 1))]) for k in range(4)],
+    # the capsule's (src/goal.c): its lock, its middle, left and right doors, the two animals
+    ("CapsuleLock", [("Capsule_f0", 0x15F), ("Capsule_f1", 0x163)]),
+    ("CapsuleDoor_0", [("Capsule_f4", 0x15F)]),
+    ("CapsuleDoor_1", [("Capsule_f5", 0x163), ("Capsule_f6", 0x15F)]),
+    ("CapsuleDoor_2", [("Capsule_f7", 0x163), ("Capsule_f8", 0x15F)]),
+    *[(f"Animal_{k}", [(layout, 0x180 + (k > 1))]) for k, layout in enumerate((0x4802, 0x480C, 0x482A, 0x4820))],
 ]

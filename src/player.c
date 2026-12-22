@@ -1822,7 +1822,7 @@ void player_step(void) __banked
 	case (uint16_t)ST_DEATH_FALL:
 		death_fall();
 		break;
-	case (uint16_t)ST_DEATH_WAIT:
+	case (uint16_t)ST_DEATH_WAIT:               /* (and Plr_ActClrIdle: player_objects.c) */
 		main_action();
 		break;
 	}

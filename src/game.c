@@ -6,6 +6,7 @@
    the tiles that change are written. */
 #define TARGET_GG
 #include "SMSlib.h"
+#include <string.h>
 #include "game.h"
 #include "boss.h"
 #include "acts.h"
@@ -19,6 +20,7 @@
 #include "sound.h"
 #include "sprites.h"
 #include "object_sprites.h"
+#include "tally.h"
 
 uint16_t ring_count;
 uint8_t life_count;
@@ -100,6 +102,24 @@ void game_sounds(void)
 		sound_fast = player.speed_up_tmr;
 }
 
+uint8_t score_digits[8];
+
+void game_score(uint8_t digit, uint8_t count)
+{
+	uint8_t *at = score_digits + digit;
+	*at += count;
+	while (*at > 9)
+	{
+		if (at == score_digits)                 /* 99,999,900 at most */
+		{
+			memset(score_digits, 9, 6);
+			return;
+		}
+		*at -= 10;
+		(*--at)++;
+	}
+}
+
 uint8_t game_lamp_passed;
 int16_t lamp_x, lamp_y;
 
@@ -147,6 +167,7 @@ static void counters_start(void)
 void game_start(void)
 {
 	life_count = option_lives;
+	memset(score_digits, 0, sizeof score_digits);
 	game_lamp_passed = 0;
 	counters_start();
 }
@@ -220,8 +241,8 @@ void tails_draw(void)
 void game_step(void)
 {
 	if (!(player_timer & 3))
-		turn_due = 1;
-	if (!take_rings() && turn_due)          /* (both in a step are long: the turn waits for the next) */
+		turn_due = tally_phase < TALLY_STILL;
+	if (tally_phase < TALLY_STILL && !take_rings() && turn_due)          /* (both in a step are long: the turn waits for the next) */
 	{
 		turn_due = 0;
 		level_turn_rings(player_timer);

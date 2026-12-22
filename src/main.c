@@ -35,6 +35,7 @@
 #include "game.h"
 #include "objects.h"
 #include "pictures.h"
+#include "tally.h"
 #endif
 
 volatile unsigned char steps;
@@ -311,6 +312,7 @@ static void act_again(void)
 		next = 0;
 		over = 1;
 	}
+	tally_phase = 0;
 	step_ready = 0;                             /* (the step before: not shown any more) */
 	sound_stop();
 #ifndef DIRECT
@@ -450,8 +452,6 @@ void main(void)
 		hold = (keys & PORT_A_KEY_UP ? PAD_UP : 0) | (keys & PORT_A_KEY_DOWN ? PAD_DOWN : 0)
 		       | (keys & PORT_A_KEY_LEFT ? PAD_LEFT : 0) | (keys & PORT_A_KEY_RIGHT ? PAD_RIGHT : 0)
 		       | (keys & PORT_A_KEY_1 ? PAD_A : 0) | (keys & PORT_A_KEY_2 ? PAD_B : 0);
-		if (act_cleared)                        /* he stops by the signpost */
-			hold = 0;
 		if (start_pressed() && !death_mode && !act_cleared)
 			pause();
 		pad_press = hold & ~pad_hold;
@@ -459,13 +459,14 @@ void main(void)
 		player_timer++;
 		player_step();
 		cam_refresh();                          /* the global object's RefreshCameras, after the player */
-		if (act_cleared == ACT_CLEAR_STEPS)
+		if (act_cleared && tally_step())
 			act_again();
 		if (!death_mode)
 			death_steps = 0;
 		else if (++death_steps == DEATH_STEPS)
 			act_again();
-		level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
+		if (tally_phase < TALLY_STILL)
+			level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
 		game_step();
 		game_sounds();
 		sprites_prepare();

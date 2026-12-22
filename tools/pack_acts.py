@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SPA_LEVELS = Path("D:/vs-cheviman/spa-decomp/assets/levels")
-STRIDE = 26
+STRIDE = 28
 # what: (its place in the bank, the bytes it has); src/acts.h has the same
 PLACES = {"ring_columns": (0x0000, 0x200), "ring_places": (0x0200, 0x200), "wall_bits": (0x0400, 0x40),
           "slot_first": (0x0440, 0x200), "palette": (0x0640, 0x40), "ring_tiles": (0x0680, 0x200), "act": (0x0880, 0x20),
