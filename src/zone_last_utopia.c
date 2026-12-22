@@ -4,12 +4,13 @@
 
    The act: Eggman runs away, the player runs in after him to the boss, a machine with an arm. It dashes across the
    screen, shoots its fist, spins with its arms out, or catches the player and throws him. Beaten, Eggman flies off to the
-   platform's end, and touching him there ends the act. With the six Chaos Emeralds the player turns Super after the tally and
-   flies away, to Chaotic Space (super_step); without them the bad ending comes (ending.c).
+   platform's end. With the six Chaos Emeralds and the one knocked out of the boss (to_space) he gets away, the act ends at a wall there, and
+   after the tally the player turns Super and flies away, to Chaotic Space (super_step); without them touching Eggman ends the act,
+   and after the tally all falls (zone_last_utopia_end.c) and the bad ending comes (ending.c).
 
    The body is in the name table (tools/convert_boss_last_utopia.py) by 4 pixels, through level.c's patch, as boss.c's;
-   the rest are sprites. As it waits it bobs by 4 lines (spa's goes 4 up and 4 down by 1); its spin has spa's 8 turns, at
-   spa's speeds. What spa's has and this one does not: its shake of a line before it shoots its fist. */
+   the rest are sprites. The tiles of its edge have behind them what the act has there, the sky or a cloud (look_behind). As it waits it bobs by 4 lines (spa's goes 4 up and 4 down by 1); its spin has spa's 8 turns, at
+   spa's speeds. The shake of a line before it shoots its fist is only its sprites'. */
 #include "object_code.h"
 #define TARGET_GG
 #include "SMSlib.h"
@@ -30,8 +31,10 @@
 #define STOP_X 0x220
 #define LEFT_LIMIT (STOP_X - 0x78)              /* the camera's in the fight */
 #define RIGHT_LIMIT (STOP_X - 0x28)
-#define LAST_LIMIT 0x3B0                        /* and its right one after it */
+#define LAST_LIMIT 0x370                        /* and its right one after it */
 #define EGGMAN_STOP 0x3E4
+#define AWAY_STOP (EGGMAN_STOP + 0x50)          /* where he is gone, when he gets away */
+#define WALL_X 0x3A0                            /* Boss6_Wall's, less half the player */
 
 enum { INTRO_NEW, INTRO_EGGMAN, INTRO_RUN, INTRO_SLOW, INTRO_DONE };
 enum { OFF, LOCK, APPEAR, RISE, PART_ON, GEM_COMES, DROP, RISE_MORE, START, PICK,
@@ -40,7 +43,8 @@ enum { OFF, LOCK, APPEAR, RISE, PART_ON, GEM_COMES, DROP, RISE_MORE, START, PICK
        SPIN_UP, SPIN, SPIN_MOVE, SPIN_DOWN, SPIN_END,
        GRAB_PREP, GRAB_WAIT, GRAB_LUNGE, GRAB_TRY, GRAB_MISS, GRAB_HOLD, GRAB_THROW, GRAB_DASH, GRAB_BACK,
        BEATEN, BEATEN_WAIT, BEATEN_STILL,
-       EGGMAN_UP, EGGMAN_FLY, EGGMAN_LEAD, EGGMAN_WAIT, EGGMAN_HIT, OVER };
+       EGGMAN_UP, EGGMAN_FLY, EGGMAN_LEAD, EGGMAN_WAIT, EGGMAN_HIT, OVER, EGGMAN_AWAY,
+       FALLING };                               /* (zone_last_utopia_end.c's: it asks phase, and begins with timer 0) */
 enum { FACE_STILL, FACE_LAUGH, FACE_HURT, FACE_BEATEN, FACE_DASH, FACE_GEM, FACE_NONE };
 enum { FIST_HELD, FIST_FLIES, FIST_WAITS, FIST_BACK };
 enum { GEM_NONE, GEM_WAIT, GEM_UP, GEM_RIGHT, GEM_DOWN, GEM_SET, GEM_HELD, GEM_LOOSE };
@@ -48,9 +52,9 @@ enum { FREE, HELD, THROWN };                    /* the player */
 /* the body's pictures: its side at 0 and at 4 pixels of a cell, the two a row lower (over the clouds), the two 4 lines lower,
    the spin's (spa's 1 to 6: SPUN + 1 is the front) */
 enum { SIDE, SIDE_HALF, SIDE_LOW, HALF_LOW, SIDE_DOWN, HALF_DOWN, SPUN = 5, NO_BODY = 12 };
-/* the lists of its tiles (tools/convert_boss_last_utopia.py): the side's as it comes in; the ones of them that change as it falls,
-   and in the fight; the side's at 4 pixels, after a spin; the bob's; the spin's; its last picture's */
-enum { LIST_COMING, LIST_FALLING, LIST_FIGHT, LIST_HALF, LIST_DOWN, LIST_HALF_DOWN, LIST_SPIN, LIST_TURNING };
+/* the lists of its tiles (tools/convert_boss_last_utopia.py): the side's; the side's at 4 pixels, after a spin; the bob's; the
+   spin's; its last picture's */
+enum { LIST_COMING, LIST_HALF, LIST_DOWN, LIST_HALF_DOWN, LIST_SPIN, LIST_TURNING };
 
 typedef struct { int16_t x, y; uint8_t step, held; } Boom;
 #define BOOMS 3
@@ -80,13 +84,14 @@ typedef struct
 		int16_t piece_speed;                    /* the arm falls off */
 		struct { uint8_t turn_timer, turn_speed; };     /* spa's AniTimer, AniSpeed: a turn each 256 */
 	};
-	uint8_t gem, gem_timer, gem_hits, gem_invulnerable, gem_lost;
+	uint8_t gem, gem_timer, gem_hits, gem_invulnerable, gem_lost;       /* (gem_lost: 1 out of the boss, 2 the player's) */
 	int16_t gem_x, gem_y, gem_speed_x, gem_speed_y;
 	uint8_t gem_x_frac, gem_y_frac;
 	uint8_t held_arm, held_fist, held_face, held_gem, held_fire;
 	uint8_t super;
 	Boom booms[BOOMS];
 	uint8_t shown_column, shown_row, shown_pose, shown_flip, shown_window_x, shown_window_y;     /* the body on the screen */
+	uint8_t looked;                             /* its holes are as what is behind it */
 } LastUtopia;
 #define lu (*(LastUtopia *)zone_ram)
 typedef char it_fits[sizeof(LastUtopia) <= ZONE_RAM ? 1 : -1];
@@ -241,6 +246,190 @@ static void run_back(const uint8_t *map, uint16_t *to) __naked
 static const uint8_t pose_first[] = { BOSS6_FIRST }, pose_wide[] = { BOSS6_WIDE }, pose_high[] = { BOSS6_HIGH };
 static const uint16_t pose_map[] = { BOSS6_MAP };
 
+/* a pose's tiles with holes: the cell of each, from the pose's first one (as it is, and mirrored), its slot, its number in behind,
+   and its tile with a cloud behind it (the next one: with the sky) */
+typedef struct { uint16_t at[2]; uint8_t slot, hole; uint16_t tile; } Edge;
+static const uint8_t pose_edges[] = { BOSS6_EDGES };
+static const uint16_t pose_edges_at[] = { BOSS6_EDGES_AT };
+#define IS_SKY(cell) ((cell) == 1 || (cell) >= BOSS6_MIXED_SKY && (cell) != 254)     /* (254, 255: one of both that is not there any more) */
+#define MADE 7                                  /* the tiles it can make a step */
+extern uint8_t goal_parts[MADE][32];
+#if BOSS6_HOLES > 120                          /* (376 bytes left: this act's goes down to DF7F, the game's to DED7) */
+#error "behind would take the stack's bytes (tools/build.py's STACK_ROOM)"
+#endif
+__at(0xDE00) uint8_t behind[BOSS6_HOLES];       /* what each hole has in VRAM: a cell's number (0 a cloud, 1 the sky, or one of both).
+                                                   After collision.c's cells, over the stack's room */
+static const uint8_t *make_tile, *make_cell;
+static uint8_t *make_to;
+
+/* make_tile with make_cell in its holes (~2,500 cycles). A hole: where its two versions, 32 bytes apart, are different */
+static void fill_holes(void) __naked
+{
+	__asm
+		ld	iy, (_make_tile)
+		ld	hl, (_make_cell)
+		ld	de, (_make_to)
+		ld	b, #8
+	01701$:
+		ld	a, BOSS6_HOLE_PLANE (iy)
+		xor	a, BOSS6_HOLE_PLANE + 32 (iy)
+		ld	c, a
+		ld	a, (hl)
+		inc	hl
+		and	a, c
+		or	a, 0 (iy)
+		ld	(de), a
+		inc	de
+		ld	a, (hl)
+		inc	hl
+		and	a, c
+		or	a, 1 (iy)
+		ld	(de), a
+		inc	de
+		ld	a, (hl)
+		inc	hl
+		and	a, c
+		or	a, 2 (iy)
+		ld	(de), a
+		inc	de
+		ld	a, (hl)
+		inc	hl
+		and	a, c
+		or	a, 3 (iy)
+		ld	(de), a
+		inc	de
+		push	de
+		ld	de, #4
+		add	iy, de
+		pop	de
+		djnz	01701$
+		ret
+	__endasm;
+}
+
+#define TILE_OF_BANK ((unsigned int)(BOSS6_BANK - act.tiles_bank) << 9)
+#define QUEUE_ROOM ((uint16_t)(tile_queue_end - tile_queue_head) < 24 * 4)
+
+/* What the act has behind the pose's holes with its first cell at column, row: the tiles that change go to VRAM, the ones over a cell
+   of both colours made (until then, the version of the one it has more of). With none of them there yet, only behind changes.
+   0 when some are left for the next step */
+/* From the edge scan_edge points at (its `at`, or the mirrored one) on, the next whose cell is not what its hole holds: 1, and
+   what it is in scan_now. About 170 cycles an edge */
+static const uint8_t *scan_edge, *scan_cells;
+static uint16_t scan_to_hole, scan_to_next;
+static uint8_t scan_left, scan_now;
+static uint8_t next_edge(void) __naked
+{
+	__asm
+	ld	a, (_scan_left)
+	or	a, a
+	ret	Z
+	ld	b, a
+	ld	hl, (_scan_edge)
+01711$:
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)
+	push	hl
+	ld	hl, (_scan_cells)
+	add	hl, de
+	ld	c, (hl)
+	pop	hl
+	ld	de, (_scan_to_hole)
+	add	hl, de
+	ld	e, (hl)
+	ld	d, #0xDE
+	ld	a, (de)
+	ld	de, (_scan_to_next)
+	add	hl, de
+	cp	a, c
+	jr	NZ, 01712$
+	djnz	01711$
+	xor	a, a
+	ld	(_scan_left), a
+	ret
+01712$:
+	dec	b
+	ld	a, b
+	ld	(_scan_left), a
+	ld	(_scan_edge), hl
+	ld	a, c
+	ld	(_scan_now), a
+	ld	a, #1
+	ret
+	__endasm;
+}
+
+extern volatile uint8_t step_ready;             /* main.c's */
+static uint8_t look_behind(uint8_t pose, uint8_t turned, uint8_t column, uint8_t row, uint8_t there)
+{
+	const uint8_t *const cells = (const uint8_t *)BOSS6_BEHIND_AT + (int16_t)((int8_t)(row - BOSS6_BEHIND_Y) * BOSS6_BEHIND_WIDE + (int8_t)(column - BOSS6_BEHIND_X));
+	const Edge *e;
+	uint8_t now, *had, all = 1, used = 0;
+	const uint8_t *q;
+
+	for (q = tile_queue_head; q != tile_queue_end; q += 4)      /* (the ones made before have to be sent first) */
+		if (q[1] & LEVEL_MADE >> 8)
+		{
+			if (step_ready)                 /* (they go when the last step is shown) */
+			{
+				while (step_ready)
+					__asm__("halt");
+				q = tile_queue_head - 4;
+				continue;
+			}
+			used = MADE;
+			break;
+		}
+
+	SMS_mapROMBank(BOSS6_BANK);
+	scan_edge = (const uint8_t *)pose_edges_at[pose] + (turned ? 2 : 0);
+	scan_cells = cells;
+	scan_to_hole = turned ? 2 : 4;
+	scan_to_next = turned ? 5 : 3;
+	scan_left = pose_edges[pose];
+	while (next_edge())
+	{
+		e = (const Edge *)(scan_edge - (turned ? 10 : 8));
+		now = scan_now;
+		had = behind + e->hole;
+		if (there)
+		{
+			if (!QUEUE_ROOM)
+				return 0;
+			if (now > 1 && used != MADE)
+			{
+				make_tile = (const uint8_t *)0x8000 + ((e->tile & 511) << 5);
+				make_cell = (const uint8_t *)BOSS6_MIXED_AT + ((uint16_t)(now - 2) << 6) + (turned ? 32 : 0);
+				make_to = goal_parts[used];
+				SMS_mapROMBank(BOSS6_BANK + 1);
+				fill_holes();
+				SMS_mapROMBank(BOSS6_BANK);
+				level_queue_tile(LEVEL_MADE | used++, e->slot);
+				*had = now;
+				continue;
+			}
+			if (now > 1)
+			{
+				all = 0;
+				if (IS_SKY(*had) == IS_SKY(now))
+					continue;
+			}
+			now = IS_SKY(now);
+			level_queue_tile(TILE_OF_BANK + e->tile + now, e->slot);
+		}
+		*had = IS_SKY(now);
+	}
+	return all;
+}
+
+static uint8_t column_of(uint8_t pose, uint8_t turned)
+{
+	const uint8_t n = pose <= HALF_DOWN && pose & 1 ? 4 : 0;
+	return turned ? (uint8_t)((uint16_t)(lu.show_x + 76 + n) >> 3) - pose_first[pose] - pose_wide[pose]
+	              : (uint8_t)((uint16_t)(lu.show_x - 76 - n) >> 3) + pose_first[pose];
+}
+
 /* The step's cells: the body's in the pose, turned, at show_x, show_y, and the act's own where the last step's was */
 static void draw_body(uint8_t pose, uint8_t turned)
 {
@@ -254,13 +443,17 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	{
 		wide = pose_wide[pose];
 		tall = pose_high[pose];
-		n = pose <= HALF_DOWN && pose & 1 ? 4 : 0;
-		column = turned ? (uint8_t)((uint16_t)(lu.show_x + 76 + n) >> 3) - pose_first[pose] - wide
-		                : (uint8_t)((uint16_t)(lu.show_x - 76 - n) >> 3) + pose_first[pose];
+		column = column_of(pose, turned);
 		row = (uint8_t)((uint16_t)(415 - lu.show_y) >> 3);
 	}
 	else if (!was_wide)
 		return;
+	if (turned != lu.shown_flip)                /* (the cells in them are mirrored now) */
+		for (n = 0; n != BOSS6_HOLES; n++)
+			if (behind[n] > 1)
+				behind[n] = 254 + IS_SKY(behind[n]);
+	if (wide && !(lu.looked && pose == lu.shown_pose && column == lu.shown_column && row == lu.shown_row && turned == lu.shown_flip))
+		lu.looked = look_behind(pose, turned, column, row, 1);
 	if (pose == lu.shown_pose && column == lu.shown_column && row == lu.shown_row && turned == lu.shown_flip
 	    && (uint8_t)level_window_x == lu.shown_window_x && (uint8_t)level_window_y == lu.shown_window_y)
 		return;
@@ -343,9 +536,9 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	}
 }
 
-/* a list of its tiles goes to VRAM, some a step: their numbers, then their slots */
+/* a list of its tiles goes to VRAM, some a step: their numbers, then their slots, then their holes' numbers */
 typedef struct { uint16_t at; uint8_t count; } List;
-static const List lists[] = { BOSS6_COMING, BOSS6_FALLING, BOSS6_FIGHT, BOSS6_HALF, BOSS6_DOWN, BOSS6_HALF_DOWN, BOSS6_SPIN, BOSS6_TURNING };
+static const List lists[] = { BOSS6_COMING, BOSS6_HALF, BOSS6_DOWN, BOSS6_HALF_DOWN, BOSS6_SPIN, BOSS6_TURNING };
 
 static void send(uint8_t list)
 {
@@ -359,7 +552,7 @@ static void send_tiles(void)
 	const List *const list = &lists[lu.list];
 	const uint16_t *tile;
 	const uint8_t *slot;
-	uint8_t n, end = list->count;
+	uint8_t n, hole, end = list->count;
 	if (lu.send_wait)                           /* (the screen shows the old ones until the step before is on it) */
 	{
 		lu.send_wait--;
@@ -374,8 +567,16 @@ static void send_tiles(void)
 	SMS_mapROMBank(BOSS6_BANK);
 	tile = (const uint16_t *)list->at + lu.sent;
 	slot = (const uint8_t *)((const uint16_t *)list->at + list->count) + lu.sent;
-	for (n = 8; n && lu.sent != end && (uint16_t)(tile_queue_end - tile_queue_head) < 24 * 4; n--, lu.sent++)
-		level_queue_tile(((unsigned int)(BOSS6_BANK - act.tiles_bank) << 9) + *tile++, *slot++);
+	for (n = 8; n && lu.sent != end && QUEUE_ROOM; n--, lu.sent++)
+	{
+		hole = slot[list->count];
+		if (hole != NO_HOLE)
+		{
+			hole = behind[hole] = IS_SKY(behind[hole]);
+			lu.looked = 0;
+		}
+		level_queue_tile(TILE_OF_BANK + *tile++ + (hole == 1), *slot++);
+	}
 }
 
 static uint8_t all_sent(void)
@@ -649,6 +850,7 @@ static void step_gem(uint8_t pose, uint8_t turned)
 		{
 			OBJECT_SOUND(0xB7);
 			objects_sparkle(lu.gem_x, lu.gem_y);
+			lu.gem_lost = 2;
 			lu.gem = GEM_NONE;
 			return;
 		}
@@ -786,11 +988,11 @@ static void check_hits(void)
 				player.invinc_tmr = 0x78;
 			game_score(4, 1);                   /* AddScore1000 */
 			OBJECT_SOUND(0x8A);
+			sound_song = SOUND_NO_SONG;
 			lu.speed_x = 0;
 			lu.speed_y = 0x200;
 			lu.timer = 0x5A;
 			lu.phase = BEATEN;
-			send(LIST_FALLING);
 			return;
 		}
 	}
@@ -899,7 +1101,11 @@ static void bob(void)
 	coll_sine(lu.angle, 4, &cosine, &sine);
 	lu.y = BASE_Y + 0x24 + sine;
 	if (lu.list != list && all_sent())          /* its middle's tiles, at 0 or at 4 pixels */
+	{
+		lu.show_x = lu.x & ~3;
+		look_behind(SIDE_DOWN - LIST_DOWN + list, lu.flip, column_of(SIDE_DOWN - LIST_DOWN + list, lu.flip), (uint8_t)((415 - BASE_Y - 0x23) >> 3), 0);
 		send(list);
+	}
 }
 
 static void hold_camera(int16_t left, int16_t right)
@@ -961,7 +1167,7 @@ static void fight(void)
 		if (!outside(lu.x, 0x30))
 			pause();
 		break;
-	case SHAKE:                                 /* (its shake up and down is of a line) */
+	case SHAKE:                                 /* (its line up and down: step_boss) */
 		lu.y = BASE_Y + 0x22 + (lu.timer & 1);
 		if (waited())
 		{
@@ -1114,6 +1320,7 @@ static void begin(void)                         /* Boss6_Load, Boss6_Init */
 {
 	uint8_t n;
 	boss_on = 2;
+	level_tiles_wait = 1;
 	plr_screen_y1 = 0x7E;
 	cam_two_way_y = 0;
 	lu.x = STOP_X + 0x48;
@@ -1126,6 +1333,7 @@ static void begin(void)                         /* Boss6_Load, Boss6_Init */
 	lu.held_arm = lu.held_fist = lu.held_face = lu.held_gem = lu.held_fire = SPRITE_NONE;
 	for (n = 0; n < BOOMS; n++)
 		lu.booms[n].step = 0;
+	memset(behind, 0, sizeof behind);
 	send(LIST_COMING);
 	level_patch_colours[0] = 0;
 	level_patch_colours[1] = 0x080;
@@ -1167,7 +1375,7 @@ static void place_body(uint8_t *pose, uint8_t *turned)
 			}
 		}
 	}
-	else if (lu.phase >= RISE_MORE && lu.phase < BEATEN && lu.show_y == BASE_Y + 0x1F && lu.list == LIST_FIGHT && all_sent())
+	else if (lu.phase >= RISE_MORE && lu.phase < BEATEN && lu.show_y == BASE_Y + 0x1F)
 		shown = SIDE_LOW;
 	if (shown == SIDE_LOW)
 		lu.show_y = BASE_Y + 0x1F;
@@ -1181,7 +1389,7 @@ static void place_body(uint8_t *pose, uint8_t *turned)
 static void step_boss(void)
 {
 	static const int8_t shake[8] = { 1, 0, 2, 0, 3, 0, 2, 0 };
-	uint8_t pose, turned;
+	uint8_t pose, turned, shaken;
 
 	lu.ani++;
 	level_shake = 0;
@@ -1247,9 +1455,7 @@ static void step_boss(void)
 		}
 		break;
 	case RISE_MORE:
-		if (++lu.y == BASE_Y + 0x18)            /* (it is a row under its place) */
-			send(LIST_FIGHT);
-		if (lu.y >= BASE_Y + 0x24)
+		if (++lu.y >= BASE_Y + 0x24)
 		{
 			lu.timer = 0xF;
 			lu.phase = START;
@@ -1310,11 +1516,45 @@ static void step_boss(void)
 	if (lu.phase < RISE)
 		return;
 	explosions();
+	shaken = lu.phase == SHAKE ? lu.timer & 1 : 0;
+	lu.show_y += shaken;
 	step_arm();
 	step_held();
 	step_gem(pose, turned);
 	draw_face(pose, turned);
+	lu.show_y -= shaken;
 	draw_body(pose, turned);
+}
+
+/* Boss6Flags' bit 7: the way to Chaotic Space */
+static uint8_t to_space(void)
+{
+	return lu.gem_lost == 2 && (save_emeralds & 0x3F) == 0x3F;
+}
+
+/* he stands as he is, in the scenes after the fight (SetPlrWait2) */
+static void stand(void)
+{
+	player_hold(cur_player_chr ? ANI_STAND_TAILS : ANI_STAND);
+	player.speed_x = 0;
+}
+
+/* Boss6_Wall, Boss6_WaitPlrX, Boss6_WaitLand: the act ends there, on the ground, and its tally begins once Eggman is away */
+static void wall(void)
+{
+	if (death_mode || player.x < WALL_X)
+		return;
+	player.x = WALL_X;
+	if (player.speed_x > 0)
+		player.speed_x = player.gnd_speed = 0;
+	if (!act_cleared && !(player.flags & 2))
+	{
+		stand();
+		act_cleared = 1;
+		player.flags &= ~0x60;
+	}
+	if (act_cleared == 1 && lu.phase == EGGMAN_AWAY)
+		act_cleared = 2;
 }
 
 /* Boss6_Egg...: Eggman's way out */
@@ -1323,8 +1563,11 @@ static void step_eggman(void)
 	static const uint8_t look[6] = { 0, 1, 0, 1, 2, 2 };
 	int16_t cosine, sine = 0;
 	uint8_t frame;
+	const uint8_t away = to_space();
+	const int16_t stop = away ? AWAY_STOP : EGGMAN_STOP;
 
 	level_patch_rows = 0;
+	level_tiles_wait = 0;
 	level_shake = 0;
 	level_patch_colours[0] = 0;
 	if (++lu.ani == 36)
@@ -1335,8 +1578,12 @@ static void step_eggman(void)
 		lu.angle += 8;                          /* Boss6_EggBob */
 		coll_sine(lu.angle, 5, &cosine, &sine);
 	}
-	if (lu.phase == EGGMAN_LEAD || lu.phase == EGGMAN_WAIT)     /* the camera goes after him, no faster than its columns come */
-		cam.max_x = cam.pos_x + 12 < LAST_LIMIT ? cam.pos_x + 12 : LAST_LIMIT;
+	if (lu.phase == EGGMAN_LEAD || lu.phase == EGGMAN_WAIT || lu.phase == EGGMAN_AWAY)
+	{
+		cam.max_x = cam.pos_x + 12 < LAST_LIMIT ? cam.pos_x + 12 : LAST_LIMIT;  /* the camera goes after him, no faster than its columns come */
+		if (away)
+			wall();
+	}
 	switch (lu.phase)
 	{
 	case EGGMAN_UP:
@@ -1361,12 +1608,18 @@ static void step_eggman(void)
 		lu.x += 3;
 		if (lu.x < player.x + 0x20)
 			lu.x = player.x + 0x20;
-		if (lu.x >= EGGMAN_STOP)
+		if (lu.x >= stop - 0xC0)                /* Boss6_EggFade (once it fades, asking again changes nothing) */
+			sound_song = SOUND_FADE;
+		if (lu.x < stop)
+			break;
+		if (away)                               /* Boss6_EggDone */
 		{
-			lu.x = EGGMAN_STOP;
-			sound_song = SOUND_NO_SONG;
-			lu.phase = EGGMAN_WAIT;
+			lu.phase = EGGMAN_AWAY;
+			return;
 		}
+		lu.x = stop;
+		OBJECT_SOUND(0xD9);
+		lu.phase = EGGMAN_WAIT;
 		break;
 	case EGGMAN_WAIT:
 		if (TOUCHES(lu.x, lu.y, &eggman_box, 0))
@@ -1377,20 +1630,21 @@ static void step_eggman(void)
 			lu.speed_y = -0xB4;
 			act_cleared = 1;
 			player.flags &= ~0x60;
-			cam.min_x = cam.max_x = cam.pos_x;
+			cam.max_x = LAST_LIMIT;
 			lu.phase = EGGMAN_HIT;
 		}
 		break;
 	case EGGMAN_HIT:                            /* Boss6_EggShake */
-		if (act_cleared == 1 && !(player.flags & 2) && !death_mode)
-			act_cleared = 2;
 		go_x();
 		go_y();
-		if (lu.y < cam.pos_y - 0x20)
+		if (lu.y < cam.pos_y - 0x20 || lu.x > cam.pos_x + 160 + 0x20)     /* Obj_ChkOffScrn: the tally waits for him to be off */
 		{
-			if (act_cleared == 2)
+			if (!(player.flags & 2) && !death_mode)
+			{
+				act_cleared = 2;
 				lu.phase = OVER;
-			break;
+			}
+			return;
 		}
 		if (!(lu.ani & 3))
 			explode();
@@ -1399,6 +1653,7 @@ static void step_eggman(void)
 		explosions();
 		return;
 	case OVER:
+	case EGGMAN_AWAY:
 		return;
 	}
 	draw(frame, 0, lu.x, lu.y + sine, &lu.held_face);
@@ -1481,7 +1736,7 @@ static void wait_boss(void)
 	}
 }
 
-/* ---- after the tally, with the six emeralds (SonicTurnSuper, Boss6_Sup...) ---- */
+/* ---- after the tally (Boss6_ClearEnd, Boss6_AfterRslt); to Chaotic Space (SonicTurnSuper, Boss6_Sup...) ---- */
 
 enum { SUPER_NONE, SUPER_TALLY, SUPER_WAIT, SUPER_RISE, SUPER_HOVER, SUPER_READY, SUPER_DASH, SUPER_GONE };
 enum { NORMAL, YELLOW, WHITE };
@@ -1519,13 +1774,19 @@ static void super_step(void)
 
 	if (lu.super == SUPER_TALLY)
 	{
+		if (tally_phase == TALLY_CLEAR)
+			hud_gone();
 		if (tally_then != TALLY_GONE)
 			return;
-		player_hold(cur_player_chr ? ANI_STAND_TAILS : ANI_STAND);      /* SetPlrWait2 */
+		stand();
 		player.spr_flags &= 0x7F;
-		player.speed_x = 0;
 		cam.min_x = cam.max_x = cam.pos_x;
-		hud_gone();
+		if (!to_space())
+		{
+			lu.timer = 0;
+			lu.phase = FALLING;
+			return;
+		}
 		lu.timer = 0x2D;                        /* Boss6_PreSuper */
 		lu.super = SUPER_WAIT;
 		return;
@@ -1606,7 +1867,12 @@ static void super_step(void)
 
 void zone_last_utopia(void) __banked
 {
-	if (!lu.super && act_cleared == 2 && (save_emeralds & 0x3F) == 0x3F)
+	if (lu.phase == FALLING)
+	{
+		last_utopia_fall();
+		return;
+	}
+	if (!lu.super && act_cleared == 2)
 	{
 		tally_then = TALLY_THEN;
 		lu.super = SUPER_TALLY;
@@ -1614,7 +1880,7 @@ void zone_last_utopia(void) __banked
 	if (lu.super)
 	{
 		super_step();
-		if (lu.super > SUPER_TALLY)
+		if (lu.super > SUPER_TALLY || lu.phase == FALLING)
 			return;
 	}
 	if (lu.intro != INTRO_DONE)

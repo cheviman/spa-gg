@@ -95,7 +95,7 @@ typedef struct
 	Lost lost[LOST];
 	uint8_t shades[48], shade_count;        /* (x, y, frame) of the shadows, drawn after everything */
 	/* Sonic */
-	uint8_t move, move_timer, blink, jumping, pose, pose_timer, stance, hurt_step, hurt_timer, sonic_frame, under_frame;
+	uint8_t move, move_timer, blink, jumping, pose, pose_timer, stance, hurt_step, hurt_timer, sonic_frame, under_frame, tails;
 	uint8_t shared_frame;
 	int16_t turn_speed;
 	uint16_t angle;
@@ -715,6 +715,11 @@ static void put_colours(void)
 	ROM_BANK = SS_DATA_BANK;
 	memcpy(to, from, 32);
 	memcpy(to + 32, BYTES(SS_SPRITE_LINES) + s.stage * 32, 32);
+	if (s.tails)                                /* (the green is only in Sonic's poses) */
+	{
+		to[62] = (uint8_t)SS_TAILS_ORANGE;
+		to[63] = SS_TAILS_ORANGE >> 8;
+	}
 	if (s.got_colours)                          /* (got_cell) */
 	{
 		to[20] = 0xFF;
@@ -1294,12 +1299,12 @@ static void put_sonic(void)
 	uint16_t xy = XY(s.x >> 4, s.y >> 4);
 
 	if (s.move == POSE)
-		frame = SSS_SONIC + (s.stance ? fails[s.ticks_all >> 3 & 3] : 42);
+		frame = (s.stance ? fails[s.ticks_all >> 3 & 3] : 42);
 	else if (s.jumping)
-		frame = SSS_SONIC + 40 + (s.ticks_all & 1);
+		frame = 40 + (s.ticks_all & 1);
 	else if (s.hurt_step)
 	{
-		frame = SSS_SONIC + spin[s.hurt_step - 1];
+		frame = spin[s.hurt_step - 1];
 		if (!--s.hurt_timer)
 		{
 			s.hurt_timer = 4;
@@ -1307,7 +1312,8 @@ static void put_sonic(void)
 		}
 	}
 	else
-		frame = SSS_SONIC + s.pose * 8 + face;
+		frame = s.pose * 8 + face;
+	frame += s.tails ? SSS_TAILS : SSS_SONIC;
 	if (frame != s.sonic_frame)
 	{
 		s.sonic_frame = frame;
@@ -1328,9 +1334,11 @@ static void put_under(void)
 	{
 		if ((uint16_t)s.x >= 160 * 16)
 			return;
+		ROM_BANK = SS_SIDE_BANK;
 		at = BYTES(SS_JUMP_SHADES) + (s.x >> 4) * 3;
 		xy = XY(at[0], at[1]);
 		frame = SSS_UNDER + at[2];
+		ROM_BANK = SS_DATA_BANK;
 	}
 	else if ((uint8_t)((uint8_t)(s.angle >> 8) - 6) < 0x74)
 		return;
@@ -1574,11 +1582,13 @@ static void pause(void)
 	s.shown[33] = 0x0A;
 	s.colours = 1;
 	s.ready = 1;
+	sound_hold(1);
 	do
 	{
 		SMS_waitForVBlank();
 		read_pad();
 	} while (!(s.pressed & PAD_START));
+	sound_hold(0);
 	wait_sent();
 	load_rows(under, 8, 3);
 	for (i = 0; i < 7; i++)
@@ -1849,7 +1859,7 @@ static void stage_step(void)
 			return;
 		s.emerald = 1;
 		s.shared_frame = 0;
-		sound_song = SOUND_NO_SONG;
+		sound_song = SOUND_FADE;
 		go(EMERALD_WAIT, 60);
 		return;
 	case EMERALD_WAIT:
@@ -1889,7 +1899,7 @@ static void stage_step(void)
 			return;
 		load_rows(got_under, GOT_ROW, 2);
 	out:
-		sound_song = SOUND_NO_SONG;
+		sound_song = SOUND_FADE;
 		go(FADE_OUT, 3);
 		return;
 	case FADE_OUT:
@@ -1980,6 +1990,7 @@ uint8_t special_stage(uint8_t stage) __banked
 	memset(s.digits, 0xFF, sizeof s.digits);
 	s.no_emerald = stage & SPECIAL_NO_EMERALD ? 1 : 0;
 	s.stage = stage & 7;
+	s.tails = stage & SPECIAL_TAILS;
 	rings = 0;
 	s.table = 0xFF;
 	s.tail = s.head = s.queue;

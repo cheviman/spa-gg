@@ -171,7 +171,7 @@ void special_result(uint8_t flags, uint8_t emeralds, uint8_t tails) __banked
 {
 	const uint8_t bank = ROM_BANK;
 	const uint16_t *at;
-	uint8_t n, k, off, left, clear, count, sound = 0;
+	uint8_t n, k, off, left, clear, count, sound = 2;
 	uint8_t *colour;
 
 	SMS_displayOff();
@@ -257,6 +257,7 @@ void special_result(uint8_t flags, uint8_t emeralds, uint8_t tails) __banked
 		}
 		put_numbers(left, clear);
 	}
+	OBJECT_SOUND(0xA6);
 	for (n = 45; n; n--)
 		wait_step();
 	if (flags & SPECIAL_CONTINUE)

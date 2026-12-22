@@ -7,8 +7,8 @@ layers of 2-bit pieces: layer 0 in PalSlot[0] (white, blue, black), layer 1 in P
 spa draws the frame | 8000h first, AddPlayerSprObj's later sprites going under the earlier). The two become one picture
 of composite colours 1 to 6, which --map puts in line 1's entries (convert.py's SPRITE_COLOURS, 10 to 15). The Game
 Gear's sprites do not flip, so each frame is kept four times, by spa's flip bits: 00 as it is, 80h mirrored left to
-right (a piece at x goes to -(x + 8)), 40h upside down, C0h both. Each is cut into 8x8 tiles on a grid from its
-top-left pixel, the empty tiles left out.
+right (a piece at x goes to -(x + 8)), 40h upside down, C0h both. Each is cut into 8x8 tiles on a grid that ends
+at its lowest pixel, the empty tiles left out.
 
 Files: player_sprites_bankN.c, the first (--first-bank, PLAYER_DATA_BANK) the player's data: player_anim, spa's
 bytes from 398726 (SkidDust_Ani) to 39939E (Plr_AngledAni's end), the animation scripts, the frame tables of the
@@ -24,6 +24,8 @@ import struct
 from pathlib import Path
 
 CARTRIDGE_BASE = 0x200000
+TAILS_PLACES = (0, 3, 2, 4, 1, 5)  # his six colours' places among line 1's last ones: the acts use Sonic's red (the fifth) and yellow
+                                # (the fourth) too, and with Tails they are his red and his orange, the nearest he has
 PLAYER_SPR_LIST = 0x3D35F4      # Player_SprList: each fid's layer 0 and layer 1, Sonic's then Tails'
 SPRITE_TILES = 0x20CB34         # SpriteTiles: the sprites' 2-bit tiles, 16 bytes each
 ANIM_START, ANIM_END = 0x398726, 0x39939E   # the player's scripts and Plr_AngledAni's tables (player_anim.c)
@@ -89,12 +91,15 @@ def encode_tile(composite, left, top, palette_map):
 
 
 def tile_composite(composite, palette_map):
-    """The picture cut into 8x8 tiles on a grid from its top-left pixel, row by row, the empty cells left out:
-    the tiles' bytes and each tile's place (dx, dy) from the point spa draws at"""
+    """The picture cut into 8x8 tiles row by row, the empty cells left out: the tiles' bytes and each tile's place
+    (dx, dy) from the point spa draws at. The grid ends at the lowest pixel, so that the lines under his feet keep
+    their 8 sprites for what he stands on, and starts up to 7 pixels to the left, where the tiles are fewest"""
     if not composite:
         return b"", []
-    left, top = min(x for x, _ in composite), min(y for _, y in composite)
     right, bottom = max(x for x, _ in composite), max(y for _, y in composite)
+    top = bottom + 1 - (bottom - min(y for _, y in composite) + 8) // 8 * 8
+    left = min(x for x, _ in composite)
+    left -= min(range(8), key=lambda d: len({((x - left + d) // 8, (y - top) // 8) for x, y in composite}))
     tiles, places = bytearray(), []
     for cell_y in range(top, bottom + 1, 8):
         for cell_x in range(left, right + 1, 8):
@@ -123,6 +128,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     who = "tails" if args.character else "player"
     data_bank = args.first_bank                 # the scripts, the frame tables and player_frames
+    if args.character:
+        palette_map = [palette_map[k] for k in TAILS_PLACES]
     banks, entries, most = [bytearray()], [], 0
     for fid in range(0x85):
         base = PLAYER_SPR_LIST + fid * 8 + args.character * 4

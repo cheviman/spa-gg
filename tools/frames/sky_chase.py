@@ -2,8 +2,8 @@
 from object_frames import series
 
 # Tails's plane, which spa draws on its second scroll plane (TailsPln_TMap, Propl_TMapList) with a sprite of 3 tiles over it: here it
-# is 8 sprites of 8x8 wide with its propeller, all that a line shows, in three pieces that src/zone_sky_chase.c draws in turns: the
-# last ones are the ones a line drops
+# is 8 sprites of 8x8 wide with its propeller, all that a line shows, in three pieces. The lines of the player's feet have more: what they
+# drop is the last piece's, the front's top, which is behind him
 PLANE_TILES = 0x2440A6
 PLANE_PALETTES = {10: 0x207, 11: 0x208, 12: 0x209, 13: 0x20A, 14: 0x20B, 15: 0x20C}     # TlsPlane_PalLst
 
@@ -48,6 +48,7 @@ FRAMES = [
 ]
 AS_IT_IS = ("MovSpikes", "Plane", "Nebula", "Obj65_BombLp", "Balkiry")
 ALL_TURNS = ()
+BY_COLUMN = ("Plane",)                          # (tools/convert_objects.py's tiles_of)
 
 BOSS_ACT = None
 BOSS_COLOURS = {}

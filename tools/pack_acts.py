@@ -32,7 +32,8 @@ SONGS = {"neo_south_island/act1": 0x32, "neo_south_island/act2": 0x33, "secret_p
 PLACES = {"ring_columns": (0x0000, 0x200), "ring_places": (0x0200, 0x200), "wall_bits": (0x0400, 0x40),
           "slot_first": (0x0440, 0x200), "palette": (0x0640, 0x40), "ring_tiles": (0x0680, 0x200), "act": (0x0880, 0x20),
           "start": (0x08A0, 0x80), "object_cells": (0x0920, 0x160), "act_objects": (0x0A80, 0xA00),
-          "ring_under": (0x1480, 0x1800), "paths": (0x2C80, 0x1000), "palette_tails": (0x3C80, 0x20), "tally": (0x3CA0, 0x140)}
+          "ring_under": (0x1480, 0x1800), "paths": (0x2C80, 0x1000), "palette_tails": (0x3C80, 0x20), "tally": (0x3CA0, 0x140),
+          "cycles": (0x3DE0, 0x80)}
 
 
 def with_own(act, line):
@@ -111,6 +112,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-bank", type=int, required=True)
     parser.add_argument("--room-after", help="an act a bank is left free after, for its boss's tiles (its number: tiles_banks.json's room)")
+    parser.add_argument("--layout", action="store_true", help="only print the first bank after the acts' own")
+    parser.add_argument("--text-bank", type=int, help="the tally's text's")
+    parser.add_argument("--frames-first", type=int, help="the first bank of the objects' frames that fit in no other's end")
+    parser.add_argument("--holes", default="{}", help="JSON: the other banks with room at their end, and the bytes they have; what goes there: fills.json")
     args = parser.parse_args()
     assert len(args.acts) == len(args.dumps)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -125,9 +130,13 @@ def main():
         if folder.name == args.room_after:
             boss_room = args.first_bank + len(banks)
             banks.append(None)
-    frames = args.first_bank + len(banks)
+    own_last = args.first_bank + len(banks) - 1
+    if args.layout:
+        print(own_last + 1)
+        return
     holes = {n: len(data) for n, data in enumerate(banks, args.first_bank) if data is not None}      # (the acts' own banks go to their end)
-    done = subprocess.run([sys.executable, HERE / "convert_objects.py", *args.acts, "--out", args.out, "--first-bank", str(frames),
+    holes |= {int(bank): used for bank, used in json.loads(args.holes).items()}
+    done = subprocess.run([sys.executable, HERE / "convert_objects.py", *args.acts, "--out", args.out, "--first-bank", str(args.frames_first),
                            "--holes", json.dumps(holes)],
                           capture_output=True, text=True)
     if done.returncode:
@@ -135,8 +144,13 @@ def main():
     print(done.stdout.strip())
     sprites = json.loads((args.out / "objects.json").read_text())
 
+    fills = {}                                  # the other banks': where, and what
     for n, data in sprites["fills"].items():
-        banks[int(n) - args.first_bank] += bytes.fromhex(data)
+        if int(n) <= own_last:
+            banks[int(n) - args.first_bank] += bytes.fromhex(data)
+        else:
+            fills[n] = holes[int(n)], data
+    (args.out / "fills.json").write_text(json.dumps(fills))
 
     texts = Tally()
     for folder, dump, (level, _), first in zip(args.acts, args.dumps, packed, firsts):
@@ -152,7 +166,8 @@ def main():
                 "wall_bits": bytes(level["wall_bits"]), "slot_first": words(level["slot_first"]),
                 "palette": with_own(folder.name, level["palette"]) + palettes[0], "ring_tiles": level["ring_tiles"], "act": header,
                 "start": start_of(dump, level["act"]), "object_cells": cells, "act_objects": objects, "ring_under": level["ring_under"],
-                "paths": paths_of(level["act"]), "palette_tails": palettes[1], "tally": texts.act(folder, palettes)}
+                "paths": paths_of(level["act"]), "palette_tails": palettes[1], "tally": texts.act(folder, palettes),
+                "cycles": level.get("cycles", bytes(2))}
         bank = bytearray(max(at + len(data[name]) for name, (at, _) in PLACES.items()))
         for name, (at, room) in PLACES.items():
             if len(data[name]) > room:
@@ -164,7 +179,7 @@ def main():
             (args.out / f"level_bank{n}.bin").write_bytes(data)
     (args.out / "tiles_banks.json").write_text(json.dumps({"room": boss_room} | {
         folder.name: first + 1 + level["tiles_bank"] for folder, (level, _), first in zip(args.acts, packed, firsts)}), newline="\n")
-    text_bank = sprites["last_bank"] + 1
+    text_bank = args.text_bank
     (args.out / f"tally_bank{text_bank}.bin").write_bytes(texts.glyphs())
     (args.out / "tally_data.h").write_text(texts.header(text_bank, PLACES["tally"][0]), newline="\n")
     (args.out / "level_data.h").write_text(
@@ -180,7 +195,7 @@ def main():
         "/* tools/pack_acts.py */\n#include \"acts.h\"\n"
         f"const uint8_t act_banks[{len(firsts)}] = {{ {', '.join(map(str, firsts))} }};\n"
         f"const uint8_t acts_count = {len(firsts)};\n", newline="\n")
-    print(f"{len(firsts)} acts: banks {args.first_bank} to {frames - 1}, their frames to {text_bank - 1}, the tally's text {text_bank}")
+    print(f"{len(firsts)} acts: banks {args.first_bank} to {own_last}, the tally's text {text_bank}; {sum(len(data) // 2 for _, data in fills.values()):,} bytes of frames in {len(fills)} other banks, the rest in {args.frames_first} to {sprites['last_bank']}")
 
 
 if __name__ == "__main__":

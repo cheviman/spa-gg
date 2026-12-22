@@ -158,6 +158,7 @@ static void hold_player(void)
 
 static void let_go(int16_t speed_x, int16_t speed_y)
 {
+	player.spr_flags &= ~2;
 	set_speeds(speed_x, speed_y);
 	player.state = ST_LEAVE_GROUND;
 }
@@ -444,8 +445,8 @@ static void round_bumper(Object *o)
 	{
 		if (o->timer & 1)
 			show(o, FRAME_RoundBumpHit);
-		if (o->timer-- > 8)
-			return;
+		o->timer--;                             /* Obj34_Hit: he goes through it */
+		return;
 	}
 	if (!(where(o) & CLOSE) || !TOUCHED(o, &round_box))
 		return;
@@ -509,18 +510,19 @@ static void rect_busy(Object *o)
 {
 	int8_t off = 0;
 
+	if (!o->a)                                  /* the step after its last hit */
+	{
+		destroy(o);
+		o->type = 0;
+		return;
+	}
 	if (!TOUCHED(o, ARG(o, 1) ? &rect_slant : &rect_flat))
 		o->b = 0;
-	else if (o->a)
+	else
 		rect_hit(o);
 	if (o->c)                                   /* 2 one way, 2 the other, 1, 1 */
 	{
-		if (!--o->c && !o->a)
-		{
-			destroy(o);
-			o->type = 0;
-			return;
-		}
+		o->c--;
 		off = o->c >= 4 ? 2 : 1;
 		if (o->c & 2)
 			off = -off;
@@ -852,7 +854,10 @@ extern unsigned char queue_cells[], tile_queue[];       /* (level.c's) */
 
 /* the first cell of each symbol's three rows: its tile, its line (tools/slot_symbols.py's LINES) */
 #define SYMBOL(n, line) SYMBOL_SLOT + (n) * 9 | (line) * 0x800u, SYMBOL_SLOT + (n) * 9 + 3 | (line) * 0x800u, SYMBOL_SLOT + (n) * 9 + 6 | (line) * 0x800u
-static const uint16_t symbol_rows[18] = { SYMBOL(0, 1), SYMBOL(1, 0), SYMBOL(2, 0), SYMBOL(3, 1), SYMBOL(4, 1), SYMBOL(5, 1) };
+static const uint16_t symbol_rows[2][18] = {
+	{ SYMBOL(0, 0), SYMBOL(1, 0), SYMBOL(2, 0), SYMBOL(3, 1), SYMBOL(4, 1), SYMBOL(5, 0) },
+	{ SYMBOL(0, 0), SYMBOL(1, 0), SYMBOL(2, 0), SYMBOL(3, 0), SYMBOL(4, 0), SYMBOL(5, 1) }
+};
 
 /* three cells of the name table's queue: entry, entry + 1, entry + 2 from place on, round the name table's row */
 static void put_three(uint16_t place, uint16_t entry) __naked
@@ -907,9 +912,7 @@ static void put_reel(uint8_t reel, uint16_t x, uint16_t y, uint16_t old_x, uint1
 		keep = y - old_y < WINDOW_H;
 		if (y - level_window_y < WINDOW_H && !(keep && whole && had))
 		{
-			entry = symbol_rows[*row];
-			if (*row >= 15 && act_number & 1)
-				entry ^= 1 << 11;               /* (the second act has these colours in the other line) */
+			entry = symbol_rows[act_number & 1][*row];
 			if (whole && !keep)
 				put_three(place, entry);
 			else
@@ -1059,7 +1062,7 @@ static uint8_t prize(Object *o)
 static void machine_busy(Object *o)
 {
 	static const Box box = { -15, -12, 30, 18 };
-	static const int8_t lights[3] = { 1, -7, 9 };
+	static const uint8_t held_ball[8] = { 0, 4, 2, 3, 0, 1, 4, 3 };
 	int16_t off;
 	uint8_t angle;
 
@@ -1096,6 +1099,7 @@ static void machine_busy(Object *o)
 		o->ani = 0;
 		if (ARG(o, 1))
 		{
+			o->a = SPRITE_NONE;
 			reels_start();
 			o->state = MACHINE_REELS;
 		}
@@ -1108,10 +1112,16 @@ static void machine_busy(Object *o)
 	}
 	if (!(player_timer & 7))                    /* Obj4E_AniSnd */
 		OBJECT_SOUND(0x9B);
-	if (!(o->ani & 1))
-		show_at(o, FRAME_CCPoints, lights[o->ani >> 1], &o->held);
-	if (++o->ani == 6)
-		o->ani = 0;
+	if (++o->ani & 1)                           /* (its three lamps) */
+		show(o, FRAME_CCPoints);
+	/* he turns behind its bars (PlrAni_Jump's frames, cut by them): his own sprites stay hidden, a step in which he blinks */
+	o->flip = player.spr_flags & 0x80;
+	show_at(o, (cur_player_chr ? FRAME_HeldTails_0 : FRAME_HeldSonic_0) + held_ball[o->ani & 7], 0, &o->arg[3]);
+	o->flip = 0;
+	if (cur_player_chr)
+		show_at(o, FRAME_HeldTailsTails_0 + (player_timer >> 1 & 3), 0, &tails_held);
+	player.blink_tmr = 2;
+	player.spr_flags |= 2;
 	if (o->state != MACHINE_PAYS)
 		plr_screen_x1 = 0x50;                   /* the camera has all of it on the screen */
 	switch (o->state)
@@ -1142,6 +1152,8 @@ static void machine_busy(Object *o)
 			return;
 	}
 	let_go(0, -0x200);
+	player.blink_tmr = 0;
+	player.spr_flags &= ~2;
 	o->state = MACHINE_LEFT;
 }
 

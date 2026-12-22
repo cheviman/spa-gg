@@ -10,6 +10,7 @@
 #include "ending.h"
 #include "ending_data.h"
 #include "pictures.h"
+#include "save.h"
 #include "sound.h"
 
 #define BLACK 0
@@ -1175,7 +1176,7 @@ static void panel_goes(signed char way, int x)
 	}
 }
 
-static void credits(void)
+static void credits(unsigned char seen)
 {
 	unsigned char t, took;
 	unsigned int gone = 0, line, left;
@@ -1216,7 +1217,7 @@ static void credits(void)
 	text_events = (const unsigned char *)TEXT_EVENTS;
 	text_event();
 	pressed = 0;
-	while (gone < REST_FRAMES && !pressed)
+	while (gone < REST_FRAMES && !(seen && pressed & PORT_A_KEY_1))
 	{
 		took = used_count > 100 ? 6 : used_count > 62 ? 5 : used_count > 40 ? 4 : 3;       /* what they take, so that they go steadily */
 		line = (gone + took) * 11 >> 5;         /* (spa's speed) */
@@ -1605,8 +1606,899 @@ void chaos_scene(void) __banked
 	end();
 }
 
+/* ---- the end of Chaotic Space ---- */
+
+/* After its tally (LvlCS_EndCam to LvlCS_WhiteWait; the data: tools/convert_closing.py): the view goes down to the clouds, where Tails's
+   plane comes for Super Sonic; he is Sonic again on it, the emeralds go round the two and all is white. A step is 2 VBLANKs, as in spa.
+
+   It begins over the act's last picture: what it needs goes to VRAM while the act's sky is still there (chaotic_sky.c, until picture_shown),
+   with its stars and Super Sonic as sprites. The view goes down 0x50 a step.
+
+   The emeralds go before and behind the plane, whose sprites are all a line has: they are drawn (emerald_...) in two rows of the picture's
+   cells. Those are before the sprites, with holes where the plane and Sonic are. The two rows are made in RAM in one of two places by turns, the
+   columns that change go to the same place's tiles (rows_vblank), and the cells turn to it; as one goes, the next step's is made. */
+unsigned char closing_x;                        /* the picture's left side as the act ends */
+
+#define ROWS_SIZE 0x800
+#define ROWS_0 ((SS_RAM + 0xFF) & 0xFF00)
+#define ROWS_1 ((SS_RAM_2 + 0xFF) & 0xFF00)
+#define ROWS_TILES_0 192                        /* the places of their tiles */
+#define ROWS_TILES_1 256
+#define STEPS_DOWN 430                          /* the view is still from here on, */
+#define ROWS_AT 411                             /* only the two rows have tiles of ROWS_TILES_0 on the screen from here on */
+#define EMERALDS_AT 443
+#define WHITE_AT 605
+#define WHITE_STEPS 60
+#define PLANE_AT 268
+#define LANDS_AT 424
+typedef struct
+{
+	unsigned char stars, stars_y[64], stars_xn[128];
+	unsigned char changed[2][32];               /* the columns of each place: 1: not the picture's */
+	unsigned char send[32];                     /* rows_vblank's: the columns to go, */
+	unsigned char *next;
+	unsigned char left, due, waited;            /* how many are left; there is a step to show; the VBLANKs since the last */
+	unsigned char rows, tiles, scroll, lit;     /* its place in RAM and its tiles' in VRAM (the high bytes), the scroll, new colours */
+	unsigned char cell, cell_high;              /* the first cell's entry */
+	unsigned char turn, order[7], depth[7];
+	void (*handler)(void);
+	unsigned char first;                        /* the picture's first column on the screen */
+	unsigned char scroll_y;
+	unsigned char sprites_from;                 /* the first sprite that is not as it was */
+} Closing;
+static Closing __at(ROWS_0 + ROWS_SIZE) end_of;
+_Static_assert(ROWS_0 + ROWS_SIZE + sizeof(Closing) <= SS_RAM + SS_RAM_SIZE && ROWS_1 + ROWS_SIZE <= SS_RAM_2 + SS_RAM_2_SIZE,
+               "tools/build.py's over_acts: no room for the emeralds' rows");
+#define END_OF_ROWS 294
+#define END_OF_TILES 295
+#define END_OF_FIRST 317
+_Static_assert(__builtin_offsetof(Closing, rows) == END_OF_ROWS && __builtin_offsetof(Closing, tiles) == END_OF_TILES && __builtin_offsetof(Closing, first) == END_OF_FIRST, "columns_out");
+#define STRIP_CELLS (0x3800 + (CLOSING_STRIP_ROW - 28) * 64)
+extern void (*SMS_theFrameInterruptHandler)(void);
+extern volatile unsigned char vblanks;          /* main.c's */
+
+/* the piece: where each column's routine is, the holes and the emerald for each of their 8 places; then the emerald's lines in its 3 columns */
+#define ROWS_PICTURE CLOSING_STRIP_AT
+#define ROWS_HOLES ((const unsigned int *)ROWS_PICTURE + 32)
+#define ROWS_EMERALDS (ROWS_HOLES + 8)
+#define ROWS_SPANS ((const unsigned char *)(ROWS_EMERALDS + 8))
+
+static const unsigned int closing_sky[16] = { CLOSING_SKY }, closing_later[16] = { CLOSING_LATER }, closing_sprites[16] = { CLOSING_LINE };
+
+static void write_at(unsigned int address) __naked      /* (the interrupt reads the port, as in vram_out) */
+{
+	(void)address;
+	__asm
+		ld	a, l
+		di
+		out	(0xBF), a
+		ld	a, h
+		or	a, #0x40
+		out	(0xBF), a
+		ei
+		ret
+	__endasm;
+}
+
+/* After write_at: lines of tiles, with their first 2 planes, or 3; the others are 0 */
+static void lines_2(unsigned char count, const unsigned char *from) __naked
+{
+	(void)count; (void)from;
+	__asm
+		ex	de, hl
+		ld	e, a
+		ld	c, #0xBE
+		xor	a, a
+	1$:	outi
+		outi
+		out	(0xBE), a
+		dec	e
+		out	(0xBE), a
+		jp	NZ, 1$
+		ret
+	__endasm;
+}
+
+static void lines_3(unsigned char count, const unsigned char *from) __naked
+{
+	(void)count; (void)from;
+	__asm
+		ex	de, hl
+		ld	e, a
+		ld	c, #0xBE
+		xor	a, a
+	1$:	outi
+		outi
+		outi
+		out	(0xBE), a
+		dec	e
+		jp	NZ, 1$
+		ret
+	__endasm;
+}
+
+/* cells, by the low bytes from from on */
+static void cells_row(unsigned char count, const unsigned char *from) __naked
+{
+	(void)count; (void)from;
+	__asm
+		ex	de, hl
+		ld	e, a
+		ld	c, #0xBE
+		xor	a, a
+	1$:	outi
+		out	(0xBE), a
+		dec	e
+		jp	NZ, 1$
+		ret
+	__endasm;
+}
+
+/* 8 times count bytes of 0 */
+static void clear_out(unsigned char count) __naked
+{
+	(void)count;
+	__asm
+		ld	b, a
+		xor	a, a
+	1$:	.rept	8
+		out	(0xBE), a
+		.endm
+		djnz	1$
+		ret
+	__endasm;
+}
+
+static void read_in(unsigned int address, unsigned char *to, unsigned char count) __naked
+{
+	(void)address; (void)to; (void)count;
+	__asm
+		ld	a, l
+		di
+		out	(0xBF), a
+		ld	a, h
+		out	(0xBF), a
+		ei
+		pop	hl
+		dec	sp
+		pop	bc                  ; b = count
+		push	hl
+		ex	de, hl
+		ld	c, #0xBE
+	1$:	inir
+		ret
+	__endasm;
+}
+
+/* the picture's rows from first to last, to the name table's 28 */
+static void picture_rows(unsigned char first, unsigned char last)
+{
+	SMS_mapROMBank(CLOSING_MAP_BANK);
+	for (; first <= last; first++)
+	{
+		write_at(0x3800 + (first >= 28 ? first - 28 : first) * 64);
+		cells_row(32, (const unsigned char *)CLOSING_MAP_AT + (first - CLOSING_ROW) * 32);
+	}
+}
+
+/* line 0 or 1's colours are those */
+static void set_line(unsigned char line, const unsigned int *from)
+{
+	memcpy(shaded + line * 32, from, 32);
+}
+
+/* LvlCS_ToWhite: each part of each colour one nearer to white */
+static void lighter(void) __naked
+{
+	__asm
+		ld	hl, #_shaded
+		ld	bc, #64 * 256 + 0x0F
+	1$:	ld	a, (hl)
+		and	a, c
+		cp	a, c
+		jr	Z, 2$
+		inc	(hl)
+	2$:	ld	a, (hl)
+		cp	a, #0xF0
+		jr	NC, 3$
+		add	a, #0x10
+		ld	(hl), a
+	3$:	inc	hl
+		djnz	1$
+		ret
+	__endasm;
+}
+
+static void glow_out(unsigned char lit)         /* Plr_CSFrame's: 110h and 111h by turns */
+{
+	__asm__("di");
+	GG_setSpritePaletteColor(CLOSING_GLOW, lit ? 0xFFF : 0x0DF);
+	__asm__("ei");
+}
+
+#define SUPER_POSE 8                            /* the poses: the plane, with Sonic's 4, its propeller's 3, Super Sonic's 2 */
+#define PROPELLER_POSE 5
+#define PROPELLER_FRAME(step) (PROPELLER_POSE + (step & 2 ? 0 : 1 + (step & 1)))
+static void closing_pose(unsigned char number, unsigned char x, unsigned char y)       /* at a point of the Pocket's screen */
+{
+	put_sprites(number, x - CLOSING_BIAS_X, y - 4 - CLOSING_BIAS_Y);
+}
+
+/* a VBLANK of the act's last picture: Super Sonic's two frames by turns, its stars */
+static void wait_over_act(void)
+{
+	if (vblanks & 1)
+	{
+		sprites_begin();
+		closing_pose(SUPER_POSE + (vblanks >> 1 & 1), 80, 76);
+		memcpy(SpriteTableY + sprite_count, end_of.stars_y, end_of.stars);
+		memcpy(SpriteTableXN + sprite_count * 2, end_of.stars_xn, end_of.stars * 2);
+		sprite_count += end_of.stars;
+	}
+	SMS_waitForVBlank();
+	sprites_out();
+	glow_out(vblanks >> 1 & 1);
+}
+
+static void picture_in(void)
+{
+	const unsigned char *at;
+	unsigned char n, tile;
+	SPRITES(CLOSING_POSES);
+	SMS_waitForVBlank();
+	read_in(0x3F00, SpriteTableY, 64);
+	read_in(0x3F80, SpriteTableXN, 128);
+	end_of.stars = 0;
+	for (n = 0; n < 64 && SpriteTableY[n] != 0xD0; n++)
+	{
+		tile = SpriteTableXN[n * 2 + 1];
+		if (tile < 128 || tile >= CLOSING_SUPER && tile < 182)
+			continue;
+		end_of.stars_y[end_of.stars] = SpriteTableY[n];
+		end_of.stars_xn[end_of.stars * 2] = SpriteTableXN[n * 2];
+		end_of.stars_xn[end_of.stars * 2 + 1] = tile;
+		end_of.stars++;
+	}
+	if (end_of.stars > 48)
+		end_of.stars = 48;
+	SMS_waitForVBlank();
+	SMS_mapROMBank(CLOSING_SPRITES_BANK);
+	vram_out((256 + CLOSING_SUPER) * 32, (const unsigned char *)CLOSING_SPRITES_AT + CLOSING_OTHERS * 32, 0);
+	vram_out((256 + CLOSING_SUPER + 8) * 32, (const unsigned char *)CLOSING_SPRITES_AT + (CLOSING_OTHERS + 8) * 32, 0);
+	sprites_due = 0;
+	wait_over_act();
+	write_at(0);
+	clear_out(4);
+	write_at(0x3800);
+	clear_out(72);
+	wait_over_act();
+	write_at(0x3800 + 72 * 8);
+	clear_out(76);
+	wait_over_act();
+	write_at(0x3800 + 148 * 8);
+	clear_out(76);
+	at = (const unsigned char *)CLOSING_TILES_AT;
+	for (n = 0; n < CLOSING_COUNT; n += tile)
+	{
+		tile = n < CLOSING_FLAT ? CLOSING_FLAT - n : CLOSING_COUNT - n;
+		if (tile > 16)
+			tile = 16;
+		wait_over_act();
+		SMS_mapROMBank(CLOSING_TILES_BANK);
+		write_at((n + 1) * 32);
+		if (n < CLOSING_FLAT)
+			lines_2(tile * 8, at);
+		else
+			lines_3(tile * 8, at);
+		at += tile * (n < CLOSING_FLAT ? 16 : 24);
+	}
+	set_line(0, closing_sky);
+	set_line(1, closing_sprites);
+	wait_over_act();
+	vram_out(0x8002, shaded + 2, 14);           /* the colours but the first, which is the act's sky */
+	SMS_setBGScrollX(48 - closing_x);
+	SMS_setBGScrollY(164 - 133);
+	for (n = CLOSING_ROW; n <= 24; n += 5)      /* (the act's sky goes on: its line interrupts are not to come in the middle) */
+	{
+		picture_rows(n, n + 4 > 24 ? 24 : n + 4);
+		wait_over_act();
+	}
+	picture_shown = 1;
+}
+
+static void plane_pose(unsigned char body, unsigned char step, unsigned char x, unsigned char y)
+{
+	closing_pose(body, x, y);
+	closing_pose(PROPELLER_FRAME(step), x, y);
+}
+
+/* ---- the emeralds ---- */
+
+static unsigned int stack_at;                   /* (the stack is in the data or in the rows: no interrupt until it is back) */
+static unsigned char rows_high;                 /* the place that is made (the high byte), */
+static unsigned char *changed;                  /* and which of its columns are not the picture's */
+#define COLUMN_AT(column, line) ((unsigned char *)((unsigned int)(rows_high + (column >> 2)) << 8 | (unsigned char)((column << 6) + line)))
+
+/* The columns that are changed (at) as they are in the picture, each from its end: 2, for they go once more */
+static void picture_columns(unsigned char *at) __naked
+{
+	(void)at;
+	__asm
+		ex	de, hl
+		ld	c, #0
+	1$:	ld	a, (de)
+		or	a, a
+		jr	Z, 3$
+		ld	a, #2
+		ld	(de), a
+		push	bc
+		push	de
+		ld	a, c
+		inc	a
+		rrca
+		rrca
+		ld	b, a
+		and	a, #0x3F
+		ld	hl, #_rows_high
+		add	a, (hl)
+		ld	h, a
+		ld	a, b
+		and	a, #0xC0
+		ld	l, a
+		push	hl
+		ld	l, c
+		ld	h, #0
+		add	hl, hl
+		ld	de, #ROWS_PICTURE
+		add	hl, de
+		ld	e, (hl)
+		inc	hl
+		ld	d, (hl)
+		ld	hl, #CLOSING_STRIP_AT
+		add	hl, de
+		pop	de
+		di
+		ld	(_stack_at), sp
+		ex	de, hl
+		ld	sp, hl
+		ex	de, hl
+		ld	de, #0
+		ld	iy, #2$
+		jp	(hl)
+	2$:	ld	sp, (_stack_at)
+		ei
+		pop	de
+		pop	bc
+	3$:	inc	de
+		inc	c
+		bit	5, c
+		jr	Z, 1$
+		ret
+	__endasm;
+}
+
+/* the changed ones' list, to to; it gives its end */
+static unsigned char *columns_list(unsigned char *at, unsigned char *to) __naked
+{
+	(void)at; (void)to;
+	__asm
+		ld	bc, #32 * 256
+	1$:	ld	a, (hl)
+		or	a, a
+		jr	Z, 2$
+		and	a, #1
+		ld	(hl), a
+		ld	a, c
+		ld	(de), a
+		inc	de
+	2$:	inc	hl
+		inc	c
+		djnz	1$
+		ret
+	__endasm;
+}
+
+/* and the holes in count lines of it; it gives the end of what it has read */
+static const unsigned char *holes_column(const unsigned char *from, unsigned char *to, unsigned char count) __naked
+{
+	(void)from; (void)to; (void)count;
+	__asm
+		pop	iy
+		dec	sp
+		pop	af
+		push	iy
+		ld	b, a
+		ex	de, hl
+	1$:	ld	a, (de)
+		inc	de
+		or	a, a
+		jr	Z, 3$
+		ld	c, a
+		.rept	4
+		ld	a, (hl)
+		and	a, c
+		ld	(hl), a
+		inc	l
+		.endm
+		djnz	1$
+		ret
+	3$:	.rept	4
+		ld	(hl), a
+		inc	l
+		.endm
+		djnz	1$
+		ret
+	__endasm;
+}
+
+/* A column of an emerald: for each plane of a line what stays of it, with the white (all the planes have it), the light colour, the dark
+   one or both, by the bits of the colours' entries. HL: to, DE: from (then what is after it), A: the lines */
+#define EMERALD_PLANE(colour) "ld a, (hl)\n and a, c\n or a, " colour "\n ld (hl), a\n inc l\n"
+#define PLANE_W EMERALD_PLANE("b")
+#define PLANE_L EMERALD_PLANE("e")
+#define PLANE_D EMERALD_PLANE("d")
+#define PLANE_B "ld a, c\n cpl\n or a, (hl)\n ld (hl), a\n inc l\n"
+#define EMERALD_COLUMN(number, p0, p1, p2, p3) \
+static void emerald_##number(void) __naked \
+{ \
+	__asm__("di\n ld (_stack_at), sp\n ex de, hl\n ld sp, hl\n ex de, hl\n" \
+	        "00001$:\n ex af, af'\n pop bc\n pop de\n" PLANE_##p0 PLANE_##p1 PLANE_##p2 PLANE_##p3 "ex af, af'\n dec a\n jp NZ, 00001$\n" \
+	        "ld hl, #0\n add hl, sp\n ex de, hl\n ld sp, (_stack_at)\n ei\n ret"); \
+}
+CLOSING_EMERALDS
+static void (*const emerald_columns[7])(void) = {
+	emerald_0, emerald_1, emerald_2, emerald_3, emerald_4, emerald_5, emerald_6 };
+
+/* count columns of the list, to the tiles; each is 64 bytes */
+static void columns_out(unsigned char count, const unsigned char *list) __naked
+{
+	(void)count; (void)list;
+	__asm
+		ld	b, a
+	1$:	ld	a, (de)
+		inc	de
+		push	bc
+		rrca
+		rrca
+		ld	c, a
+		and	a, #0xC0
+		ld	l, a
+		out	(0xBF), a
+		ld	a, c
+		and	a, #0x07
+		ld	c, a
+		ld	a, (_end_of + END_OF_TILES)
+		add	a, c
+		out	(0xBF), a
+		ld	a, (_end_of + END_OF_ROWS)
+		add	a, c
+		ld	h, a
+		ld	c, #0xBE
+		.rept	64
+		outi
+		.endm
+		pop	bc
+		dec	b
+		jp	NZ, 1$
+		ret
+	__endasm;
+}
+
+/* the two rows of cells: their tiles, one after the other down each column, before the sprites */
+static void cells_turn(unsigned char first, unsigned char high) __naked
+{
+	(void)first; (void)high;
+	__asm
+		ld	h, l
+		ld	l, a
+		ld	bc, #2 * 256 + 0xBE
+		ld	a, #((STRIP_CELLS) & 0xFF)
+	1$:	out	(0xBF), a
+		ld	a, #((STRIP_CELLS) >> 8) | 0x40
+		out	(0xBF), a
+		push	hl
+		.rept	32
+		out	(c), l
+		inc	l
+		out	(c), h
+		inc	l
+		.endm
+		pop	hl
+		inc	l
+		ld	a, #((STRIP_CELLS) & 0xFF) + 64
+		dec	b
+		jp	NZ, 1$
+		ret
+	__endasm;
+}
+
+#define COLUMNS_A_VBLANK 11
+#define COLUMNS_AND_TURN 10
+/* the frame interrupt while the emeralds are there: a step's columns in 2 VBLANKs, then all that is seen of it */
+static void rows_vblank(void)
+{
+	unsigned char count = end_of.left, from = end_of.sprites_from;
+	if (end_of.due)
+	{
+		if (end_of.lit)
+			vram_out(0x8000, shaded, 64);       /* the colours: light_out, faster */
+		end_of.lit = 0;
+		if (count > COLUMNS_A_VBLANK)
+			count = COLUMNS_A_VBLANK;
+		if (count)
+			columns_out(count, end_of.next);
+		end_of.next += count;
+		end_of.left -= count;
+		if (end_of.waited++ && !end_of.left && count <= COLUMNS_AND_TURN)
+		{
+			cells_turn(end_of.cell, end_of.cell_high);
+			if (count < 9 || !from)             /* (no time for the propeller too) */
+			{
+				vram_out(0x3F00 + from, SpriteTableY + from, sprite_count + 1 - from);
+				vram_out(0x3F80 + from * 2, SpriteTableXN + from * 2, (sprite_count - from) * 2);
+			}
+			SMS_setBGScrollX(end_of.scroll);
+			SMS_setBGScrollY(end_of.scroll_y);
+			end_of.due = end_of.waited = 0;
+		}
+	}
+	end_of.handler();
+}
+
+/* radius times the cosine of the angle (256: a turn), as DoSineLookup */
+static signed char orbit_x(unsigned char angle, unsigned char radius)
+{
+	static const unsigned char cosines[64] = {     /* 256 times it, less 1, for a quarter */
+		255, 254, 254, 254, 253, 253, 252, 251, 250, 248, 247, 245, 243, 242, 240, 237, 235, 233, 230, 227, 224, 221, 218, 215, 211, 208,
+		204, 200, 196, 192, 188, 184, 180, 175, 170, 166, 161, 156, 151, 146, 141, 135, 130, 125, 119, 114, 108, 102, 96, 91, 85, 79, 73,
+		67, 61, 55, 48, 42, 36, 30, 24, 17, 11, 5 };
+	unsigned char left = angle & 0x80, at = angle & 0x7F;
+	unsigned int far;
+	if (at == 64)
+		return 0;
+	if (at > 64)
+	{
+		at = 128 - at;
+		left ^= 0x80;
+	}
+	far = cosines[at] * radius + radius;
+	return left ? -(signed char)((far + 255) >> 8) : (signed char)(far >> 8);
+}
+
+static void (*emerald_draw)(void);              /* emerald_columns' */
+static const unsigned char *emerald_span, *emerald_from;
+
+/* its 3 columns from the row's column on, those that are on the screen */
+static void emerald_at(unsigned char column) __naked
+{
+	(void)column;
+	__asm
+		ld	c, a
+		ld	b, #3
+	1$:	ld	hl, (_emerald_span)
+		ld	d, (hl)             ; the first line
+		inc	hl
+		ld	e, (hl)             ; how many
+		inc	hl
+		ld	(_emerald_span), hl
+		ld	a, e
+		or	a, a
+		jr	Z, 4$
+		push	bc
+		ld	hl, #_end_of + END_OF_FIRST
+		ld	a, c
+		sub	a, (hl)
+		and	a, #31
+		cp	a, #21
+		jr	NC, 2$
+		ld	b, #0
+		ld	hl, (_changed)
+		add	hl, bc
+		ld	(hl), #1
+		ld	a, c
+		rrca
+		rrca
+		ld	l, a
+		and	a, #0x3F
+		ld	bc, (_rows_high)
+		add	a, c
+		ld	h, a
+		ld	a, l
+		and	a, #0xC0
+		add	a, d
+		ld	l, a
+		ld	a, e
+		ld	iy, #3$
+		push	iy
+		ld	iy, (_emerald_draw)
+		ld	de, (_emerald_from)
+		jp	(iy)
+	2$:	ld	l, e
+		ld	h, #0
+		add	hl, hl
+		add	hl, hl
+		ld	de, (_emerald_from)
+		add	hl, de
+		ex	de, hl
+	3$:	ld	(_emerald_from), de
+		pop	bc
+	4$:	ld	a, c
+		inc	a
+		and	a, #31
+		ld	c, a
+		djnz	1$
+		ret
+	__endasm;
+}
+
+/* an emerald whose left side is there in the picture */
+static void emerald(unsigned char number, unsigned char left)
+{
+	const unsigned char shift = left & 7;
+	emerald_from = (const unsigned char *)CLOSING_STRIP_AT + ROWS_EMERALDS[shift];
+	emerald_span = ROWS_SPANS + shift * 6;
+	emerald_draw = emerald_columns[number];
+	emerald_at(left >> 3);
+}
+
+/* what is made is end_of.turn's place */
+static void place(void)
+{
+	rows_high = end_of.turn ? ROWS_1 >> 8 : ROWS_0 >> 8;
+	changed = end_of.changed[end_of.turn];
+}
+
+/* and what goes is what has been made */
+static void place_out(void)
+{
+	end_of.rows = rows_high;
+	end_of.tiles = (end_of.turn ? ROWS_TILES_1 : ROWS_TILES_0) * 32 >> 8 | 0x40;
+}
+
+/* The two rows with the picture's left side at x, and the emeralds (radius 0: none), in the place that is not seen */
+static void make_rows(unsigned char x, unsigned char angle, unsigned char radius)
+{
+	static const unsigned char *holes;
+	static unsigned char lefts[7], n, at, column;
+	unsigned char k;
+	SMS_mapROMBank(CLOSING_STRIP_BANK);
+	end_of.first = x >> 3;
+	place();
+	picture_columns(changed);
+	if (radius)
+	{
+		for (n = 0; n < 7; n++, angle += 0x24)  /* CSEmld_Orbit */
+		{
+			at = angle + 0x40;
+			if (at & 0x80)
+				at = -at;
+			end_of.depth[n] = at;
+			lefts[n] = x + CLOSING_EMERALD_LEFT + orbit_x(angle, radius);
+		}
+		for (n = 1; n < 7; n++)                 /* the farthest first */
+		{
+			at = end_of.order[n];
+			for (k = n; k && end_of.depth[end_of.order[k - 1]] > end_of.depth[at]; k--)
+				end_of.order[k] = end_of.order[k - 1];
+			end_of.order[k] = at;
+		}
+		for (n = 0; n < 7 && end_of.depth[end_of.order[n]] < 0x40; n++)
+			emerald(end_of.order[n], lefts[end_of.order[n]]);
+	}
+	at = x + CLOSING_HOLE_LEFT;
+	holes = (const unsigned char *)CLOSING_STRIP_AT + ROWS_HOLES[at & 7];
+	for (k = 9, column = at >> 3; k; k--, column = column + 1 & 31)
+	{
+		at = *holes++;
+		if (*holes++)
+		{
+			changed[column] = 1;
+			holes = holes_column(holes, COLUMN_AT(column, at), holes[-1]);
+		}
+	}
+	if (radius)
+		for (; n < 7; n++)
+			emerald(end_of.order[n], lefts[end_of.order[n]]);
+}
+
+/* the step that has been made is to be seen: its sprites are in the table */
+static void show_rows(unsigned char x)
+{
+	end_of.left = columns_list(changed, end_of.send) - end_of.send;
+	end_of.next = end_of.send;
+	place_out();
+	end_of.scroll = 48 - x;
+	end_of.cell = end_of.turn ? ROWS_TILES_1 & 0xFF : ROWS_TILES_0;
+	end_of.cell_high = 0x10 | end_of.turn;
+	end_of.turn ^= 1;
+	end_of.due = 1;
+}
+
+/* The two rows as they are in the picture, in both places, a part a step: in RAM, then 4 columns 8 times. The screen goes to the first (its
+   cells behind the sprites still) for the other to be free */
+static void rows_first(unsigned char part)
+{
+	unsigned char n;
+	if (part >= 18)
+		return;
+	if (part == 9)
+		cells_turn(ROWS_TILES_1 & 0xFF, 1);
+	end_of.turn = part < 9;
+	place();
+	place_out();
+	part %= 9;
+	if (part)
+	{
+		for (n = 0; n < 4; n++)
+			end_of.send[n] = part * 4 - 4 + n;
+		columns_out(4, end_of.send);
+		return;
+	}
+	SMS_mapROMBank(CLOSING_STRIP_BANK);
+	memset(changed, 1, 32);
+	picture_columns(changed);
+	memset(changed, 0, 32);
+}
+
+/* Plr_CSEndPlane to Plr_CSEndLand: the view goes down until it stays */
+static void view_down(void)
+{
+	unsigned int n, position = 0xD090;          /* his (the last part, for the view to be a line lower in the same steps as in spa) */
+	unsigned char view, y, row = 34;
+	const unsigned char *way;
+	for (n = 0; n < STEPS_DOWN; n++, position -= 0x50)
+	{
+		view = (position >> 8) - 0x4B;
+		sprites_begin();
+		if (n < LANDS_AT)
+		{
+			if (n >= PLANE_AT)                  /* TlsPln_CSFly, TlsPln_CSRide */
+			{
+				SMS_mapROMBank(CLOSING_WAY_BANK);
+				way = (const unsigned char *)CLOSING_WAY_AT + (n < PLANE_AT + CLOSING_WAY_STEPS ? n - PLANE_AT : CLOSING_WAY_STEPS - 1) * 2;
+				y = 0x96 + view - way[1];
+				plane_pose(0, n, way[0], y);
+			}
+			closing_pose(SUPER_POSE + (~n & 1), 80, 76);
+		}
+		else                                    /* PlrAni_CSEndLnd: the plane gives way under him */
+		{
+			view = n < LANDS_AT + 2;
+			y = view ? 76 : n == LANDS_AT + 2 ? 79 : LANDS_AT + 82 - n;
+			plane_pose(1, n, 80, y);
+		}
+		if (n == 0)
+			OBJECT_SOUND(0xB2);
+		if (n == PLANE_AT)
+			OBJECT_SOUND(0xB3);
+		if (n == LANDS_AT)
+			OBJECT_SOUND(0xB4);
+		SMS_waitForVBlank();
+		sprites_out();
+		SMS_setBGScrollX(48 - closing_x - (unsigned char)(n + 1 >> 1));
+		SMS_setBGScrollY(164 - view);
+		if (!n)
+			light_out();
+		glow_out(~n & 1);
+		if (n == STEPS_DOWN - 1)
+			break;                              /* (the next step's rows are made in it) */
+		SMS_waitForVBlank();
+		if (!n)
+		{
+			picture_rows(25, 29);
+			set_line(0, closing_later);         /* the emeralds', for the step they are lit in */
+		}
+		else if (n <= 8)
+		{
+			SMS_mapROMBank(CLOSING_SPRITES_BANK);
+			vram_out((256 + CLOSING_FROM - 8) * 32 + n * 256, (const unsigned char *)CLOSING_SPRITES_AT - 256 + n * 256, 0);
+		}
+		else if (n == 9)
+			picture_rows(30, 33);
+		else if (n >= ROWS_AT)
+			rows_first(n - ROWS_AT);
+		else if (row <= 41 && 188 - view >= (unsigned char)(row - 27) * 8)      /* the one whose place it takes has gone up */
+		{
+			picture_rows(row, row);
+			row++;
+		}
+	}
+}
+
+/* PlrAni_CSEndLp and, with the emeralds far (PlayerAction 9), PlrAni_CSEndW4: Sonic's frame, by steps from LANDS_AT */
+static unsigned char sonic_frame(unsigned char step)
+{
+	if (step < 100)
+		return step < 67 || step >= 90 ? 0 : step < 70 ? 1 : 2;
+	return step < 140 && !(step - 100 & 8) ? 3 : 0;
+}
+
+/* Plr_CSEndOnPln to LvlCS_WhiteWait */
+static void emeralds_round(void)
+{
+	unsigned char n, x = closing_x + STEPS_DOWN / 2, angle = 0, wait = 60, close = 0, again = 1, body = 0, body_sprites = 0;
+	unsigned int step, radius = 0;
+	for (n = 0; n < 7; n++)
+		end_of.order[n] = n;
+	end_of.due = end_of.waited = 0;
+	end_of.turn = 1;
+	end_of.lit = 1;
+	end_of.handler = SMS_theFrameInterruptHandler;
+	SMS_setFrameInterruptHandler(rows_vblank);
+	for (step = STEPS_DOWN; step < WHITE_AT + 14 * 3 + WHITE_STEPS; step++)
+	{
+		make_rows(x, angle, radius >> 8);
+		while (end_of.due)
+			;
+		n = 1 + sonic_frame(step < LANDS_AT + 255 ? step - LANDS_AT : 255);
+		sprite_count = end_of.sprites_from = body_sprites;
+		if (n != body)
+		{
+			sprite_count = end_of.sprites_from = 0;
+			body = n;
+			closing_pose(body, 80, 76);
+			body_sprites = sprite_count;
+		}
+		closing_pose(PROPELLER_FRAME(step), 80, 76);
+		SpriteTableY[sprite_count] = 0xD0;
+		if (step >= WHITE_AT && step < WHITE_AT + 15 * 3 && !--again)
+		{
+			lighter();
+			end_of.lit = 1;
+			again = 3;
+		}
+		end_of.scroll_y = step == STEPS_DOWN ? 164 : 163;
+		show_rows(x);
+		if (!(step & 1))
+			x++;
+		if (step == EMERALDS_AT - 1)
+		{
+			radius = 0x800;                     /* CSEmld_Init */
+			sound_song = 0x26;
+			OBJECT_SOUND(0xB3);
+		}
+		else if (radius)
+		{
+			if (wait)                           /* CSEmld_Spread, CSEmld_Wait */
+			{
+				angle += 4;
+				if (radius < 0x3000)
+					radius += 0x80;
+				else
+					wait--;
+			}
+			else if (!close)                    /* CSEmld_Close */
+			{
+				angle += 8;
+				radius -= 0x200;
+				close = radius <= 0x800;
+			}
+			else                                /* CSEmld_FlyOut */
+			{
+				angle += 0x0C;
+				radius += 0x600;
+				if (radius >= 0x6000)
+					radius = 0;
+			}
+		}
+	}
+	while (end_of.due)
+		;
+	SMS_setFrameInterruptHandler(end_of.handler);
+}
+
+/* the end of Chaotic Space, over the act's last picture; it leaves the screen white */
+static void chaos_end(void)
+{
+	picture_in();
+	view_down();
+	emeralds_round();
+}
+
 void ending_play(unsigned char good) __banked
 {
+	if (good)
+		chaos_end();
 	begin();
 	sound_song = good ? 0x43 : 0x42;
 	show_stills(good);
@@ -1616,11 +2508,13 @@ void ending_play(unsigned char good) __banked
 		blast();
 	}
 	frames(30);
-	credits();
+	credits(save_seen & (good ? SEEN_GOOD : SEEN_BAD));
 	congratulations();
 	pose(good);
 	sound_song = SOUND_NO_SONG;
 	if (!good)
 		get_more();
 	end();
+	save_seen |= good ? SEEN_GOOD : SEEN_BAD;
+	save_write();
 }

@@ -5,7 +5,7 @@ It is a recording of spa's (tools/grab_ending.py's build/ending/ruin_FRAME.bin, 
 told apart by the palettes of the sprites, and each one's different images are his frames. What comes out, besides sets, sprites and
 streams as the endings':
 - a track: for each step a byte, what changes in it: bits 0 to 3, each one of the four (3 bytes: his frame, FFh when he is not there,
-  his x and his y, 48 more), 4 the scroll (a byte), 5 a sound (a byte: a song under 80h, FFh none any more), 6 the background's
+  his x and his y, 48 more), 4 the scroll (a byte), 5 a sound (a byte: a song under 80h, FFh none any more, 2 it fades out), 6 the background's
   other rows (a byte: which);
 - the stream of the sprites' tiles goes with it, two VBLANKs a step: each tile has always the same place, and comes before it is needed.
 The rocks are src/ending.c's: they fall by chance.
@@ -27,6 +27,7 @@ SAME = {0x00D: 0x00F, 0xBDF: 0x8DF}             # two of Eggman's as others': th
 FREE = 0xFF
 AHEAD = 16                                      # steps a tile may come before it is needed
 SPRITES_BYTES = 300                             # of a VBLANK's, when it sends the sprites' places too
+SOUND_FADE = 2                                  # src/sound.h's
 SHAKE = 1                                       # rows under the picture that a shake shows
 
 
@@ -273,11 +274,11 @@ def ruin(out):
     steps = [[place[0] for place in one.values()] for one in places]
     poses.place(steps)
     out.streams["RUIN_TILES"], sent = poses.stream(steps, {n for n in range(1, len(ks)) if behind[n] != behind[n - 1]})
-    # spa's sounds: when what they go with is seen
+    # spa's sounds: when what they go with is seen; the song goes with the picture (Boss3_FadeOut)
     laughs = min(n for n in range(lands, leaves) if behind[n] != behind[lands])
     rocks = min(n for n, one in enumerate(seen) if ROCK in one)
     punch = min(n for n in actors[HERO].at if n > step_of(4200) and actors[HERO].at[n][2] < 95) - 1
-    sounds = {0: 0x27, quake - 1: 0xFF, quake: 0x8A, laughs: 0x28, leaves: 0xAD, rocks + 30: 0xB6, punch: 0xB5}
+    sounds = {0: 0x27, quake - 1: 0xFF, quake: 0x8A, laughs: 0x28, leaves: 0xAD, rocks + 30: 0xB6, punch: 0xB5, len(ks) - 60: SOUND_FADE}
     out.pieces["RUIN_TRACK"] = track([(place, shake[n], sounds.get(n, 0), behind[n]) for n, place in enumerate(places)])
     out.pieces["RUIN_POSES"] = poses.bytes()
     out.defines |= {"RUIN_STEPS": len(ks), "RUIN_BLOCK": first_row, "RUIN_BLOCK_ROWS": last_row - first_row, "RUIN_ROCKS": rocks,

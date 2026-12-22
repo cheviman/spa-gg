@@ -23,7 +23,7 @@
 #include "object_sprites.h"
 #include "tally_data.h"
 
-enum { BEGIN, SETTLE, TEXT, WAIT, COUNT, END, FADE, CLEAR };
+enum { BEGIN, SETTLE, TEXT, WAIT, COUNT, END, FADE, CLEAR };       /* (tally.h has CLEAR's) */
 uint8_t tally_phase, tally_then;
 
 #define TEXT_CELLS 4                /* the text's cells a step */
@@ -36,6 +36,7 @@ enum { TIME_BONUS, RING_BONUS, TOTAL };
 
 static uint8_t timer, posed, still, cell, sound_count, next_slot, first_row, first_column;
 static uint16_t time_left, rings_left;          /* in hundreds */
+static uint16_t song_left;                      /* LvlCS_ClearWait: Chaotic Space goes on after its song (ClearTmr) */
 static uint8_t time_step;
 static uint16_t card;                          /* where the glyphs of its card start (ACT 1, ACT 2 ...) */
 static uint8_t entries[3 * TALLY_COLOURS];     /* each colour of the text in line 0 and in line 1 (Sonic's, Tails') */
@@ -151,9 +152,11 @@ static uint16_t place_of(uint8_t x, uint8_t y)
 	return row * 32 + ((first_column + x) & 31);
 }
 
-/* The level's entry again in the cell; the slot is not used any more */
+/* The level's entry again in the cell; the slot is not used any more: an act that goes on has its own tile to bring there again */
+extern unsigned char variant_in[];              /* level.c's: FFh, none */
 static void take_away(uint8_t x, uint8_t y, uint8_t slot, uint16_t entry)
 {
+	variant_in[slot] = 0xFF;
 	level_text_slots[level_text_count] = slot;
 	level_text_places[level_text_count] = place_of(x, y);
 	level_text_entries[level_text_count] = entry;
@@ -280,6 +283,12 @@ static void begin(void)
 	uint8_t n = 0;
 	sound_fast = 0;
 	sound_song = 0x24;
+	song_left = 0;
+	if (cur_level == 0x0D)
+	{
+		sound_song = 0x25;
+		song_left = 300;
+	}
 	while (level_time >= time_bonuses[n].limit)
 		n++;
 	time_left = time_bonuses[n].bonus;
@@ -412,7 +421,9 @@ uint8_t over_step(void) __banked
 			tally_phase = WAIT;
 		break;
 	case WAIT:
-		if (--timer && !(pad_press & (PAD_A | PAD_B)))
+		if (pad_press & (PAD_A | PAD_B))
+			sound_song = SOUND_FADE;
+		else if (--timer)
 			break;
 		/* fallthrough */
 	case END:
@@ -452,6 +463,8 @@ uint8_t tally_step(void) __banked
 		cam.min_x = cam.pos_x + 4 < cam.max_x ? cam.pos_x + 4 : cam.max_x;
 	if (act_cleared < 2)
 		return 0;
+	if (tally_then == TALLY_OVER)
+		return 1;
 	if (tally_phase == BEGIN && tally_then == TALLY_END)
 	{
 		while (level_text_on)
@@ -470,6 +483,8 @@ uint8_t tally_step(void) __banked
 		begin();
 		tally_phase = SETTLE;
 	}
+	if (song_left)
+		song_left--;
 	if (!posed)
 		posed = player_clear_pose();
 	if (tally_phase == SETTLE)
@@ -529,7 +544,9 @@ uint8_t tally_step(void) __banked
 		}
 		break;
 	case END:
-		if (!--timer)
+		if (timer)
+			timer--;
+		if (!timer && !song_left)
 		{
 			tally_phase = tally_then ? CLEAR : FADE;
 			cell = tally_then ? 0 : 8;
@@ -556,6 +573,11 @@ uint8_t tally_step(void) __banked
 					take_away(NUMBER_X + n, number_y[timer - 1], slots[timer - 1][n], under[timer - 1][n]);
 			timer++;
 			break;
+		}
+		if (cur_level == 0x0D)                  /* LvlCS_AfterClr: what follows is ending.c's */
+		{
+			tally_then = 0;
+			return 1;
 		}
 		colours(0);
 		tally_phase = BEGIN;

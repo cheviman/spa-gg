@@ -48,6 +48,27 @@ MENU_SAVED = """1200 poke 6A62 01
 1600 press down
 1700 press down
 """
+# CONTINUE's screen (ZONE SELECT) at an act, with the acts so far reached: a chosen act's line lit, and 10 frames later not
+ZONES = "1200 poke 6A62 {:02X}\n1200 poke 6A63 {:02X}\n1300 press a\n1500 press a\n"
+ZONES_AT = {0: "zone_0", 1: "zone_1", 2: "zone_2", 4: "zone_4", 6: "zone_6", 8: "zone_8", 9: "zone_9", 10: "zone_10", 12: "zone_12", 13: "zone_13"}
+# the options' SOUND TEST, open with the puzzle's boards: its hand moved from PLAY to REW, a song played; and FF through the 33 titles
+SOUND_TEST = """1200 poke 6A62 0E
+1200 poke 6B4A 07
+1200 poke 6B4B 07
+1300 press a
+1500 press down
+1600 press a
+""" + "".join(f"{n} press down\n" for n in range(1900, 2160, 60)) + """2200 press up
+2260 press up
+2320 press a
+2470 press down
+2500 press down
+2530 press down
+2560 press down
+2600 press a
+"""
+SOUND_PLAYED = SOUND_TEST + "2700 press left\n2720 press a\n2750 press right\n2780 press a\n"
+SOUND_TITLES = SOUND_TEST + "2700 press left\n" + "".join(f"{2760 + 40 * n} press a\n" for n in range(32))
 # the acts' cards, 95 frames after the debug menu's level select (tests/controls's scripts): act N-M's in objects_N-M
 ACTS = {"1-2": "neo_south_island_act2", "2-1": "secret_plant_act1", "2-2": "secret_plant_act2", "3-1": "cosmic_casino_act1",
         "3-2": "cosmic_casino_act2", "4-1": "aquatic_relix_act1", "4-2": "aquatic_relix_act2", "5-1": "sky_chase", "5-2": "aerobase",
@@ -73,6 +94,10 @@ RUNS = {None: {600: "sega", 1200: "title_0", 1240: "title_1", 1260: "title_2", 1
         OPTIONS: {1480: "menu_0", 1580: "menu_1", 2460: "option_0", 2485: "option_1", 2530: "option_2", 2590: "option_3",
                   2650: "option_4", 2710: "option_5", 2755: "option_6", 2785: "option_7", 2815: "option_8", 2875: "option_9",
                   3020: "option_10"},
+        **{ZONES.format(13, n): {1610: name, 1620: f"{name}_dim"} for n, name in ZONES_AT.items()},
+        ZONES.format(1, 0): {1610: "zone_only"},
+        SOUND_PLAYED: {2690: "sound_play", 2714: "sound_rew", 2794: "sound_pose_0", 2796: "sound_pose_1", 2800: "sound_pose_2"},
+        SOUND_TITLES: {2755 + 40 * n: f"sound_title_{n}" for n in range(33)},
         MENU_SAVED: {1580: "menu_saved_0", 1680: "menu_saved_1", 1780: "menu_saved_2"},
         CONTINUE.format(9): {**{1790 + 64 * n: f"continue_time_{9 - n}" for n in range(9)}, 2322: "continue_time_0"},
         **{CONTINUE_TAKEN.format(n): {2036: f"continue_left_{n - 1}"} for n in range(1, 10)}}

@@ -7,6 +7,7 @@
 #define SPECIAL_CLEARED 1               /* enough rings: the emerald of stages 0 to 5 */
 #define SPECIAL_CONTINUE 2              /* the flower was taken: a continue more */
 #define SPECIAL_NO_EMERALD 0x80         /* with the stage's number: spa's second kind of entry, no flowers and no emerald to keep */
+#define SPECIAL_TAILS 0x20           /* the player is Tails */
 
 /* the stage (0 to 5, 6 and 7 spa's tests) from the fade in from white to the fade out to it; leaves the screen off.
    Returns SPECIAL_ flags, and the rings in special_rings */

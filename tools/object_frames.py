@@ -16,7 +16,19 @@ HUD = ([(0x0296 + 6 * n, HUD_PALETTE) for n in range(10)]           # HexNumSpri
        + [(0x28FC + 6 * n, HUD_PALETTE) for n in range(4)]          # HUDRingSprPtrs: the turning ring
        + [(0x2898, 0x00)])                                          # the life icon
 HUD_LETTERS = (0x240F9A, 0x240F5A, 0x240F7A, 0x240F8A, 0x240F6A)     # the pause's: SmallFnt_P, A, U, S, E
-HUD_NO_RINGS = (0x03A0, 0x20)                   # ShowHUD_Rings: the 0 of HUDNumbers in FlashPal, shown in turns while there are no rings
+HUD_RED = [(0x03A0 + 6 * n, 0x20) for n in range(10)]     # HUDNumbers in FlashPal: the 0 while there are no rings (ShowHUD_Rings), all with the time near its end
+
+
+def power_up(k):
+    """PowerUp_fK, its light blue (F99) a chequer of the white and the blue: in the player's own colours it is the same in all the acts"""
+    def made(rom, named):
+        from convert_objects import picture
+        return {(x, y): c if c != 0xF99 else 0xF55 if x + y & 1 else 0xFFF for (x, y), c in picture(rom, [(f"PowerUp_f{k}", 0x9B)], named).items()}
+    return made
+
+
+POWER_UP = ({0xFFF: 10, 0xF55: 11}, {0xFFF: 10, 0xF55: 15})           # its entries, with Sonic's line and with Tails'
+PAUSE_GREY = 0xAAA                              # the pause's band
 
 ITEM_PALETTES = (0x8B, 0x8B, 0x8B, 0x00, 0x8C)  # Obj0C_IconPals: the shield, ten rings, invincibility, a life, the shoes
 
@@ -46,6 +58,8 @@ FRAMES = [
     ("SignSpin_3", [("Obj0F_SpinLp_f5", 5), ("Obj0F_SpinLp_f6", 4)]),
     *[(f"Puzzle_{k}", [(f"Obj0D_Loop_f{n}", 0x45), ("Obj0D_Loop_f1", 0x89)]) for k, n in enumerate((0, 2, 3, 4))],
     *[(f"BigRing_{k}", [(f"Obj11_Loop_f{k}", 0x1B)]) for k in range(3)],     # the special stage's
+    *[(f"Shield_{k}", [(power_up(k), 0)]) for k in range(3)],                # PowerUp_Ani
+    *[(f"Star_{k}", [(power_up(k + 3), 0)]) for k in range(3)],              # PowerUp_StarSpr
     ("GameOver", [(0x4602, 0x00)]),             # Game_GetOverTxt's, each word a line here (convert_objects.py's stacked)
     ("TimeOver", [(0x465C, 0x00)]),
     *[(f"TailsTails_{k}", [(layout, 0x1B9)]) for k, layout in enumerate(     # TailsTailsSpr's 3 lists: up or down, across, slanted
@@ -66,7 +80,7 @@ BOSS_COMMON = [
 ]
 
 # the turns the game shows (convert_objects.py): two (mirrored or not), but these, only as they are, and these, all four
-AS_IT_IS = ("RingSparkle", "SkidDust", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp", "Sign", "Puzzle_", "GameOver", "TimeOver",
+AS_IT_IS = ("Shield", "Star_", "RingSparkle", "SkidDust", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp", "Sign", "Puzzle_", "GameOver", "TimeOver",
             "Capsule", "BossBoom")
 ALL_TURNS = ("SpringU", "TailsTails")
 

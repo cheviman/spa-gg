@@ -10,7 +10,6 @@ typedef struct
 	int16_t was_min_x, was_max_x, was_screen_y;     /* the act's, back at the end */
 	int16_t left, right;            /* the camera's limits in the arena: the fight may change them */
 	uint8_t hits, invulnerable;
-	uint8_t over;                   /* boss_act_over's */
 } BossKeep;
 #define keep ((BossKeep *)(zone_ram + ZONE_RAM - sizeof(BossKeep)))
 
@@ -28,7 +27,6 @@ static void boss_begin(int16_t left, int16_t right)
 	keep->right = right;
 	keep->hits = option_easy ? 6 : 8;
 	keep->invulnerable = 0;
-	keep->over = 0;
 	sound_fast = 0;
 	sound_song = 0x3E;
 }
@@ -37,7 +35,7 @@ static void boss_begin(int16_t left, int16_t right)
 static void boss_limits(void)
 {
 	cam.min_x = cam.pos_x + 4 < keep->left ? cam.pos_x + 4 : keep->left;
-	cam.max_x = cam.pos_x > keep->right ? cam.pos_x : keep->right;
+	cam.max_x = cam.pos_x - 4 > keep->right ? cam.pos_x - 4 : keep->right;
 	if (keep->invulnerable)
 		keep->invulnerable--;
 }
@@ -118,22 +116,24 @@ static void boss_end(void)
 	game_song_back();
 }
 
-/* the acts with neither capsule nor signpost: each step once the boss is gone (boss_on stays 2, or the act's song
-   comes back): on the ground, the act is over, and half a second later its tally */
-static void boss_act_over(void)
+/* SetPlrRunRight: the player, held, starts to run to the right by himself, from a standstill */
+static void boss_run_right(void)
 {
-	if (keep->over)
-	{
-		if (keep->over != 0xFF && ++keep->over == 0x20)
-		{
-			act_cleared = 2;
-			keep->over = 0xFF;
-		}
-	}
-	else if (!death_mode && !(player.flags & 2))
-	{
-		act_cleared = 1;
-		player.flags &= ~0x60;
-		keep->over = 1;
-	}
+	player.spr_flags &= 0x7F;
+	player.ani_script |= 0xFFFF;
+	player.gnd_speed = 0;
+}
+
+/* Plr_ScnRunRight: a step of his run, until he is out of the picture; the screen's side does not stop him */
+static void boss_runs_right(void)
+{
+	uint16_t part;
+	player.signal = 0;
+	if (player.x >= cam.pos_x + 0xB8)
+		return;
+	player.gnd_speed += 0x20;
+	player.speed_x = player.gnd_speed;
+	part = player.x_frac + (uint8_t)player.gnd_speed;
+	player.x_frac = (uint8_t)part;
+	player.x += (player.gnd_speed >> 8) + (uint8_t)(part >> 8);
 }

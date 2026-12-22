@@ -8,7 +8,7 @@ What comes out is pieces, as many as fit in each bank (ending_bankN.bin), and en
   24 bytes each (their colours are the first 8 of a line: the high bit of the count) or 32;
 - a stream: for each VBLANK how many chunks (STREAM_END: over, STREAM_NEXT: it goes on in the next bank) and each chunk: its place
   in VRAM (2 bytes), its bytes (0: 256), them;
-- the tracks of the scenes in the ruin and before Chaotic Space: convert_ruin.py, convert_chaos.py;
+- the tracks of the scenes in the ruin and before Chaotic Space: convert_ruin.py, convert_chaos.py; its end: convert_closing.py;
 - sprites: each frame's pieces (how many, then each one's x, y and tile).
 """
 import argparse
@@ -674,6 +674,8 @@ def main():
     convert_ruin.plane(out)
     import convert_chaos
     convert_chaos.chaos(out)
+    import convert_closing
+    convert_closing.closing(out)
     out.write(args.out, args.first_bank)
 
 

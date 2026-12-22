@@ -12,6 +12,7 @@
 #include "goal.h"
 #include "level_data.h"
 #include "object_sprites.h"
+#include <string.h>
 
 /* the act's list, in its bank (acts.h): the first object of each 192x192 cell, by rows; an object's 10 bytes, spa's: the
    type, the parameter, X, Y (bottom-up), its 4 arguments */
@@ -30,6 +31,7 @@ static int16_t block_left, block_bottom;        /* and its corner */
 static uint8_t recheck;                         /* an object found no room, or not yet its time: look again in so many steps */
 static uint8_t random_state;
 static uint8_t lamp_passed;                     /* the last lamppost's number and one more, 0 none (lampPostID) */
+static Object power;                            /* state: 1 the shield, 2 the stars */
 uint8_t act_cleared;
 
 uint8_t object_random(void) __banked
@@ -526,7 +528,7 @@ static void lamp_post(Object *o)
 			if (ARG(o, 1) >= lamp_passed)
 			{
 				lamp_passed = ARG(o, 1) + 1;
-				game_lamp_post(o->x, o->y + 0x0D);
+				game_lamp_post(o->x, o->y + 0x0D, ARG(o, 2));
 			}
 		}
 	}
@@ -618,6 +620,7 @@ void objects_start(void) __banked
 	boss_on = 0;
 	goal_state = 0;
 	level_shake = 0;
+	power.state = 0;
 	lamp_passed = game_lamp_passed ? lamp_passed : 0;
 }
 
@@ -831,6 +834,92 @@ static void step_all(void) __naked
 	__endasm;
 }
 
+/* PowerUp_InvLoop: the shield round him; PowerUp_Invinc: the stars, three sets of three on a circle of 12 pixels round where he is, was two
+   steps before and four. Each in one step of two, in front of him: their tiles are asked for after everyone's, and then their sprites go
+   before his in the SAT */
+#define FRONT_MOST 40                           /* the sprites the stars are at most */
+static int16_t trail[10];                       /* his X and Y now and in the last four steps */
+static void to_front(uint8_t count)
+{
+	static uint8_t kept[FRONT_MOST * 2];
+	const uint8_t before = sat_count - HUD_SPRITES - count;
+	uint8_t *at = place_ys - count - before;
+	if (count > FRONT_MOST)
+		return;
+	memcpy(kept, at + before, count);
+	memmove(at + count, at, before);
+	memcpy(at, kept, count);
+	at = place_xn - (count + before) * 2;
+	memcpy(kept, at + before * 2, count * 2);
+	memmove(at + count * 2, at, before * 2);
+	memcpy(at, kept, count * 2);
+}
+
+static void power_up(void)
+{
+	static const int8_t sine[80] = {            /* 12 sin, 64 a turn, and a quarter more for the cosine */
+		0, 1, 2, 3, 5, 6, 7, 8, 8, 9, 10, 11, 11, 11, 12, 12, 12, 12, 12, 11,
+		11, 11, 10, 9, 8, 8, 7, 6, 5, 3, 2, 1, 0, -1, -2, -3, -5, -6, -7, -8,
+		-8, -9, -10, -11, -11, -11, -12, -12, -12, -12, -12, -11, -11, -11, -10, -9, -8, -8, -7, -6,
+		-5, -3, -2, -1, 0, 1, 2, 3, 5, 6, 7, 8, 8, 9, 10, 11, 11, 11, 12, 12
+	};
+	static const uint8_t frames[4] = { FRAME_Star_0, FRAME_Star_1, FRAME_Star_2, FRAME_Star_1 };
+	const uint8_t has = player.flags & 0x40 ? 2 : player.flags & 0x20 ? 1 : 0;
+	const int16_t *point;
+	uint8_t set, star, angle, at, was;
+
+	if (has != power.state)
+	{
+		power.state = has;
+		power.timer = power.ani = power.a = power.b = power.flip = 0;
+		power.held = SPRITE_NONE;
+		if (has == 1)
+			OBJECT_SOUND(0x8C);
+		for (at = 0; at < 10; at += 2)
+		{
+			trail[at] = player.x;
+			trail[at + 1] = player.y;
+		}
+	}
+	if (!has || death_mode)
+		return;
+	power.timer ^= 1;
+	was = sat_count;
+	if (has == 1)
+	{
+		if (power.timer)
+			return;
+		power.x = player.x;
+		power.y = player.y;
+		if (sat_count < 40 && ++power.ani == 3)         /* (with many others about, one frame of it leaves them the room for theirs) */
+			power.ani = 0;
+		show(&power, FRAME_Shield_0 + power.ani);
+		to_front(sat_count - was);
+		return;
+	}
+	for (at = 9; at >= 2; at--)
+		trail[at] = trail[at - 2];
+	trail[0] = player.x;
+	trail[1] = player.y;
+	if (power.timer)
+		return;
+	power.a += 4;                               /* the angle */
+	power.b++;                                  /* the frame */
+	point = trail;
+	for (set = 0; set < 3; set++, point += 4)
+	{
+		angle = power.a + set * 0x1C;
+		for (star = 0; star < 3; star++, angle += 0x55)
+		{
+			at = angle >> 2;
+			power.x = point[0] + sine[at + 16];
+			power.y = point[1] + sine[at];
+			show(&power, frames[(power.b + set + star) & 3]);
+		}
+	}
+	to_front(sat_count - was);
+}
+
 void objects_step(void) __banked
 {
 	if (player_skids)                           /* (before the solid ones' boxes go) */
@@ -876,4 +965,5 @@ void objects_step(void) __banked
 		break;
 	}
 #endif
+	power_up();
 }

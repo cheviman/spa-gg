@@ -26,8 +26,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from convert_player import CARTRIDGE_BASE, ORIENTATIONS, BANK_SIZE, pieces_of, tile_pixels  # noqa: E402
-from object_frames import ALL_TURNS, AS_IT_IS, BOSS_ACTS, BOSS_COMMON, FRAMES, HUD, HUD_LETTERS, HUD_NO_RINGS, ZONES, zone_frames, zone_of  # noqa: E402
+from convert_player import TAILS_PLACES, CARTRIDGE_BASE, ORIENTATIONS, BANK_SIZE, pieces_of, tile_pixels  # noqa: E402
+from object_frames import ALL_TURNS, AS_IT_IS, BOSS_ACTS, BOSS_COMMON, FRAMES, HUD, HUD_LETTERS, HUD_RED, PAUSE_GREY, POWER_UP, ZONES, zone_frames, zone_of  # noqa: E402
 
 PAL_COLLECTION = 0x23C748
 ZONE = {}                                       # the acts' zones' tools/frames
@@ -131,29 +131,37 @@ def fill_line(line, images):
     return line
 
 
-def tiles_of(image, entry_of):
+def tiles_of(image, entry_of, by_column=False):
     """The picture cut into 8x8 tiles from its top-left pixel, the empty cells left out: (tiles, pieces). A pixel of colour None shows
-    nothing and only moves that corner, so that a frame's rows of tiles meet another's"""
+    nothing and only moves that corner, so that a frame's rows of tiles meet another's. by_column: each column of tiles has its own rows, from
+    its first pixel down, and the lowest tiles go first: the highest are the ones a full line drops"""
     if not image:
         return b"", b""
     left, top = min(x for x, _ in image), min(y for _, y in image)
     right, bottom = max(x for x, _ in image), max(y for _, y in image)
-    tiles, pieces = bytearray(), bytearray()
-    for cell_y in range(top, bottom + 1, 8):
+    cells = [(cell_x, cell_y) for cell_y in range(top, bottom + 1, 8) for cell_x in range(left, right + 1, 8)]
+    if by_column:
+        cells = []
         for cell_x in range(left, right + 1, 8):
-            data, any_pixel = bytearray(32), False
-            for r in range(8):
-                for c in range(8):
-                    colour = image.get((cell_x + c, cell_y + r))
-                    if colour is None:
-                        continue
-                    any_pixel = True
-                    for plane in range(4):
-                        if entry_of[colour] >> plane & 1:
-                            data[4 * r + plane] |= 0x80 >> c
-            if any_pixel:
-                tiles += data
-                pieces += bytes((cell_x & 0xFF, cell_y & 0xFF))
+            for y in sorted({y for x, y in image if cell_x <= x < cell_x + 8}):
+                if not cells or cells[-1][0] != cell_x or y >= cells[-1][1] + 8:
+                    cells.append((cell_x, y))
+        cells.sort(key=lambda cell: -cell[1])
+    tiles, pieces = bytearray(), bytearray()
+    for cell_x, cell_y in cells:
+        data, any_pixel = bytearray(32), False
+        for r in range(8):
+            for c in range(8):
+                colour = image.get((cell_x + c, cell_y + r))
+                if colour is None:
+                    continue
+                any_pixel = True
+                for plane in range(4):
+                    if entry_of[colour] >> plane & 1:
+                        data[4 * r + plane] |= 0x80 >> c
+        if any_pixel:
+            tiles += data
+            pieces += bytes((cell_x & 0xFF, cell_y & 0xFF))
     return bytes(tiles), bytes(pieces)
 
 
@@ -179,12 +187,14 @@ def act_frames(rom, folder, pictures, hud, tails):
     cram = (folder / "palette.bin").read_bytes()
     line = [int.from_bytes(cram[32 + 2 * i:34 + 2 * i], "little") for i in range(16)]
     if tails:
-        line[10:] = [c for number in TAILS_PALETTES for c in palette_of(rom, number)]
+        for place, c in zip(TAILS_PLACES, [c for number in TAILS_PALETTES for c in palette_of(rom, number)]):
+            line[10 + place] = c
     zone = ZONE[zone_of(act)]
-    images = {name: pictures[zone.__name__, name] if layers and (tails or not name.startswith("TailsTails")) else {}
+    images = {name: pictures[zone.__name__, name] if layers and not name.startswith("HeldSonic" if tails else ("TailsTails", "HeldTails")) else {}
               for name, layers in frames_of(act)}
     own = {name: entries for name in images for start, entries in getattr(zone, "OWN_ENTRIES", {}).items() if name.startswith(start)}
-    line = fill_line(line, [*(image for name, image in images.items() if name not in own), *hud[:-1]])      # (HUD_NO_RINGS goes in the colours there are)
+    own |= {name: POWER_UP[tails] for name in images if name.startswith(("Shield", "Star_"))}
+    line = fill_line(line, [*(image for name, image in images.items() if name not in own), *hud[:len(HUD)]])      # (the rest goes in the colours there are)
     usable = [e for e in range(1, 16) if (line[e] or e >= 10) and not (act == "aerobase" and e in (8, 9))]     # (its flames', which
                                                 # change: tools/convert.py's FLAMES)
     entry_of = {c: min(usable, key=lambda e: (distance(c, line[e]), e))
@@ -202,7 +212,8 @@ def act_frames(rom, folder, pictures, hud, tails):
             if kept != number:
                 frames.append(frames[kept - number])
                 continue
-            tiles, pieces = tiles_of(turn(image), own.get(name) or (of_boss if of_boss and name in boss_frames else entry_of))
+            tiles, pieces = tiles_of(turn(image), own.get(name) or (of_boss if of_boss and name in boss_frames else entry_of),
+                                     name.startswith(getattr(zone, "BY_COLUMN", ())))
             if len(pieces) > 96:
                 sys.exit(f"{name}: a frame of {len(pieces) // 2} tiles: src/sprites.c takes 48 at most")
             frames.append((tiles + pieces, len(pieces) // 2))
@@ -233,7 +244,9 @@ def main():
     listed = {(ZONE[zone_of(act.name)].__name__, name): layers for act in args.acts for name, layers in frames_of(act.name) if layers}
     pictures = {name: picture(rom, layers, named) for name, layers in listed.items()}
     pictures |= {name: stacked(image) for name, image in pictures.items() if name[1] in ("GameOver", "TimeOver")}
-    hud = [picture(rom, [layer], named) for layer in HUD] + [letter(rom, at) for at in HUD_LETTERS] + [picture(rom, [HUD_NO_RINGS], named)]
+    band = {(x - 7, y - 7): PAUSE_GREY for y in range(8) for x in range(8)}
+    hud = ([picture(rom, [layer], named) for layer in HUD] + [band | letter(rom, at) for at in HUD_LETTERS]
+           + [picture(rom, [layer], named) for layer in HUD_RED] + [band])
     work = [(act, tails) for act in args.acts for tails in (False, True)]
     with ThreadPoolExecutor(16) as pool:
         made = list(pool.map(lambda one: act_frames(rom, one[0], pictures, hud, one[1]), work))
@@ -288,13 +301,13 @@ def main():
     (out / "object_sprites.h").write_text(
         "/* tools/convert_objects.py: the objects' frames and the HUD's tiles (src/sprites.c) */\n"
         "#ifndef OBJECT_SPRITES_H\n#define OBJECT_SPRITES_H\n#include \"acts.h\"\n"
-        f"#define HUD_TILES {len(HUD) + len(HUD_LETTERS) + 1}\n"
+        f"#define HUD_TILES {len(hud)}\n"
         + "".join(f"#define FRAME_{name} {n}\n" for name, n in names.items()) +
         "/* a frame: its bank, its tiles (then its pieces) and their count */\n"
         "typedef struct { unsigned char bank; const unsigned char *tiles; unsigned char count; } ObjectFrame;\n"
         "/* the act's, in OBJECT_DATA_BANK: the HUD's tiles, then the table (frame * 4 + flip / 40h) */\n"
         "#define OBJECT_DATA_BANK act.object_bank\n#define hud_tiles ((const unsigned char *)act.object_at)\n"
-        f"#define object_frames ((const ObjectFrame *)(act.object_at + {(len(HUD) + len(HUD_LETTERS) + 1) * 32}))\n#endif\n", encoding="utf-8", newline="\n")
+        f"#define object_frames ((const ObjectFrame *)(act.object_at + {len(hud) * 32}))\n#endif\n", encoding="utf-8", newline="\n")
     print(f"{len(listed)} object frames in {len(args.acts)} acts: banks {first} to {last}, {len(heads)} of tables, "
           f"{sum(map(len, fills.values())):,} bytes in the levels' banks")
 

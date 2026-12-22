@@ -74,6 +74,7 @@ void player_step(void) __banked;
 /* (tails_draw's) */
 #define ST_PATH_MOVING 0x39A8B6UL
 #define BOX_ROLL 0x3993A4UL
+#define BOX_SPDASH 0x3993AAUL
 #define ST_FAN_FLOAT 0x39A39EUL         /* only his speeds move him, with the collisions: an object gives him them (Plr_FanFloat, Plr_WindBlown) */
 #define ST_DEATH_WAIT 0x39AA11UL        /* (and player_hold's) he is only drawn */
 #define ST_HELD 0x39A302UL              /* an object holds him, rolled up, and moves him or gives him his speeds (Plr_FlipperHeld) */

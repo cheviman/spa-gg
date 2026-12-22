@@ -28,7 +28,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from convert_objects import letter, named_layouts, palette_of, picture  # noqa: E402
-from convert_player import CARTRIDGE_BASE, ORIENTATIONS  # noqa: E402
+from convert_player import CARTRIDGE_BASE, ORIENTATIONS, PLAYER_SPR_LIST, build_composite  # noqa: E402
 from gg_format import encode_tile  # noqa: E402
 from object_frames import HUD_LETTERS  # noqa: E402
 
@@ -37,6 +37,7 @@ PICTURES = Path(__file__).resolve().parents[1] / "build" / "pictures"
 TABLES = DECOMP / "assets/tables/special_stage.txt"
 SCRIPTS = DECOMP / "assets/scripts/special_stage.txt"
 BANK = 0x4000
+SIDE_ROOM = 9000                                # what goes after the last tiles: the bends' places and part of the results' tiles
 TOP = 8                                         # the Pocket's line at the top of the Game Gear's screen (152 lines there, 144 here)
 MERGED = 30                                     # two tiles this near (the sum of their channels' differences, squared) are one
 # colours (of the three kinds) that go with a neighbour, so that a view fits a line: some of the sky's steps, and in the bend up's
@@ -55,6 +56,12 @@ WHITE, BLUE, BLACK, SKIN, RED, GOLD, YELLOW, BROWN, GREY, GREEN, DARK, ORANGE = 
     0xFFF, 0xF55, 0x000, 0x2CF, 0x00F, 0xFC5, 0x0FF, 0x04A, 0xDDD, 0x0E0, 0x060, 0x04F)
 SPRITE_LINE = (WHITE, BLUE, BLACK, SKIN, RED, GOLD, YELLOW, BROWN, GREY, GREEN, DARK, ORANGE)
 EMERALD, SHOES = 13, 15
+# Tails, whom spa has no drawings of here: his act's ones. His run is his way up from a spring, seen from behind with his two tails,
+# turned to the tube's side; his ball is Sonic's in his colours; then his pose with the emerald, and how he takes it when he fails.
+# His colours: PlrPal_AWater's second pair, the orange in the entry of the green (SHOES; special_stage.c puts it there)
+TAILS_RUN, TAILS_POSES = (0x4B, 0x4C, 0x4D, 0x4C, 0x4B), (0x53, 0x79, 0x7C, 0x7E)
+TAILS_COLOURS = (0xFFF, 0x080, 0x000, 0x04F, 0xFC5, 0xF55)
+TAILS_ORANGE = 0x08F
 # the results' emeralds: their colours, which go in the second line
 EMERALD_COLOURS = {(0, 0, 255), (0, 204, 255), (0, 136, 0), (0, 255, 0), (255, 0, 0), (255, 170, 170), (255, 136, 0), (238, 0, 238),
                    (255, 187, 255), (153, 153, 153), (221, 221, 221)}
@@ -275,6 +282,22 @@ def part(image, low, high):
     return {(x, y): c for (x, y), c in image.items() if low <= x < high}
 
 
+def tilted(image, turns, centre, to):
+    """the picture turned so many eighths to the right round its centre, which goes to another point"""
+    a, out = turns * math.pi / 4, {}
+    for y in range(-28, 29):
+        for x in range(-28, 29):
+            at = (round(x * math.cos(a) + y * math.sin(a) + centre[0]), round(-x * math.sin(a) + y * math.cos(a) + centre[1]))
+            if at in image:
+                out[x + to[0], y + to[1]] = image[at]
+    return out
+
+
+def middle(images):
+    xs, ys = [x for image in images for x, _ in image], [y for image in images for _, y in image]
+    return round((min(xs) + max(xs)) / 2), round((min(ys) + max(ys)) / 2)
+
+
 class Sprites:
     def __init__(self, rom):
         named = named_layouts(DECOMP / "assets/sprites")
@@ -299,6 +322,20 @@ class Sprites:
                 t[f"sonic{pose * 8 + face}"] = run(pose, face)
         for i in range(6):                      # the jump's two, the emerald's, the fail's three
             t[f"sonic{40 + i}"] = pic((f"SSSonic_f{2 * i}", 1), (f"SSSonic_f{2 * i + 1}", 0))
+        def tails(fid):
+            at = PLAYER_SPR_LIST + fid * 8 + 4 - CARTRIDGE_BASE
+            return {xy: TAILS_COLOURS[c - 1] for xy, c in build_composite(rom, CARTRIDGE_BASE | word(rom, at), CARTRIDGE_BASE | word(rom, at + 2)).items()}
+        runs = [tails(fid) for fid in TAILS_RUN]
+        for pose, image in enumerate(runs):
+            for face in range(8):               # (0 his head to the right, 1 up and right, 2 up: Sonic's pictures' ways, and turned as his)
+                way = (0, 1, 2, 1)[face & 3]
+                to = middle([pic((f"SpcStgSonic_f{p * 6 + way}", 1), (f"SpcStgSonic_f{p * 6 + 3 + way}", 0)) for p in range(5)])
+                t[f"tails{pose * 8 + face}"] = turn(tilted(image, 2 - way, middle(runs), to), (3, 3, 3, 1, 0, 0, 0, 2)[face])
+        for i in range(2):
+            t[f"tails{40 + i}"] = {at: {BLUE: TAILS_COLOURS[1], GOLD: YELLOW}.get(c, c) for at, c in t[f"sonic{40 + i}"].items()}
+        for i, fid in enumerate(TAILS_POSES):   # (his feet where Sonic's are)
+            image, his = tails(fid), t[f"sonic{42 + i}"]
+            t[f"tails{42 + i}"] = moved(image, middle([his])[0] - middle([image])[0], max(y for _, y in his) - max(y for _, y in image))
         faces = [((0, 1, 2, 1, 0, 1, 2, 1)[f], (3, 3, 3, 1, 0, 0, 0, 2)[f], at) for f, at in enumerate(
             ((15, 0), (11, -11), (0, -15), (-11, -11), (-15, 0), (-11, 11), (0, 15), (11, 11)))]
         for f, (n, flip, (dx, dy)) in enumerate(faces):     # his shadow by where he is round the tube, then in a jump
@@ -591,7 +628,7 @@ def main():
             known[data] = add(list(data))
         first[name] = known[data]
         most[name.rstrip("0123456789")] = max(most[name.rstrip("0123456789")], len(data))
-    assert most["sonic"] <= SONIC and most["under"] <= 4 and max(most[n] for n in ("blast", "cool", "few", "emerald")) <= SHARED
+    assert max(most["sonic"], most["tails"]) <= SONIC and most["under"] <= 4 and max(most[n] for n in ("blast", "cool", "few", "emerald")) <= SHARED
     under, digits, stay = slot_count, slot_count + 4, slot_count + 10
     runs = [(stay, SPRITES_END - stay), *((low, high - low) for low, high in STATIC_HOLES)]
     rest = [low + n for low, count in runs for n in range(count)]
@@ -604,6 +641,8 @@ def main():
     raw = b"".join(bank_tiles)
     for at in range(0, len(raw), BANK):
         out.append(raw[at:at + BANK])
+    if len(out[-1]) + SIDE_ROOM > BANK:
+        out.append(b"")
     define = lambda name, value: header.append(f"#define {name} {value}")
     define("SS_TILES_BANK", bank)
     views, places, view_bank, view_at = [Data(0)], [], [], []
@@ -660,6 +699,7 @@ def main():
     define("SR_TILES_2_COUNT", len(pictures) // 32 - here)
     out += [level.bytes]
     out[tail_bank - bank] = side.bytes
+    print(f"the sides: {len(side.bytes)} bytes, the level: {len(level.bytes)}")
     define("SS_LEVEL_BANK", level_bank)
     define("SS_SIDE_BANK", tail_bank)
 
@@ -692,7 +732,8 @@ def main():
         angle = round(math.acos(max(-1, min(1, (x - 80) / 0x5B))) * 128 / math.pi) & 255
         sx, sy, _ = where.screen(0, -angle & 255, 0x77, 0xE1 + 5)
         shade += bytes((screen_byte(sx), screen_byte(sy), 8 + (angle + 0x10 >> 5)))
-    data.put("ss_jump_shades", shade)
+    side.put("ss_jump_shades", shade)
+    out[tail_bank - bank] = side.bytes
 
     # the frames: how many pieces, then each one's dx, dy and tile; a stream's: its first tile's
     # number, how many of them, then as the others, each one's tile from the first
@@ -706,12 +747,15 @@ def main():
     for n, name in enumerate(names):
         if name.rstrip("0123456789") + "0" == name or not name[-1].isdigit():
             define("SSF_" + name.rstrip("0123456789").upper(), n)
-    names, spots = [], []
+    names, spots, records_at = [], [], {}
     for name in sprites.streams:
         frame = sprites.frames[name]
         names.append(name)
-        spots.append(data.put(None, words_of((first[name],)) + bytes((len(order[name]), len(frame))) + b"".join(
-            bytes((x & 255, y & 255, order[name][t])) for x, y, t in frame)))
+        record = words_of((first[name],)) + bytes((len(order[name]), len(frame))) + b"".join(
+            bytes((x & 255, y & 255, order[name][t])) for x, y, t in frame)
+        if record not in records_at:            # (Tails' run goes back through its pictures)
+            records_at[record] = data.put(None, record)
+        spots.append(records_at[record])
     data.put("ss_streams", words_of(spots))
     for n, name in enumerate(names):
         stem = name.rstrip("0123456789")
@@ -734,6 +778,7 @@ def main():
     index = {None: 0, WHITE: 1, BLACK: 3}
     word = {(x - left, y - low): index[c] for (x, y), c in word.items()}
     data.put("ss_pause_tiles", b"".join(encode_tile([word.get((n * 8 + x, y), 0) for y in range(8) for x in range(8)]) for n in range(7)))
+    define("SS_TAILS_ORANGE", f"0x{TAILS_ORANGE:03X}")
     define("SS_STATIC_FIRST", first["static"])
     define("SS_STATIC_RUNS", ", ".join(f"{{ {low}, {count} }}" for low, count in runs))
     define("SS_SLOT_COUNT", slot_count)

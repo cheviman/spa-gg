@@ -31,7 +31,7 @@ uint8_t option_tails = 1;
 #else
 uint8_t option_tails;
 #endif
-static unsigned char tails_held;
+unsigned char tails_held;
 
 #define TIME_OUT 17999                  /* spa's 464Fh: 10 minutes less a step */
 
@@ -125,9 +125,11 @@ int16_t lamp_x, lamp_y;
 static uint16_t lamp_time;              /* lampPostTime, and its digits */
 static uint8_t lamp_digits[4];
 
-void game_lamp_post(int16_t x, int16_t y)      /* ActivateLmpPost */
+uint8_t game_lamp_left;
+void game_lamp_post(int16_t x, int16_t y, uint8_t left)        /* ActivateLmpPost */
 {
 	game_lamp_passed = 1;
+	game_lamp_left = left;
 	lamp_x = x;
 	lamp_y = y;
 	lamp_time = level_time;
@@ -149,7 +151,7 @@ void game_add_rings(int16_t rings)
 		now = 999;
 	ring_count = now;
 	for (hundred = 100; hundred <= ring_count; hundred += 100)
-		if (before < hundred)
+		if (before < hundred && cur_level != 0x0D)      /* (Chaotic Space's give none) */
 			game_add_life();
 	show_rings();
 }
@@ -157,6 +159,30 @@ void game_add_rings(int16_t rings)
 static uint16_t last_x, last_y;     /* take_rings' last cells */
 static uint8_t turn_due;            /* the rings' next frame is still to send */
 
+#define TIME_NEAR 0x3F48                        /* 9:00 */
+static uint8_t time_digits;                     /* the tile of the time's 0: white, or red */
+static void show_time(void)
+{
+	HUD_TILE(HUD_TIME) = time_digits + (time_min > 9 ? 9 : time_min);
+	HUD_TILE(HUD_TIME + 2) = time_digits + time_ten;
+	HUD_TILE(HUD_TIME + 3) = time_digits + time_sec;
+}
+
+/* DoPlrPal_SpDsh, DoPlrPal_Normal: while he charges the spin dash, the last of his colours is another, in the water too */
+extern int16_t water_level;
+static uint8_t dash_shown;
+static void dash_colour(void)
+{
+	static const uint16_t colours[2][2][2] = { { { 0x080, 0x980 }, { 0xFC5, 0xFBB } }, { { 0xF00, 0xF69 }, { 0x7FF, 0x9DE } } };
+	const uint8_t dash = player.body_box == BOX_SPDASH && !act_cleared;
+	if (dash == dash_shown)
+		return;
+	dash_shown = dash;
+	level_own_colour = colours[cur_player_chr != 0][dash][water_level && player.y + 8 <= water_level];
+	level_own_due = 1;
+}
+
+uint8_t game_song_on;
 static void counters_start(void)
 {
 	ring_count = 0;
@@ -170,13 +196,17 @@ static void counters_start(void)
 	last_x = last_y = 0xFFFF;
 	tails_held = SPRITE_NONE;
 	was_invincible = 0;
-	act_song();
+	if (game_song_on)
+		song_back = 0;
+	else
+		act_song();
+	game_song_on = 0;
 	hud_start();
 	show_lives();
 	show_rings();
-	HUD_TILE(HUD_TIME) = HUD_DIGIT(time_min);
-	HUD_TILE(HUD_TIME + 2) = HUD_DIGIT(time_ten);
-	HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(time_sec);
+	time_digits = HUD_DIGIT(0);
+	show_time();
+	dash_shown = 0;
 }
 
 void game_start(void)
@@ -339,7 +369,13 @@ void game_step(void)
 	}
 	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE + (player_timer >> 2 & 3);
 	if (!ring_count && !(player_timer & 15))                    /* ShowHUD_Rings: red in turns while there are none */
-		HUD_TILE(HUD_RINGS) = HUD_TILE(HUD_RINGS + 1) = HUD_TILE(HUD_RINGS + 2) = player_timer & 16 ? HUD_NO_RINGS_TILE : HUD_DIGIT(0);
+		HUD_TILE(HUD_RINGS) = HUD_TILE(HUD_RINGS + 1) = HUD_TILE(HUD_RINGS + 2) = player_timer & 16 ? HUD_RED_DIGIT(0) : HUD_DIGIT(0);
+	if (!(player_timer & 15) && level_time >= TIME_NEAR && !option_no_time_out)       /* HUD_ShowRings: the time too from 9:00 */
+	{
+		time_digits = player_timer & 16 ? HUD_RED_DIGIT(0) : HUD_DIGIT(0);
+		show_time();
+	}
+	dash_colour();
 	if (death_mode || act_cleared || cur_level == 8 && !player.signal || player.signal == 2)     /* the time stops with him (Sky Chase: his plane comes; 2: act 6-2's scene) */
 		return;
 	if (level_time == TIME_OUT)
@@ -359,10 +395,8 @@ void game_step(void)
 			{
 				time_ten = 0;
 				time_min++;
-				HUD_TILE(HUD_TIME) = HUD_DIGIT(time_min > 9 ? 9 : time_min);
 			}
-			HUD_TILE(HUD_TIME + 2) = HUD_DIGIT(time_ten);
 		}
-		HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(time_sec);
+		show_time();
 	}
 }

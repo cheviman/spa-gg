@@ -179,9 +179,12 @@ BOSS_ACT = "neo_south_island_act2"
 BOSS_BANKED = ("boss", "player_objects", "goal", "tally")           # and the third
 OBJECTS_BANKED = ("objects", "anim", "camera")      # the game's second code bank, with their tables (--spa: anim and camera in the first)
 SPECIAL_BANKED = ("special_stage", "special_result")   # the special stage: a bank after the zones'; special_main.c is its own ROM's (build_special.py)
-ENDING_BANKED = ("ending", "pictures", "save")  # the endings and the credits, the title and its screens: a bank after it; ending_main.c is its own ROM's (build_ending.py)
-ZONE_BANKED = tuple(path.stem for path in sorted((HERE / "src").glob("zone_*.c")))       # each zone's objects: a bank each after the third
-GAME_ONLY = ("level", "game", "acts", "sound", "chaotic_sky", *BOSS_BANKED, *SPECIAL_BANKED, *ENDING_BANKED, *ZONE_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
+ENDING_BANKED = ("ending",)                     # the endings and the credits: a bank after it; ending_main.c is its own ROM's (build_ending.py)
+PICTURES_BANKED = ("pictures", "save")          # the title and its screens: the last one
+ZONE_BANKED = tuple(path.stem for path in sorted((HERE / "src").glob("zone_*.c")))       # each zone's objects: a bank each after the third, but
+ZONE_SHARED = {"zone_cosmic_casino_boss": "zone_aquatic_relix_boss", "zone_sky_chase": "zone_neo_south_island",
+               "zone_last_utopia_end": "zone_chaotic_space"}      # these, in another's
+GAME_ONLY = ("level", "game", "acts", "sound", "chaotic_sky", *BOSS_BANKED, *SPECIAL_BANKED, *ENDING_BANKED, *PICTURES_BANKED, *ZONE_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
 SPA_ONLY = ("spa_level", "board", "flash", "hardware", "layer", "screen", "spa_hand", "spa_play", "spa_sprites", "spa_video",
             "tlcs900")
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
@@ -380,21 +383,26 @@ def over_acts(rels):
     return [f"-DSS_RAM=0x{first:04X}", f"-DSS_RAM_SIZE={size}", f"-DSS_RAM_2=0x{second:04X}", f"-DSS_RAM_2_SIZE={size_2}"]
 
 
-def special_data(generated, first_bank):
-    """tools/convert_special.py's files into GENERATED: kept from one build to the next (24 s), by the tool and the first bank (spa's
-    assets do not change; without build/special_cache they are made again). Returns their last bank"""
-    tool = HERE / "tools" / "convert_special.py"
-    key = hashlib.sha256(tool.read_bytes() + (HERE / "tools" / "convert_objects.py").read_bytes()).hexdigest()[:12]
-    kept = HERE / "build" / "special_cache" / f"{key}_{first_bank}"
-    if not (kept / "special_data.h").exists():
+def kept_data(tool, others, command, generated, first_bank):
+    """The files a slow tool makes, into GENERATED: kept from one build to the next, by the tool's text, OTHERS' and the first bank
+    (spa's assets do not change; without build/special_cache they are made again)"""
+    key = hashlib.sha256((HERE / "tools" / tool).read_bytes() + others).hexdigest()[:12]
+    kept = HERE / "build" / "special_cache" / f"{Path(tool).stem}_{key}_{first_bank}"
+    if not kept.exists():
         made = kept.with_name(f"{kept.name}_{os.getpid()}")
-        run(["py", "-3.10", tool, made, "--first-bank", str(first_bank)])
+        made.mkdir(parents=True)
+        run(["py", "-3.10", HERE / "tools" / tool, *command, made, "--first-bank", str(first_bank)])
         try:
             made.rename(kept)
         except OSError:                         # (another build has just made them)
             kept = made
     for path in kept.iterdir():
         shutil.copyfile(path, generated / path.name)
+
+
+def special_data(generated, first_bank):
+    """the special stages', and their last bank"""
+    kept_data("convert_special.py", (HERE / "tools" / "convert_objects.py").read_bytes(), [], generated, first_bank)
     return int(re.search(r"#define SS_LAST_BANK (\d+)", (generated / "special_data.h").read_text()).group(1))
 
 
@@ -502,25 +510,11 @@ def main():
         dumps = [Path(args.play) if args.play and act == args.act else first_dump(act) for act in acts]
         if "chaotic_space" in acts:             # (made by a tool of its own, at once: spa has no level there)
             run([sys.executable, HERE / "tools" / "convert_chaotic_space.py"])
-        run([sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
-             "--dumps", *dumps, "--out", generated, "--first-bank", "2", "--room-after", BOSS_ACT])
-        tiles_banks = json.loads((generated / "tiles_banks.json").read_text())
-        coll_last = max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.bin"))
-        boss_banks = {BOSS_ACT: tiles_banks["room"]}
-        if not boss_banks[BOSS_ACT]:            # (a ROM without the act)
-            coll_last += 1
-            boss_banks[BOSS_ACT] = coll_last
-        palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
-        run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
-             palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(boss_banks[BOSS_ACT])])
-        if "last_utopia" in acts:
-            coll_last += 1
-            boss_banks["last_utopia"] = coll_last
-            run([sys.executable, HERE / "tools" / "convert_boss_last_utopia.py", HERE / "build" / "levels" / "last_utopia",
-                 "--out", generated, "--bank", str(coll_last)])
-        for act, bank in boss_banks.items():    # level_queue_tile's number has 7 bits for the bank, from the act's first one of tiles
-            if act in tiles_banks and not 0 <= bank - tiles_banks[act] < 128:
-                sys.exit(f"{act}: its boss's tiles are in bank {bank}, too far from the act's ({tiles_banks[act]})")
+        packing = [sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
+                   "--dumps", *dumps, "--out", generated, "--first-bank", "2", "--room-after", BOSS_ACT]
+        text_bank = int(subprocess.run([str(part) for part in [*packing, "--layout"]], capture_output=True, text=True, check=True).stdout.split()[-1])
+        last_boss_bank = text_bank + 2 * ("last_utopia" in acts) + (BOSS_ACT not in acts)
+        coll_last = last_boss_bank
     else:
         run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
         last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
@@ -553,7 +547,36 @@ def main():
         player_last = int(re.search(r"#define SOUND_LAST_BANK (\d+)", (generated / "sound_data.h").read_text()).group(1))
         player_last = special_data(generated, player_last + 1)
         run([sys.executable, HERE / "tools" / "grab_ending.py"])
-        run(["py", "-3.10", HERE / "tools" / "convert_ending.py", "--out", generated, "--first-bank", str(player_last + 1)])     # (3 s)
+        pack = re.search(r"\ndef pack\(.*?\n\n\n", (HERE / "tools" / "convert.py").read_text(encoding="utf-8"), re.S)[0].encode()
+        kept_data("convert_ending.py", b"".join((HERE / "tools" / name).read_bytes() for name in ("grab_ending.py", "k2ge.py", "gg_format.py", "convert_closing.py")) + pack,
+                  ["--out"], generated, player_last + 1)
+        if "last_utopia" in acts:               # (its boss's banks take frames at their end too)
+            run([sys.executable, HERE / "tools" / "convert_boss_last_utopia.py", HERE / "build" / "levels" / "last_utopia",
+                 "--out", generated, "--bank", str(text_bank + 1)])
+        # the acts, with the objects' frames where the other banks have room at their end, then in banks of their own
+        include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated]
+        ends = {int(path.stem.rsplit("_bank", 1)[1]): path for path in [*generated.glob("*_bank*.c"), *generated.glob("*_bank*.bin")]}
+        named = {bank: path for bank, path in ends.items() if path.suffix == ".c"}
+        run_all([[sdcc / "sdcc", "-c", "-mz80", "--std-sdcc11", "--constseg", f"BANK{bank}", *include, "-o", build / f"end{bank}.rel", path]
+                 for bank, path in named.items()])
+        held = {bank: int(re.search(rf"^A _BANK{bank} size ([0-9A-F]+)", (build / f"end{bank}.rel").read_text(), re.M)[1], 16) if bank in named
+                else path.stat().st_size for bank, path in ends.items()}
+        run([*packing, "--text-bank", str(text_bank), "--frames-first", str(max(ends) + 1), "--holes", json.dumps(held)])
+        for bank, (at, data) in json.loads((generated / "fills.json").read_text()).items():
+            if int(bank) not in named:          # (the others': once the ROM is linked)
+                ends[int(bank)].write_bytes(ends[int(bank)].read_bytes() + bytes.fromhex(data))
+        tiles_banks = json.loads((generated / "tiles_banks.json").read_text())
+        boss_banks = {BOSS_ACT: tiles_banks["room"] or last_boss_bank}       # (a ROM without the act: any)
+        palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
+        run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
+             palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(boss_banks[BOSS_ACT])])
+        if "last_utopia" in acts:
+            boss_banks["last_utopia"] = text_bank + 2
+            run([sys.executable, HERE / "tools" / "convert_last_utopia_end.py", HERE / "build" / "levels" / "last_utopia",
+                 "--out", generated])
+        for act, bank in boss_banks.items():    # level_queue_tile's number has 7 bits for the bank, from the act's first one of tiles
+            if act in tiles_banks and not 0 <= bank - tiles_banks[act] < 128:
+                sys.exit(f"{act}: its boss's tiles are in bank {bank}, too far from the act's ({tiles_banks[act]})")
     start_x, start_y = (int(value) for value in args.start.split(","))
     include = ["-I", kit / "SMSlib" / "src", "-I", HERE / "src", "-I", generated,
                f"-DSTART_X={start_x}", f"-DSTART_Y={start_y}"]
@@ -606,23 +629,26 @@ def main():
     zones = [module for module in ZONE_BANKED if not args.zone or f"{module}_".startswith(f"zone_{args.zone}_")]     # (a zone can have two files)
     if args.zone:
         include.append(f"-DONLY_ZONE=zone_{args.zone}")
-    special_bank = hand_bank + len(zones) + 1
+    owners = [module for module in zones if ZONE_SHARED.get(module) not in zones]
+    zone_bank = {module: hand_bank + 1 + owners.index(module if module in owners else ZONE_SHARED[module]) for module in zones}
+    special_bank = hand_bank + len(owners) + 1
     ending_bank = special_bank + 1
-    sprites_bank = ending_bank if game else hand_bank + 1
+    sprites_bank = ending_bank + 1 if game else hand_bank + 1       # (the game's: the pictures')
     if sprites_bank > LAST_CODE_BANK:
-        sys.exit(f"the code needs banks {first_code} to {sprites_bank}: past {LAST_CODE_BANK}")
+        sys.exit(f"the code needs banks {port_bank} to {sprites_bank}: past {LAST_CODE_BANK}")
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
-                     and not path.stem.startswith(("zone_", "special_", "ending")) and path.stem not in SCREEN_BANKED + OBJECTS_BANKED + BOSS_BANKED + ENDING_BANKED + ZONE_BANKED
+                     and not path.stem.startswith(("zone_", "special_", "ending")) and path.stem not in SCREEN_BANKED + OBJECTS_BANKED + BOSS_BANKED + ENDING_BANKED + PICTURES_BANKED + ZONE_BANKED
                      and path.stem not in HAND_BANKED + SPRITES_BANKED
                      and path.stem not in LEFT_OUT_SOURCES + (SPA_ONLY if game else GAME_ONLY))
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED if not game or module not in OBJECTS_BANKED]
     screen_banked = [HERE / "src" / f"{module}.c" for module in OBJECTS_BANKED] if game else [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
     hand_banked = [(hand_bank, HERE / "src" / f"{module}.c") for module in BOSS_BANKED] + [
-                   (hand_bank + n, HERE / "src" / f"{module}.c") for n, module in enumerate(zones, 1)] + [
+                   (zone_bank[module], HERE / "src" / f"{module}.c") for module in zones] + [
                    (special_bank, HERE / "src" / f"{module}.c") for module in SPECIAL_BANKED] + [
-                   (ending_bank, HERE / "src" / f"{module}.c") for module in ENDING_BANKED] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
+                   (ending_bank, HERE / "src" / f"{module}.c") for module in ENDING_BANKED] + [
+                   (sprites_bank, HERE / "src" / f"{module}.c") for module in PICTURES_BANKED] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
                    ((hand_bank, HAND_BANKED), (sprites_bank, SPRITES_BANKED)) for module in modules]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
     if not game:
@@ -656,7 +682,7 @@ def main():
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}"
-           for number in ((screen_bank, *range(hand_bank, ending_bank + 1)) if game else (screen_bank, hand_bank, sprites_bank))],
+           for number in ((screen_bank, *range(hand_bank, sprites_bank + 1)) if game else (screen_bank, hand_bank, sprites_bank))],
          kit / "crt0" / "crt0_sms.rel", *rels])
     fixed_code_fits(build / "spa-gg.map")
     ram_fits(build / "spa-gg.map", *([GAME_PAGES] if game else []))
@@ -669,6 +695,13 @@ def main():
         if number > LAST_CODE_BANK or len(held) > 0x4000 or len(set(image[number * 0x4000:number * 0x4000 + 0x4000])) > 1:
             sys.exit(f"{path.name}: the bank is not free")
         image[number * 0x4000:number * 0x4000 + len(held)] = held
+    if game:                                    # and the objects' frames at the end of the ones C names
+        for number, (at, frames) in json.loads((generated / "fills.json").read_text()).items():
+            at, frames = int(number) * 0x4000 + at, bytes.fromhex(frames)
+            if number not in map(str, data):
+                if len(set(image[at:at + len(frames)])) > 1:
+                    sys.exit(f"bank {number} has something where the objects' frames go")
+                image[at:at + len(frames)] = frames
     rom.write_bytes(image)
     print(f"build/{rom.name}: {rom.stat().st_size:,} bytes, the last bank {max(n for n in range(255) if len(set(image[n * 0x4000:n * 0x4000 + 0x4000])) > 1)}")
 

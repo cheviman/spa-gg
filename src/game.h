@@ -27,10 +27,13 @@ extern uint8_t option_no_time_out;  /* TIME OUT off: 10 minutes do not kill him 
 extern uint8_t option_lives;        /* PLAYER: 1, 3 or 5 */
 extern uint8_t option_tails;        /* PLAY AS: 1 Tails (the port's: in spa he is only the duel's second player) */
 
+extern unsigned char tails_held;
 void tails_draw(void);              /* his tails, under him: after sprites_prepare */
 
 extern uint8_t game_lamp_passed;    /* a lamppost was touched in this act: act_again starts from it */
 extern int16_t lamp_x, lamp_y;
-void game_lamp_post(int16_t x, int16_t y);
+extern uint8_t game_lamp_left;      /* it starts him again facing left */
+void game_lamp_post(int16_t x, int16_t y, uint8_t left);
+extern uint8_t game_song_on;        /* the card has started the act's song */
 
 #endif

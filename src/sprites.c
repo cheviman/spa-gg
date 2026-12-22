@@ -260,6 +260,16 @@ static unsigned char send_held[SENDS];
 static volatile unsigned char send_head, send_end;
 static unsigned char send_done;                 /* the tiles of the first one already sent */
 
+void hud_shown(void)
+{
+	unsigned char i;
+	for (i = 0; i < HUD_SPRITES; i++)
+	{
+		hud_xn[i * 2] = 48 + hud_places[i * 2];
+		hud_y[i] = 24 - 4 - 1 + hud_places[i * 2 + 1];
+	}
+}
+
 void hud_start(void)
 {
 	unsigned char i;
@@ -271,11 +281,7 @@ void hud_start(void)
 	HUD_TILE(HUD_TIME + 1) = HUD_COLON_TILE;
 	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE;
 	HUD_TILE(HUD_LIVES) = HUD_LIFE_TILE;
-	for (i = 0; i < HUD_SPRITES; i++)
-	{
-		hud_xn[i * 2] = 48 + hud_places[i * 2];
-		hud_y[i] = 24 - 4 - 1 + hud_places[i * 2 + 1];
-	}
+	hud_shown();
 	for (i = 0; i < UNITS; i++)
 		unit_held[i] = FREE;
 	for (i = 0; i < HELD; i++)
@@ -949,27 +955,6 @@ void sprites_flush(void)
 		turning = 0;
 #endif
 }
-
-#ifndef SPA
-#define PAUSE_X (48 + 60)
-#define PAUSE_Y (24 + 48 - 1)
-void sprites_pause(void)
-{
-	unsigned char i, *const y = flush_sat->y, *const xn = flush_sat->xn;
-	if (flush_count > SPRITES - 5)
-		flush_count = SPRITES - 5;
-	memmove(y + HUD_SPRITES + 5, y + HUD_SPRITES, flush_count - HUD_SPRITES);
-	memmove(xn + (HUD_SPRITES + 5) * 2, xn + HUD_SPRITES * 2, (flush_count - HUD_SPRITES) * 2);
-	for (i = 0; i < 5; i++)
-	{
-		y[HUD_SPRITES + i] = PAUSE_Y;
-		xn[(HUD_SPRITES + i) * 2] = PAUSE_X + i * 8;
-		xn[(HUD_SPRITES + i) * 2 + 1] = HUD_PAUSE_TILE + i;
-	}
-	flush_count += 5;
-	y[flush_count] = SAT_END;
-}
-#endif
 
 /* In the middle VBLANK (the frame interrupt, before the level's tiles): the asked frame's tiles to the buffer the
    SAT does not show, unless the SAT has yet to turn from it. The step's mapped bank is kept. */

@@ -40,7 +40,8 @@ typedef struct
 	uint8_t x_frac, y_frac;
 	int16_t speed_x, speed_y;
 } Part;
-static Part parts[PARTS];
+Part goal_parts[PARTS];             /* (Last Utopia, which has no goal, makes tiles in them: level.h's LEVEL_MADE) */
+#define parts goal_parts
 
 static uint8_t random_byte(void)
 {

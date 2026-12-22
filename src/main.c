@@ -108,7 +108,6 @@ volatile unsigned char step_ready;              /* a step has ended and is not o
 volatile unsigned char flushed;                 /* vblanks at the last flush */
 #if defined(PLAY) && !defined(SPA)
 __sfr __at 0x00 start_port;                     /* bit 7: 0 while START is down */
-static volatile unsigned char pause_due;        /* the pause's sprites are to be sent */
 static unsigned char start_held;
 static volatile unsigned char display_due;      /* the steps left until the screen is on: an act's first ones are not whole yet */
 #define DISPLAY_STEPS 3
@@ -162,11 +161,6 @@ static void count_vblank(void)
 		step_ready = 0;
 	}
 #ifdef PLAY
-	else if (pause_due)
-	{
-		sprites_flush();
-		pause_due = 0;
-	}
 #endif
 	else
 #else
@@ -285,17 +279,19 @@ static unsigned char start_pressed(void)
 	return start_held && !before;
 }
 
-/* CheckPauseBtn: the game stops with the word PAUSE until START again; the song goes on, as in spa */
+/* CheckPauseBtn: the game stops with the word PAUSE until START again. The song stops with it (in spa it goes on: asked for) */
 static void pause(void)
 {
 	OBJECT_SOUND(0x88);
 	while (step_ready)
 		__asm__("halt");
-	sprites_pause();
-	pause_due = 1;
+	pictures_pause(1);
+	sound_hold(1);
 	do
 		__asm__("halt");
 	while (!start_pressed());
+	pictures_pause(0);
+	sound_hold(0);
 }
 
 #define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
@@ -308,7 +304,7 @@ static void special(void)
 	const unsigned char who = cur_player_chr, stage = act_number >> 1;
 	unsigned char flags;
 	picture_shown = 1;
-	flags = special_stage(stage);
+	flags = special_stage(who ? stage | SPECIAL_TAILS : stage);
 	if (flags & SPECIAL_CLEARED)
 		save_emeralds |= 1 << stage;
 	game_special(flags & SPECIAL_CONTINUE);
@@ -340,8 +336,9 @@ static unsigned char opening(void)
 		sound_stop();
 		demo_quit = 1;
 	}
-	pictures_card(act);
 	cur_player_chr = demo ? 0 : option_tails << 2;
+	act_load(act);
+	pictures_card(act);
 	return act;
 }
 #endif
@@ -355,13 +352,12 @@ unsigned char test_act;                         /* the checks poke it: the act t
 #endif
 static void act_again(void)
 {
-	unsigned char next = act_number, over = 0, card = 0, more = 0;
+	unsigned char next = act_number, over = 0, more = 0;
 	const unsigned char cleared = act_cleared;
 	if (act_cleared)
 	{
-		card = 1;
 		next++;
-		if (next == acts_count || cur_level == 0x0C && (save_emeralds & 0x3F) != 0x3F)       /* (Chaotic Space is for the six) */
+		if (next == acts_count || tally_then == TALLY_OVER)     /* (Last Utopia's bad end) */
 		{
 			next = 0;
 			over = 1;
@@ -369,7 +365,7 @@ static void act_again(void)
 	}
 	else if (life_count <= 1)
 		over = 1;
-	tally_phase = 0;
+	tally_phase = tally_then = 0;
 	step_ready = 0;                             /* (the step before: not shown any more) */
 	sound_stop();
 	if (cleared && special_due)
@@ -405,8 +401,11 @@ static void act_again(void)
 	}
 	if (over)
 		next = opening();
-	else if (card | more)
+	else
+	{
+		act_load(next);
 		pictures_card(next);
+	}
 #endif
 	__asm
 		di
@@ -434,6 +433,11 @@ static void act_again(void)
 		player.y += dy;
 		cam.pos_x += dx;
 		cam.pos_y += dy;
+		if (game_lamp_left)
+		{
+			player.spr_flags |= 0x80;
+			cam.pos_x = player.x - 0x70;
+		}
 		if (cam.pos_x > player.x)               /* (Gigantic Angel's act 2 begins with him out of the picture, to its left) */
 			cam.pos_x = player.x - 0x50;
 		if (cam.pos_x < cam.min_x)
@@ -581,6 +585,8 @@ void main(void)
 			level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
 		game_step();
 		game_sounds();
+		if (act_fade && !display_due)
+			pictures_fade();
 		sprites_prepare();
 		tails_draw();
 		objects_step();

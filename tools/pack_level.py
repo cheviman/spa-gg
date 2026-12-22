@@ -69,7 +69,7 @@ def packed(folder):
     slot_first = [sum(slots[2 * t] < s for t in range(count)) for s in range(max(slots[::2]) + 1)]
     if max(slots[1::2]) > 15:
         sys.exit(f"{folder.name}: {max(slots[1::2]) + 1} tiles in one slot, past the cells' 16")
-    data = b"".join(tiles[t * 32:t * 32 + 32] for t in order) + symbols(info["act"], read("palette.bin"))     # (the slot machines')
+    data = b"".join(tiles[t * 32:t * 32 + 32] for t in order) + symbols(info["act"], read("palette.bin"), info.get("cycled", 0))     # (the slot machines')
     tiles_bank = place([data[i:i + BANK] for i in range(0, len(data), BANK)])
 
     def cells(entries):
@@ -122,5 +122,6 @@ def packed(folder):
         "ring_columns": [sum(one[0] < column for one in listed) for column in range(width + 1)],
         "ring_places": [one[1] for one in listed],
         "wall_bits": [sum(one[3] << k for k, one in enumerate(listed[i:i + 8])) for i in range(0, len(listed), 8)],
-        "slot_first": slot_first, "palette": read("palette.bin")[:32], "ring_tiles": slots[2 * first:2 * count],
+        "slot_first": slot_first, "palette": read("palette.bin")[:32], "cycles": read("cycles.bin") if (folder / "cycles.bin").exists() else bytes(2), "ring_tiles": bytes(b for slot, variant in zip(slots[2 * first:2 * count:2], slots[2 * first + 1:2 * count:2])
+                            for b in (slot, (variant & 7) << 5 | variant >> 3)),        # (the variant as variant_in has it)
         "ring_under": b"".join(cells(one[2]) for one in listed)}, banks

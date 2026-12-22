@@ -281,7 +281,7 @@ static void spike(Object *o)
 #define FLY_HEIGHT (0x6E + 4)                   /* over the trigger's height, BaseY */
 #define SONG 0x2A
 
-enum { TOUCH, WALK, SIGN, SETUP, APPEAR, FLY_IN, WAIT_LAUGH, START, FIGHT, FALL, BEATEN, STILL, FLEE, AFTER, LEAVE, OVER };    /* the trigger's state */
+enum { TOUCH, WALK, SIGN, SETUP, APPEAR, FLY_IN, WAIT_LAUGH, START, FIGHT, FALL, BEATEN, STILL, FLEE, AFTER, LEAVE, LANDS, RUNS, OVER };    /* the trigger's state */
 enum { FACE_STILL, FACE_LAUGH, FACE_LAUGH_2, FACE_HURT, FACE_BEATEN, FACE_LOOK };
 enum { LOWER, HANG, UP, DOWN, LET, DROP, BOMB_FALL };   /* a bomb's: until BOMB_FALL it goes with the machine */
 
@@ -805,11 +805,26 @@ booms:
 		o->state = LEAVE;
 		break;
 	case LEAVE:
-		if (player.x >= LEAVE_X && !death_mode)
-			o->state = OVER;
+		if (player.x < LEAVE_X || death_mode)
+			break;
+		act_cleared = 1;
+		player.flags &= ~0x60;
+		o->state = LANDS;
+		/* fallthrough */
+	case LANDS:
+		if (player.flags & 2)
+			break;
+		player_hold(0);                         /* Plr_ScnRunInit */
+		boss_run_right();
+		o->timer = 0x3C;
+		o->state = RUNS;
 		break;
-	case OVER:
-		boss_act_over();
+	case RUNS:
+		boss_runs_right();
+		if (--o->timer)
+			break;
+		act_cleared = 2;
+		o->state = OVER;
 		break;
 	}
 }
@@ -863,6 +878,64 @@ void gigantic_angel_boss(void) __banked
 	boss_rings();
 }
 
+/* ---- the bridge act 2 starts on, which Eggman breaks ---- */
+
+#define BRIDGE_X 0x180                          /* Obj7A's left edge: 13 pieces of 8 pixels */
+#define BRIDGE_Y 0x4B8
+#define BRIDGE_PIECES 13
+#define BRIDGE_ROW 960                          /* its first line, y down (tools/convert.py's BRIDGE_TOP) */
+
+/* Obj7A and its 12 pieces, side by side: while the bridge stands it is the act's cells. Broken, each piece starts to fall at a step of its
+   own (timer), with a pull of its own (home), and blinks from its 15th; the two of a 16x16 cell are sprites once the first of them starts (a) */
+static void bridge_breaks(void)
+{
+	Object *o, *beside = 0;
+	uint8_t n;
+	for (n = 0; n < BRIDGE_PIECES; n++)
+	{
+		o = make(GA_PIECE, BRIDGE_X + 8 + n * 8, BRIDGE_Y);
+		if (!o)
+			break;
+		o->timer = o->a = n ? object_random() % 10 + 1 : 7;
+		o->home = (object_random() & 0x1F) + 0x80;
+		if (n & 1)
+		{
+			if (o->a < beside->a)
+				beside->a = o->a;
+			o->a = beside->a;
+		}
+		beside = o;
+	}
+}
+
+static void bridge_piece(Object *o)
+{
+	if (o->a)
+	{
+		if (--o->a)
+		{
+			o->timer--;
+			return;
+		}
+		level_take_wall(o->x - 8, BRIDGE_ROW);
+	}
+	if (o->timer)
+		o->timer--;
+	else
+	{
+		o->speed_y -= o->home;
+		move_y(o);
+		if (++o->b == 30)
+		{
+			remove(o);
+			return;
+		}
+		if (o->b > 15 && !(o->b & 1))
+			return;
+	}
+	show(o, FRAME_GABridge);
+}
+
 void gigantic_angel_badnik_start(Object *o) __banked
 {
 	switch (o->type)
@@ -898,6 +971,7 @@ void gigantic_angel_badnik(Object *o) __banked
 	case GA_BLAST: boss_blast(o); break;
 	case GA_BURST: boss_burst(o); break;
 	case GA_SHOT: boss_shot(o); break;
+	case GA_PIECE: bridge_piece(o); break;
 	case BOSS_BOOM: boss_boom_shared(o); break;
 	}
 }
@@ -906,41 +980,11 @@ void gigantic_angel_badnik(Object *o) __banked
 
 #define ST_SCENE 0x3997D7UL                     /* Plr_GA2Wait: the act's record of the player starts in it */
 #define ST_LEAVE_GROUND 0x39AAC6UL
-#define BRIDGE_X 0x180                          /* Obj7A's left edge: 13 pieces of 8 pixels */
-#define BRIDGE_Y 0x4B8
 
 static void scene_goes_to(uint8_t scene)
 {
 	zone.scene = scene;
 	zone.scene_step = 0;
-}
-
-/* Obj7A and its 12 pieces: the bridge, of 8 pieces with 5 pixels between them (the 8 sprites of a line); broken, each starts to fall
-   at a step of its own and blinks from its 15th */
-static void bridge(void)
-{
-	static const uint8_t starts[8] = { 9, 13, 7, 16, 11, 8, 15, 10 };       /* (random in spa) */
-	const int16_t y = cam.pos_y + 0x97 + 3 - BRIDGE_Y;      /* (3 lower: under his feet's lines) */
-	int16_t x = BRIDGE_X + 8 + 7 * 13 - cam.pos_x;      /* from the right: the last ones are under the HUD's lives. (The frame's point is its right edge) */
-	uint8_t n, falls;
-
-	if (zone.bridge)
-	{
-		if (zone.bridge == 1 || zone.bridge == 9 || zone.bridge == 16)
-			OBJECT_SOUND(0x8F);
-		if (++zone.bridge > 46)
-		{
-			zone.scene = SCENE_OVER;
-			return;
-		}
-	}
-	for (n = 0; n < 8; n++, x -= 13)
-	{
-		falls = zone.bridge > starts[n] ? zone.bridge - starts[n] : 0;
-		if (falls > 30 || falls > 15 && falls & 1 || (uint16_t)(x + 16) >= 192)
-			continue;
-		sprites_draw(FRAME_GABridge * 4, x, y + (falls ? (uint16_t)(falls * (falls + 1) * 9) >> 5 : 0), &zone.held_piece);
-	}
 }
 
 /* GA2_Cutscene: Eggman over the bridge's end, with his lever */
@@ -971,9 +1015,12 @@ void gigantic_angel_scene(void) __banked
 			player.signal = 1;
 			player.state = ST_IDLE;
 			zone.scene = SCENE_OVER;
+			for (n = 0; n < BRIDGE_PIECES + 1 << 3; n += 16)        /* (the bridge is gone) */
+				level_take_wall(BRIDGE_X + n, BRIDGE_ROW);
 			return;
 		}
 		player.state = ST_HELD;
+		hud_gone();
 		scene_goes_to(SCENE_WAIT);
 	}
 	if (zone.scene < SCENE_FALL)
@@ -1025,13 +1072,17 @@ void gigantic_angel_scene(void) __banked
 			scene_goes_to(SCENE_LAUGH);
 		break;
 	case SCENE_LAUGH:
+		sprites_keep(FRAME_GABridge * 4);       /* (a piece is seen from its first step) */
 		zone.eggman = step < 20 || step >= 68 ? 0 : (uint8_t)(step - 20) & 4 ? 2 : 1;
 		if (step >= 98)
 			zone.eggman = 3;
 		if (step == 98)
 			OBJECT_SOUND(0x96);
 		else if (step == 113)
+		{
+			bridge_breaks();
 			zone.bridge = 1;
+		}
 		else if (step == 131)
 		{
 			player.speed_x = player.speed_y = 0;
@@ -1039,10 +1090,17 @@ void gigantic_angel_scene(void) __banked
 			plr_screen_y1 = 0x4C;
 			set_ani_script(ANI_THROWN);
 			player.state = ST_LEAVE_GROUND;
+			hud_shown();
 			scene_goes_to(SCENE_FALL);
 		}
 		break;
 	}
 	eggman();
-	bridge();
+	if (zone.bridge)
+	{
+		if (zone.bridge == 1 || zone.bridge == 9 || zone.bridge == 16)
+			OBJECT_SOUND(0x8F);
+		if (++zone.bridge > 46)
+			zone.scene = SCENE_OVER;
+	}
 }

@@ -13,7 +13,9 @@ unsigned char pictures_demo(void) __banked;              /* the demo's pad in a 
 unsigned char pictures_continue(unsigned char left) __banked;     /* CONTINUE ?, with so many left: 1 when one is taken */
 unsigned char pictures_select(void) __banked;            /* with 2 held as the title ends: LEFT and RIGHT go through the acts' cards,
                                                            1 takes one; the act's number, 0 without it. Or what LEVEL SELECT
-                                                           (in the options) picked: an act, or PICKED_SPECIAL and a stage */
+                                                           (in the options) or CONTINUE picked: an act, or PICKED_SPECIAL and a stage */
+void pictures_fade(void) __banked;               /* a step of act_fade: the act's colours in from white */
+void pictures_pause(unsigned char on) __banked;  /* the pause's band across the act's screen, or what was there */
 void pictures_card(unsigned char act) __banked;          /* the act's name; the screen is left off for the act */
 
 #endif

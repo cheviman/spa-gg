@@ -164,7 +164,7 @@ uint8_t boss_touch(int16_t at_x, int16_t at_y) __banked
 static void limits(void)
 {
 	cam.min_x = cam.pos_x + 4 < left_limit ? cam.pos_x + 4 : left_limit;
-	cam.max_x = cam.pos_x > right_limit ? cam.pos_x : right_limit;
+	cam.max_x = cam.pos_x - 4 > right_limit ? cam.pos_x - 4 : right_limit;
 }
 
 /* A row of the body over the act's cells at `to` (~80 cycles a cell; in C the body took ~50,000 a step), run_cells of
@@ -397,7 +397,7 @@ static void hammer(void)
 		held_hammer = SPRITE_NONE;
 		return;
 	}
-	n = flight[hammer_step++ >> 2 & 7];
+	n = flight[hammer_step++ & 7];
 	draw(FRAME_BossHammer_0 + (n & 3), (n & 0xC0) ^ flip, hammer_x, hammer_y, &held_hammer);
 }
 
@@ -468,6 +468,7 @@ static void explosion(void)                     /* BossExplodeLd */
 
 static void beaten(void)
 {
+	sound_song = SOUND_NO_SONG;
 	OBJECT_SOUND(0x8A);
 	face = FACE_BEATEN;
 	bob = lift = 0;

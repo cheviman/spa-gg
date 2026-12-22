@@ -15,17 +15,18 @@
 #define HUD_COLON_TILE (HUD_FIRST_TILE + 10)
 #define HUD_RING_TILE (HUD_FIRST_TILE + 11)
 #define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
-#define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E */
-#define HUD_NO_RINGS_TILE (HUD_FIRST_TILE + 21)  /* the red 0 */
+#define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E on the band's grey */
+#define HUD_RED_DIGIT(n) (HUD_FIRST_TILE + 21 + (n))
+#define HUD_BAND_TILE (HUD_FIRST_TILE + 31)      /* the pause's band (the last one before the name table) */
 extern unsigned char hud_xn[];
 extern unsigned char sat_count;     /* the step's sprites so far: 64, the SAT is full */
 extern unsigned char *place_xn, *place_ys;      /* where the next one goes in its SAT, for who puts its own (zone_chaotic_space.c's stars) */
 #define HUD_TILE(n) hud_xn[(n) * 2 + 1]
 
-void sprites_pause(void);           /* the word PAUSE over the step shown: the next sprites_flush has it */
 void hud_start(void);               /* its tiles to VRAM (the display off) and its places */
 void hud_low(unsigned char on);      /* 1: the rings by the lives and no time, for a boss as wide as the 8 sprites of a line; 0: as always */
-void hud_gone(void);                /* none of it, until the next hud_start */
+void hud_gone(void);                /* none of it, until the next hud_start or hud_shown */
+void hud_shown(void);               /* its places */
 
 /* An object's frame (convert_objects.py's FRAME_ * 4 + flip / 40h) drawn from the Pocket's screen point (x, y), y down:
    *held is the object's own, the place its last frame has in VRAM (SPRITE_NONE at first). Until a new frame's tiles

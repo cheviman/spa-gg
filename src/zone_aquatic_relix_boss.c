@@ -1,6 +1,6 @@
 /* spa-gg: Aquatic Relix's act 2's boss, Knuckles, ported from spa's boss_knuckles.c (the names in the comments are spa's): in a bank of
    its own, called by zone_aquatic_relix.c's step for the BOSS object and for its emerald. All of it is sprites. After his fall comes the
-   tally; the scene in the ruin (Eggman takes the emerald, the plane) is not in the port. */
+   tally; the scene in the ruin (Eggman takes the emerald, the plane) is src/ending.c's. */
 #include "object_code.h"
 #include "anim.h"
 #include "boss_data.h"
@@ -314,7 +314,6 @@ void knuckles(Object *o) __banked
 		keep->hits = 0;
 		act_cleared = 1;                        /* DoActClear: the time stops, nothing hurts the player any more */
 		player.flags &= ~0x60;
-		game_score(4, 1);
 		to_middle(o, 0x200);
 		animate(o, ANI_K_KO);
 		o->a = o->timer = 0;
@@ -458,12 +457,14 @@ void knuckles(Object *o) __banked
 		o->state = KO_LAND;
 		break;
 	case KO_LAND:
-		if (!with_emerald(o, 1))
-			o->state = KO_STILL;
+		if (with_emerald(o, 1))
+			break;
+		game_score(4, 1);
+		act_cleared = 2;
+		o->state = KO_STILL;
 		break;
 	case KO_STILL:
 		with_emerald(o, 0);
-		boss_act_over();
 		if (level_text_colours_on && !o->timer)         /* the tally's colours, once: the emerald's too */
 		{
 			level_text_colours[16 + BOSS_SKIN] = VIOLET;

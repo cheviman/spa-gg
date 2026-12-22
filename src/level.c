@@ -21,6 +21,8 @@
 #include "boss_data.h"
 #include "level.h"
 #include "level_data.h"
+#include "sound.h"
+#include "tally.h"
 #include <string.h>
 
 #define NONE 0xFF                               /* variant_in's: the slot holds no tile yet */
@@ -32,12 +34,14 @@
 #define WINDOW_W 25                             /* 21 + 2 * MARGIN, at most the name table's 32 */
 #define WINDOW_H 23                             /* 19 + 2 * MARGIN, at most its 28 */
 #define TILE_CAP 4                              /* the tiles the step's flush sends at most (~1,000 cycles each) */
+#define WAIT_TILE_CAP 14                        /* with level_tiles_wait: until the VBLANK's end */
 #define ISR_TILE_CAP 12                         /* the tiles the VBLANK in the middle of the step sends */
 #define ISR_TILES 25                            /* and the sprites' tiles (sprites.c) that VBLANK sends, with them */
 extern unsigned char isr_tiles;
 #define CELL_CAP 64                             /* the name table entries the step's flush sends (~150 cycles each) */
 #define PATCH_CELL_CAP 24                       /* and with a patch */
 #define WIDE_PATCH_CELL_CAP 6
+#define RAMP_CELL_CAP 50                        /* (with zone_neo_south_island.c's, 45 cells) */
 #define LAST_UTOPIA 7                           /* act.zone: its boss's colours are in line 0 (tools/frames/last_utopia.py) */
 #define ISR_CELL_TILES 14                       /* and entries, when those tiles are fewer than these: 4 for each one less */
 #define ISR_TILE_CELLS 4
@@ -63,8 +67,10 @@ unsigned int rows_past;                         /* 10000h less where a bank's ro
 unsigned char ring_tiles_count;
 unsigned char flush_cap;                        /* the tiles level_flush_tiles sends at most */
 #define VBLANK_LINES 0x3A                       /* the V counter goes C0-DA and D5-FF in VBLANK: a tile starts before FA */
+unsigned char level_tiles_wait;                 /* 1: they go in the step's own VBLANK only, with the patch they are for (the ship's) */
+static unsigned char *tiles_due;                /* the queue's end when the step to show ended */
 unsigned char flush_lines = VBLANK_LINES;       /* and until when: VBLANK_LINES, or 0 for any time (the screen off) */
-static unsigned char scroll_x, scroll_y;        /* the scroll registers for the camera, set in the step */
+unsigned char scroll_x, scroll_y;        /* the scroll registers for the camera, set in the step */
 static unsigned char flush_x, flush_y;          /* and the ones the next flush sets (level_commit) */
 static unsigned int flush_camera_x, flush_camera_y;
 unsigned char queue_cells[QUEUE_CELLS * 4];      /* the name table's queue: place, entry (2 bytes each) */
@@ -487,6 +493,10 @@ void level_flush_tiles(void) __naked
 		ld	a, h
 		or	a, #0x40
 		out	(0xBF), a
+#ifdef PLAY
+		bit	7, d
+		jr	NZ, 01606$
+#endif
 		; the data at 0x8000 + (tile % 512) * 32
 		ld	a, d
 		and	a, #1
@@ -500,6 +510,7 @@ void level_flush_tiles(void) __naked
 		ld	a, h
 		or	a, #0x80
 		ld	h, a
+	01607$:
 		ld	c, #0xBE
 		.rept	32
 		outi
@@ -511,6 +522,19 @@ void level_flush_tiles(void) __naked
 	01605$:
 		ld	(_tile_queue_head), hl
 		ret
+#ifdef PLAY
+	01606$:                         ; (LEVEL_MADE: in goal_parts)
+		ld	l, e
+		ld	h, #0
+		add	hl, hl
+		add	hl, hl
+		add	hl, hl
+		add	hl, hl
+		add	hl, hl
+		ld	de, #_goal_parts
+		add	hl, de
+		jr	01607$
+#endif
 	__endasm;
 }
 
@@ -728,6 +752,65 @@ static void send_rows(const unsigned int *cells) __naked
 		ret
 	__endasm;
 }
+
+#if defined(PLAY) && !defined(SPA)
+/* The level's colours that go round (spa's DoLvlPalAni): line 0's first entries. CYCLES_AT: how many cycles, their entries, then each
+   one's steps and entries, and for each step its frames and colours */
+#define CYCLES 3
+#define CYCLE_ENTRIES 10
+extern unsigned char act_cleared;
+static unsigned char cycles, cycle_entries, cycles_due, cycle_timer[CYCLES], cycle_at[CYCLES];
+static const unsigned char *cycle_steps[CYCLES];                /* each one's first step; its count of steps and of colours come before */
+static unsigned char *cycle_to[CYCLES];
+static unsigned char cycle_colours[CYCLE_ENTRIES * 2];
+
+static void cycle_next(unsigned char n)
+{
+	const unsigned char *step = cycle_steps[n];
+	unsigned char steps, bytes;
+	SMS_mapROMBank(act_bank);
+	steps = step[-2];
+	bytes = step[-1] << 1;
+	if (++cycle_at[n] >= steps)
+		cycle_at[n] = 0;
+	step += cycle_at[n] * (unsigned char)(bytes + 1);
+	cycle_timer[n] += *step++;
+	memcpy(cycle_to[n], step, bytes);
+	cycles_due = 1;
+}
+
+static void cycles_step(void)
+{
+	unsigned char *timer = cycle_timer, n;
+	for (n = 0; n != cycles; n++, timer++)
+	{
+		if (*timer <= 2)
+			cycle_next(n);
+		*timer -= 2;                            /* (a step is two frames) */
+	}
+}
+
+static void cycles_start(void)
+{
+	const unsigned char *at = (const unsigned char *)CYCLES_AT;
+	unsigned char *to = cycle_colours;
+	unsigned char n, bytes;
+	cycles = *at++;
+	cycle_entries = *at++;
+	cycles_due = 0;
+	for (n = 0; n < cycles; n++)
+	{
+		bytes = at[1] << 1;
+		cycle_at[n] = 0;
+		cycle_timer[n] = at[2];
+		cycle_steps[n] = at + 2;
+		cycle_to[n] = to;
+		memcpy(to, at + 3, bytes);
+		to += bytes;
+		at += 2 + at[0] * (unsigned char)(bytes + 1);
+	}
+}
+#endif
 
 /* In VBLANK: the patch by rows, each in one run, or two where the name table goes round */
 static void flush_patch(void)
@@ -1072,6 +1155,11 @@ void level_commit(void)
 	flush_y = scroll_y;
 	flush_camera_x = camera_x;
 	flush_camera_y = camera_y;
+	tiles_due = tile_queue_end;
+#if defined(PLAY) && !defined(SPA)
+	if (cycles && !act_cleared && !act_fade && !tally_phase) /* (the tally has line 0 for its text; no cycles in a fade) */
+		cycles_step();
+#endif
 	if (level_patch_on)
 	{
 		patch_rows = level_patch_rows;
@@ -1097,10 +1185,26 @@ void level_flush(void)
 	SMS_setBGScrollY(flush_y);
 	shown_x = flush_camera_x;
 	shown_y = flush_camera_y;
+#if defined(PLAY) && !defined(SPA)
+	if (cycles_due)
+	{
+		patch_control = 2;
+		patch_control = 0xC0;
+		send_entries((const unsigned int *)cycle_colours, cycle_entries);
+		cycles_due = 0;
+	}
+	if (level_own_due)
+	{
+		patch_control = 62;
+		patch_control = 0xC0;
+		send_entries(&level_own_colour, 1);
+		level_own_due = 0;
+	}
+#endif
 	cell_cap = CELL_CAP;
 	if (patch_on)
 	{
-		cell_cap = patch_columns > PATCH_COLUMNS ? WIDE_PATCH_CELL_CAP : PATCH_CELL_CAP;
+		cell_cap = !boss_on ? RAMP_CELL_CAP : patch_columns > PATCH_COLUMNS ? WIDE_PATCH_CELL_CAP : PATCH_CELL_CAP;
 		level_flush_cells();
 		flush_patch();
 		return;
@@ -1112,15 +1216,28 @@ void level_flush(void)
 void level_flush_rest(void)
 {
 #ifdef PLAY
-	if (level_text_on)                          /* (nothing else waits then) */
+	if (level_text_on)                          /* (with tiles nothing else waits) */
 	{
 		flush_text();
-		return;
+		if (level_text_count)
+			return;
 	}
 #endif
 	SMS_saveROMBank();
 	flush_cap = TILE_CAP;
-	level_flush_tiles();
+	if (level_tiles_wait)                       /* (the ones after tiles_due are of the step that runs now) */
+	{
+		unsigned char *const end = tile_queue_end;
+		if (tiles_due > tile_queue_head)
+		{
+			flush_cap = WAIT_TILE_CAP;
+			tile_queue_end = tiles_due;
+			level_flush_tiles();
+			tile_queue_end = end;
+		}
+	}
+	else
+		level_flush_tiles();
 	SMS_restoreROMBank();
 }
 
@@ -1131,10 +1248,11 @@ void level_flush_isr(void)
 	unsigned char *const first = tile_queue_head;
 	unsigned char sent;
 #ifdef PLAY
-	if (level_text_on && isr_tiles <= ISR_TILES - TEXT_TILES)
+	if (level_text_on && isr_tiles <= ISR_TILES - 2 * TEXT_TILES)    /* (a tile of it takes two of the sprites' time) */
 	{
 		flush_text();
-		return;
+		if (level_text_count)
+			return;
 	}
 #endif
 	SMS_saveROMBank();
@@ -1143,7 +1261,8 @@ void level_flush_isr(void)
 	if (isr_tiles > ISR_TILES - ISR_TILE_CAP)   /* what the sprites' tiles leave of the VBLANK */
 		flush_cap = isr_tiles < ISR_TILES ? ISR_TILES - isr_tiles : 1;
 #endif
-	level_flush_tiles();
+	if (!level_tiles_wait)
+		level_flush_tiles();
 	SMS_restoreROMBank();
 #ifdef PLAY
 	/* the entries that wait, when its tiles leave room (he goes fast on a slant: 2 columns and 2 rows a step) */
@@ -1170,6 +1289,7 @@ static void compact_queues(void)
 	INTERRUPTS_OFF();
 	if (tile_queue_head != tile_queue)
 	{
+		tiles_due = tiles_due > tile_queue_head ? tiles_due - (tile_queue_head - tile_queue) : tile_queue;
 		left = tile_queue_end - tile_queue_head;
 		if (left)
 			memmove(tile_queue, tile_queue_head, left);
@@ -1205,6 +1325,7 @@ static void level_bring_all(void)
 	__endasm;
 	memset(variant_in, NONE, sizeof variant_in);
 	flush_lines = 0;
+	level_tiles_wait = 0;
 	tile_queue_head = tile_queue_end = tile_queue;
 	queue_head = queue_end = queue_cells;
 	window_x = to_x;
@@ -1224,6 +1345,9 @@ static void level_bring_all(void)
 		}
 		tile_queue_head = tile_queue_end = tile_queue;
 		queue_head = queue_end = queue_cells;
+#if defined(PLAY) && !defined(SPA)
+		sound_poll();
+#endif
 	}
 	flush_lines = VBLANK_LINES;
 	level_commit();
@@ -1238,9 +1362,21 @@ static void level_bring_all(void)
 
 /* The border's colour, which is the whole screen's while it is off, is line 1's first: black, until level_start has the
    window in */
+unsigned char act_fade, level_own_due;
+unsigned int level_own_colour;
 void level_black(void)
 {
 	static const unsigned int black = 0;
+#if defined(PLAY) && !defined(SPA)
+	if (act_fade)
+	{
+		memset(level_text_colours, 0xFF, sizeof level_text_colours);
+		patch_control = 0;
+		patch_control = 0xC0;
+		send_entries(level_text_colours, 32);
+		return;
+	}
+#endif
 	patch_control = 32;
 	patch_control = 0xC0;
 	send_entries(&black, 1);
@@ -1279,6 +1415,10 @@ void level_start(int x, int y)
 	blocks_bank = act.blocks_bank;
 	SMS_mapROMBank(act_bank);
 	GG_loadBGPalette((const void *)PALETTE_AT);
+#if defined(PLAY) && !defined(SPA)
+	cycles_start();
+	if (!act_fade)
+#endif
 #ifdef PLAY
 	GG_loadSpritePalette((const void *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32));
 #else
@@ -1294,7 +1434,7 @@ void level_start(int x, int y)
 	level_bring_all();
 	SMS_mapROMBank(act_bank);
 #ifdef PLAY
-	border = *(const unsigned int *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32);      /* (main.c, with the screen) */
+	border = act_fade ? 0xFFF : *(const unsigned int *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32);      /* (main.c, with the screen) */
 #else
 	border = *(const unsigned int *)(PALETTE_AT + 32);
 	__asm

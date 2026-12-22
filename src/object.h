@@ -76,6 +76,7 @@ void zone_sky_chase(void) __banked;
 void zone_aerobase(void) __banked;
 void zone_gigantic_angel(void) __banked;
 void zone_last_utopia(void) __banked;
+void last_utopia_fall(void) __banked;           /* its bad end's step (zone_last_utopia_end.c) */
 void zone_chaotic_space(void) __banked;
 
 #endif

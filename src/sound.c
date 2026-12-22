@@ -24,7 +24,7 @@ __sfr __at 0x7F psg;
 __sfr __at 0x06 psg_sides;
 #define ROM_BANK (*(volatile unsigned char *)0xFFFF)
 
-volatile uint8_t sound_player, sound_object, sound_song, sound_fast;
+volatile uint8_t sound_player, sound_object, sound_second, sound_song, sound_fast;
 static Stream song, effects[2];
 /* by the PSG's registers (a channel's tone, its volume; 8 of them): the song's last byte to each, the tones' second byte, and
    not 0 while an effect has the channel */
@@ -34,6 +34,9 @@ static uint8_t kept_latch[24];
 static uint8_t last_register;           /* the song's, for a second byte */
 static uint8_t song_sides, effect_sides;
 static uint8_t tempo;
+static uint8_t held;                    /* sound_hold's */
+static uint8_t fading;                  /* what the song's volumes are lower by, while it fades out */
+#define FADE_FRAMES 5                   /* a step of it */
 
 /* a frame of a stream */
 static void run(Stream *stream) __naked
@@ -62,7 +65,7 @@ static void run(Stream *stream) __naked
 		ld	a, (hl)
 		inc	hl
 		cp	#0x40
-		jr	c, 10$
+		jp	c, 10$
 		ex	de, hl
 		ld	c, a
 		rlca
@@ -106,17 +109,41 @@ static void run(Stream *stream) __naked
 		or	a
 		jr	nz, 9$
 	4$:
+		ld	a, (_fading)
+		or	a
+		jr	nz, 20$
+	21$:
 		ld	a, c
 		out	(0x7F), a
 	9$:
 		ex	de, hl
 		ld	a, b
 		or	a
-		jr	z, 2$
-		djnz	2$
+		jp	z, 2$
+		dec	b
+		jp	nz, 2$
 		ld	l, 6 (ix)
 		ld	h, 7 (ix)
-		jr	2$
+		jp	2$
+	20$:
+		ld	l, a                    ; a volume (1rr1vvvv) goes lower
+		ld	a, c
+		and	#0x90
+		cp	#0x90
+		jr	nz, 21$
+		ld	a, c
+		and	#0x0F
+		add	a, l
+		cp	#0x10
+		jr	c, 22$
+		ld	a, #0x0F
+	22$:
+		ld	l, a
+		ld	a, c
+		and	#0xF0
+		or	l
+		ld	c, a
+		jr	21$
 
 	5$:                                     ; an effect: its channels are its own
 		ld	a, (hl)
@@ -136,7 +163,7 @@ static void run(Stream *stream) __naked
 		ld	a, 8 (ix)
 		or	a
 		jr	nz, 5$
-		jr	2$
+		jp	2$
 
 	10$:
 		sub	#0x30
@@ -219,7 +246,7 @@ static void give(uint8_t channels, uint8_t to_effect)
 		if (!(channels & bit))
 			continue;
 		taken[r] = taken[r + 1] = to_effect;
-		if (to_effect || !song.on)
+		if (to_effect || !song.on || held)
 			psg = 0x9F | r << 4;
 		else
 		{
@@ -259,6 +286,7 @@ static void silence(void)               /* the song's channels */
 		if (!taken[r])
 			psg = 0x9F | r << 4;
 	}
+	fading = 0;
 	song.on = 0;
 	song_sides = 0xFF;
 	psg_sides = 0xFF;
@@ -295,6 +323,12 @@ static void start_effect(uint8_t number)
 
 static void start(void)                 /* what was asked for since the last VBLANK */
 {
+	if (sound_song == SOUND_FADE)
+	{
+		if (song.on && !fading)
+			fading = 1;
+		sound_song = 0;
+	}
 	if (sound_song)
 	{
 		silence();
@@ -307,6 +341,11 @@ static void start(void)                 /* what was asked for since the last VBL
 	{
 		start_effect(sound_player);
 		sound_player = 0;
+	}
+	if (sound_second)
+	{
+		start_effect(sound_second);
+		sound_second = 0;
 	}
 	if (sound_object)
 	{
@@ -325,9 +364,26 @@ void sound_frame(void)
 	static uint8_t bank, before;
 
 	bank = ROM_BANK;
-	if (sound_song | sound_player | sound_object)
+	if (sound_song | sound_player | sound_object | sound_second)
 		start();
-	if (song.on)
+	if (fading && !held)
+	{
+		static uint8_t wait;
+		uint8_t r, volume;
+		if (++wait >= FADE_FRAMES)
+		{
+			wait = 0;
+			if (++fading == 16)
+				silence();
+			for (r = 1; r < 8 && fading; r += 2)
+				if (!taken[r])
+				{
+					volume = (kept_latch[r] & 0x0F) + fading;
+					psg = 0x80 | (r << 4) | (volume > 15 ? 15 : volume);
+				}
+		}
+	}
+	if (song.on && !held)
 	{
 		run(&song);
 		if (sound_fast)                 /* 69h for 48h: 117 steps more in 256 */
@@ -353,14 +409,33 @@ void sound_frame(void)
 	ROM_BANK = bank;
 }
 
+__sfr __at 0xBF vdp_status;
+void sound_poll(void)
+{
+	if (vdp_status & 0x80)
+		sound_frame();
+}
+
+void sound_hold(uint8_t on)
+{
+	uint8_t r, bit = 1, channels = 0;
+	for (r = 0; r < 8; r += 2, bit <<= 1)
+		if (!taken[r])
+			channels |= bit;
+	__asm__("di");
+	held = on;
+	give(channels, 0);
+	__asm__("ei");
+}
+
 void sound_stop(void)
 {
 	uint8_t i;
 	__asm__("di");
-	sound_song = sound_player = sound_object = sound_fast = 0;
+	sound_song = sound_player = sound_object = sound_second = sound_fast = 0;
 	for (i = 0; i < 2; i++)
 		effects[i].on = 0;
-	effect_sides = 0;
+	effect_sides = held = 0;
 	for (i = 0; i < 8; i++)
 		taken[i] = 0;
 	silence();

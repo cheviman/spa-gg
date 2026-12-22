@@ -41,6 +41,7 @@ typedef struct
 #define PATHS_AT 0xAC80                         /* the ramps' and pipes' points: X and Y, 0 at each path's ends */
 #define PALETTE_TAILS_AT 0xBC80                 /* line 1 with Tails' colours */
 /* (then the tally's: tally_data.h) */
+#define CYCLES_AT 0xBDE0                        /* the colours that go round (tools/convert.py's cycles.bin) */
 
 extern Act act;
 extern uint8_t act_number, act_bank;

@@ -1,5 +1,9 @@
 /* spa-gg: Neo South Island's own objects, ported from spa's zone_neo_south_island.c and badniks.c (the names in the comments are spa's). zone_neo_south_island()
    is their step: objects.c's calls it after the common objects'. */
+#define TARGET_GG
+#include "SMSlib.h"
+#include "anim.h"
+#include "boss_data.h"
 #include "object_code.h"
 #include "boss.h"
 #include "frames_neo_south_island.h"
@@ -96,7 +100,13 @@ static void chopper(Object *o)
 		o->state = 1;
 	if (is_far(o) || badnik_hits(o, &chopper_box, &chopper_box))
 		return;
-	show(o, FRAME_Obj20_Loop_f0 + three_and_three(o));
+	if (o->speed_y < 0)                         /* Falling: its mouth stays as it is */
+	{
+		o->ani = 0;
+		show(o, FRAME_Obj20_Loop_f0 + 1);
+	}
+	else
+		show(o, FRAME_Obj20_Loop_f0 + three_and_three(o));
 }
 
 /* Obj1D: it climbs its tree up and down and throws nuts. a: ClimbLeft, b: ClimbIdx, c: ClimbStep, d bit 0: ClimbDir,
@@ -260,6 +270,11 @@ static void buzzer(Object *o)
 	}
 	if (is_far(o) || badnik_hits(o, &buzzer_box, &buzzer_box))
 		return;
+	if (o->state == 1 || o->state == 2)         /* Obj21_AniAim */
+	{
+		show(o, FRAME_Buzzer_aim);
+		return;
+	}
 	if (o->state >= 3)
 		frame = FRAME_Obj21_TurnLp_f0;
 	show(o, frame + three_and_three(o));
@@ -460,7 +475,62 @@ static void step_one(Object *o)
 
 #include "object_loop.h"
 
+/* While he runs up act 2's ramp he is in front of its column (PathMove_InitWk's SPR_FRONT), and behind it at any other time: here that is
+   the cells' priority, so the ones round him lose it for the step, and the ones he leaves get it back */
+#define FRONT_COLUMNS 5
+#define FRONT_ROWS 6
+#define RAMP_ROWS 9
+static uint8_t was_in_front;
+
+static void ramp(void)
+{
+	const uint8_t in_front = player.state == ST_PATH_MOVING && !(player.param & 3);
+	const uint16_t column = (uint16_t)(player.x - 16) >> 3;
+	const uint16_t *cells, *under;
+	uint16_t *to = level_patch_cells;
+	uint16_t row, block;
+	uint8_t j, i, n, rows;
+
+	if (!in_front && !was_in_front)
+		return;
+	row = (uint16_t)(LEVEL_HEIGHT * 32 - 1 - 20 - player.y) >> 3;
+	if (row < level_window_y || column < level_window_x)
+		return;
+	rows = level_window_y + 23 - row;           /* (level.c's WINDOW_H) */
+	if (rows > RAMP_ROWS)
+		rows = RAMP_ROWS;
+	level_patch_x = column;
+	level_patch_y = row;
+	level_patch_columns = FRONT_COLUMNS;
+	level_patch_rows = rows;
+	for (j = 0; j < rows; j++, row++)
+	{
+		n = column & 3;
+		under = (const uint16_t *)map_row_at[row >> 2] + (column >> 2);
+		cells = 0;
+		for (i = 0; i < FRONT_COLUMNS; i++)
+		{
+			if (!cells || !n)
+			{
+				SMS_mapROMBank(map_row_bank[row >> 2]);
+				block = *under++;
+				SMS_mapROMBank(blocks_bank + (uint8_t)(block >> 9));
+				cells = (const uint16_t *)(0x8000 + ((block & 0x1FF) << 5)) + (((uint8_t)row & 3) << 2);
+			}
+			*to++ = cells[n] & (in_front && j < FRONT_ROWS ? 0x0EFF : 0x1EFF);      /* (level.c's VARIANT; the priority) */
+			n = (n + 1) & 3;
+		}
+	}
+	SMS_mapROMBank(act_bank);
+	level_patch_colours[0] = ((const uint16_t *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32))[BOSS_SKIN];
+	level_patch_colours[1] = ((const uint16_t *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32))[BOSS_SKIN + 1];
+	level_patch_on = 1;
+	was_in_front = in_front;
+}
+
 void zone_neo_south_island(void) __banked
 {
 	step_all();
+	if (!boss_on)
+		ramp();
 }

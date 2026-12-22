@@ -35,7 +35,7 @@ and before Chaotic Space, the bad and the good ending with the credits, the save
   in the save. GO TO ROOM's trial, duel and puzzle rooms are not in the port.
 - Tails plays as Sonic does, as in spa (curPlayerChr 4), where only the duel's second player has him: his frames, his
   scripts and his tails (game.c's tails_draw). The sprites' line of colours has his six instead of Sonic's, so each act has its objects'
-  frames twice (pack_acts.py). In the special stages he is Sonic: spa has no drawings of Tails there. The card and the HUD's icon stay Sonic's, as spa's. `--tails` starts the option on him.
+  frames twice (pack_acts.py). In the special stages, where spa has no drawings of him, he is drawn from his act's ones (convert_special.py). The card and the HUD's icon stay Sonic's, as spa's. `--tails` starts the option on him.
 - The opening's ring is a stream of steps, a VBLANK's worth each (convert_pictures.py's ring); it follows the Pocket's frames 809 to 1058.
 - The logo, the title and the cards are pictures of the Pocket's own screens (tools/grab_pictures.py runs the reference
   emulator, tools/convert_pictures.py makes the tiles; none of it is in the repository).
@@ -62,7 +62,7 @@ and before Chaotic Space, the bad and the good ending with the credits, the save
   level's tiles, read back from VRAM, each cell in a slot the act leaves free (act 1 has 83, the text and 16 digits take them all); its colours go in line 0's
   entries the act's last screen does not use. It comes cell by cell, 4 a step, not sliding in, and is on the level's cells: up to 4 lines from
   the original's place. The score: 100 a badnik, 1,000 the boss, the bonuses; it is seen only there, as in spa.
-- START pauses with the word PAUSE, the song going on, as spa. The HUD's lives are 4 lines higher than spa's place, which the
+- START pauses with the word PAUSE; the song stops too (spa's goes on: asked for). The HUD's lives are 4 lines higher than spa's place, which the
   Game Gear's 144 lines leave at the edge.
 - A waterfall's cells (exactly half of a cell's pixels) have no priority bit: with it they covered Sonic, the badniks and the HUD.
 - The player's checks of a place (balance, edges) are kept while he does not move (player_still): charging the spin dash went from

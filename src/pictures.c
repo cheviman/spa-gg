@@ -12,6 +12,10 @@
 #include "game.h"
 #include "player.h"
 #include "sound.h"
+#include "anim.h"
+#include "level.h"
+#include "sprites.h"
+#define FADE_STEPS 16
 
 extern const unsigned char picture_first_bank;
 extern volatile unsigned char vblanks;
@@ -37,6 +41,9 @@ static unsigned char last_keys, pressed;
 static const unsigned char *set_at;
 static const struct { unsigned char bank; unsigned int at; unsigned char number; } card_places[] = { CARD_PLACES };
 static unsigned char dark[64];                  /* the 2 lines of colours, darker */
+static unsigned char song_late;                 /* the frames until the menus' song starts (DoDelayedBGM), 0: none to start */
+typedef struct { unsigned char bank; unsigned int at, tiles; } Run;            /* some of a picture's tiles; its bank, from the first set's */
+typedef struct { unsigned char column, row, columns, rows; } Cells;
 
 /* count bytes (0: 256) to VRAM, in VBLANK or with the screen off */
 static void vram_out(unsigned int address, const unsigned char *from, unsigned char count) __naked
@@ -66,11 +73,36 @@ static void put_rows(const unsigned int *from, unsigned char row, unsigned char 
 		vram_out(0x3800 + ((row + 3) * 32 + 6) * 2, (const unsigned char *)from, 40);
 }
 
-/* a set's first picture, the screen off, and the scroll; around it, its first cell */
-static void put_hidden(unsigned char set, unsigned int at, unsigned char scroll)
+/* some of them: a strip of at's cells */
+static void put_cells(const unsigned int *from, const Cells *at)
 {
-	const unsigned char *tiles;
-	unsigned int count;
+	unsigned int address = 0x3800 + ((at->row + 3) * 32 + 6 + at->column) * 2;
+	const unsigned char columns = at->columns;
+	unsigned char rows;
+	for (rows = at->rows; rows; rows--, address += 64, from += columns)
+		vram_out(address, (const unsigned char *)from, columns * 2);
+}
+
+static void put_tiles(unsigned int number, const unsigned char *tiles, unsigned int count)
+{
+	const unsigned int end = number + count;
+	for (; number < end; number += 8, tiles += 256)
+		vram_out(number * 32, tiles, 0);
+}
+
+static void put_runs(const Run *run, unsigned char runs)
+{
+	unsigned int number = 0;
+	for (; runs; runs--, number += run->tiles, run++)
+	{
+		SMS_mapROMBank(picture_first_bank + run->bank);
+		put_tiles(number, (const unsigned char *)run->at, run->tiles);
+	}
+}
+
+/* the screen off and black, and a set's bank */
+static void hide(unsigned char set, unsigned int at, unsigned char scroll)
+{
 	picture_shown = 1;
 	set_at = (const unsigned char *)at;
 	SMS_waitForVBlank();
@@ -83,9 +115,14 @@ static void put_hidden(unsigned char set, unsigned int at, unsigned char scroll)
 	memset(dark, 0, sizeof dark);               /* black until it is there */
 	GG_loadBGPalette(dark);
 	GG_loadSpritePalette(dark);
-	tiles = *(const unsigned char **)(set_at + 2);
-	for (count = 0; count < *(const unsigned int *)set_at; count += 8, tiles += 256)
-		vram_out(count * 32, tiles, 0);
+}
+
+/* a set's first picture, the screen off, and the scroll; around it, its first cell */
+static void put_hidden(unsigned char set, unsigned int at, unsigned char scroll)
+{
+	unsigned int count;
+	hide(set, at, scroll);
+	put_tiles(0, *(const unsigned char **)(set_at + 2), *(const unsigned int *)set_at);
 	SMS_setNextTileatXY(0, 0);
 	for (count = 32 * 28; count; count--)
 		SMS_setTile(MAPS[0]);
@@ -120,6 +157,8 @@ static unsigned char wait_frame(void)
 		keys |= START;
 	pressed = keys & ~last_keys;
 	last_keys = keys;
+	if (song_late && !--song_late)
+		sound_song = 0x31;
 	return pressed & FIRE;
 }
 
@@ -131,12 +170,12 @@ static unsigned char wait_frames(unsigned char frames)
 	return 0;
 }
 
-/* the mapped set's colours, level fifths of them, to dark */
+/* the mapped set's colours, level fifteenths of them, to dark */
 static void darken(unsigned char level)
 {
 	unsigned char scale[16], i, c;
 	for (i = 0; i < 16; i++)
-		scale[i] = i * level / 5;
+		scale[i] = i * level / 15;
 	for (i = 0; i < 64; i++)
 	{
 		c = LINES[i];
@@ -150,7 +189,7 @@ static void fade_out(void)
 	unsigned char level;
 	for (level = 5; level--;)
 	{
-		darken(level);
+		darken(level * 3);
 		wait_frames(6);
 		GG_loadBGPalette(dark);
 		GG_loadSpritePalette(dark + 32);
@@ -197,7 +236,6 @@ static void title_text(unsigned char text)
 static unsigned char title_frame, title_hand;
 static unsigned int title_still;               /* the frames since a key, down (TitleScr.DemoTmr) */
 #define STILL 1800
-static unsigned char chosen;                   /* the title's menu's: 0 START, 1 CONTINUE */
 
 static unsigned char title_wait(void)          /* a frame of the title, its hand moving; as wait_frame */
 {
@@ -215,11 +253,12 @@ static unsigned char title_wait(void)          /* a frame of the title, its hand
 	return fire;
 }
 
-#define OPTION_COUNT 6
-#define LEVEL_SELECT 4
-#define EXIT 5
+#define OPTION_COUNT 7
+#define SOUND_TEST 4
+#define LEVEL_SELECT 5
+#define EXIT 6
 
-static unsigned char picked;                   /* LEVEL SELECT's: the act from 1, or PICKED_SPECIAL and the special stage from 0; 0: none */
+static unsigned char picked;                   /* LEVEL SELECT's or CONTINUE's: the act from 1, or PICKED_SPECIAL and the special stage from 0; 0: none */
 static unsigned char level_at;                  /* its cursor */
 
 /* a level's row, with the cursor or as its page has it */
@@ -273,12 +312,157 @@ static unsigned char levels(void)
 	}
 }
 
+/* ---- SOUND TEST (spa's sound_test.c, SndTest): Sonic and his turntables, five buttons and a hand on one. A step is 2 frames ---- */
+
+#define SONG_COUNT 33
+#define NO_TIME 0xFFFF
+#define NO_BUTTON 0xFF
+enum { TO_REW, TO_FF, TO_PLAY, TO_STOP, TO_EJECT, BUTTONS };
+#define BUTTON_LIT 1
+#define BUTTON_DOWN 2
+#define GREEN 0x0B0
+#define ORANGE 0x0AF
+
+/* the steps until Sonic scratches again: by the song, and faster at the end of two of them (SndTest_CharRun) */
+static unsigned char scratch_steps(unsigned char song, unsigned int left)
+{
+	static const unsigned char steps[SONG_COUNT] = { 6, 17, 6, 13, 13, 7, 13, 7, 16, 17, 6, 11, 13, 14, 9, 9, 12, 12, 5, 17, 6, 6, 12, 11,
+		5, 25, 9, 27, 7, 12, 12, 6, 10 };       /* MusRoom_Chars */
+	if (song == 27 && left <= 0xBF)
+		return left > 0x49 ? 13 : 5;
+	if (song == 23 && left <= 0x106)
+		return left > 0xAE ? 8 : 5;
+	return steps[song];
+}
+
+static void sound_test(void)
+{
+	static const Run runs[] = { SOUND_RUNS };
+	static const struct { unsigned char bank; unsigned int at; } set = SOUND_SET;
+	static const Cells title_cells = { 5, 1, 8, 2 }, pose_cells = SOUND_POSE, buttons[BUTTONS] = { SOUND_BUTTON_PLACES };
+	static const unsigned char hand_x[BUTTONS] = { 0x16, 0x32, 0x50, 0x6E, 0x8E };              /* MusRoom_CurX */
+	static const unsigned char songs[SONG_COUNT] = { 0x21, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x40,
+		0x2C, 0x24, 0x2D, 0x3E, 0x27, 0x29, 0x2B, 0x2A, 0x2E, 0x23, 0x22, 0x2F, 0x30, 0x42, 0x20, 0x3F, 0x25, 0x43 };      /* SndTestSongs */
+	static const struct { unsigned char song; unsigned int steps; } lengths[] = { { 0, 0x1A4 }, { 16, 0x90 }, { 17, 0x54 }, { 23, 0x156 },
+		{ 25, 0x64 }, { 27, 0x110 }, { 28, 0xE0 }, { 29, 0xA80 }, { 31, 0x100 }, { 32, 0x15E } };       /* MusRoom_Frames: the ones that end */
+	unsigned char at = TO_PLAY, song = 0, played = 0, lit = NO_BUTTON, down = NO_BUTTON, press = 0, scratch = 0, move = 0xFF, keys, n, state;
+	unsigned char shown_song = 0, shown_pose = 0, pose, shown_buttons[BUTTONS];
+	unsigned int left = NO_TIME, back = GREEN, cell;
+	const signed char *piece;
+
+	hide(set.bank, set.at, 0);
+	put_runs(runs, sizeof runs / sizeof runs[0]);
+	SMS_mapROMBank(picture_first_bank + set.bank);
+	put_rows(MAPS, 0, 18);
+	piece = (const signed char *)MAPS + SOUND_HAND;
+	put_tiles(SOUND_HAND_TILE, (const unsigned char *)piece + SOUND_HAND_COUNT * 2, SOUND_HAND_COUNT);
+	memset(shown_buttons, 0, sizeof shown_buttons);
+	show_picture(LINES);
+	for (;;)
+	{
+		wait_frame();
+		keys = pressed;
+		GG_setBGPaletteColor(0, back);
+		GG_setSpritePaletteColor(0, back);
+		if (song != shown_song)
+		{
+			shown_song = song;
+			put_cells(MAPS + SOUND_TITLES + song * 16, &title_cells);
+		}
+		pose = move < 3 || move == 0xFF ? 0 : move == 3 || move > 8 ? 1 : 2;       /* SndTest_AniRun */
+		if (pose != shown_pose)
+		{
+			shown_pose = pose;
+			put_cells(MAPS + SOUND_POSES + pose * (pose_cells.columns * pose_cells.rows), &pose_cells);
+		}
+		SMS_initSprites();
+		for (n = 0; n < SOUND_HAND_COUNT; n++)
+			SMS_addSprite((unsigned char)(48 + hand_x[at] + piece[n * 2]), (unsigned char)(24 + 0x84 + piece[n * 2 + 1]), (unsigned char)(SOUND_HAND_TILE + n));
+		wait_frame();
+		SMS_copySpritestoSAT();
+		keys |= pressed;
+		cell = SOUND_BUTTONS;
+		for (n = 0; n < BUTTONS; n++)
+		{
+			const unsigned char size = buttons[n].columns * buttons[n].rows;
+			state = n == down ? BUTTON_DOWN : n == lit ? BUTTON_LIT : 0;
+			if (state != shown_buttons[n])
+			{
+				shown_buttons[n] = state;
+				put_cells(MAPS + cell + state * size, &buttons[n]);
+			}
+			cell += size * 3;
+		}
+
+		if (move != 0xFF && move < 9)
+			move++;
+		if (scratch && !--scratch)
+		{
+			move = 0;
+			scratch = scratch_steps(played, left);
+		}
+		if (press)
+		{
+			if (--press)
+				continue;
+			if (down == TO_EJECT)
+				break;
+			lit = down;
+			down = NO_BUTTON;
+			continue;
+		}
+		if (left != NO_TIME && !--left)         /* the song has ended */
+		{
+			left = NO_TIME;
+			lit = NO_BUTTON;
+			back = GREEN;
+			scratch = 0;
+			move = 0xFF;
+			continue;
+		}
+		if (keys & PORT_A_KEY_LEFT && at)
+			at--;
+		if (keys & PORT_A_KEY_RIGHT && at != TO_EJECT)
+			at++;
+		if (keys & PORT_A_KEY_2)
+			at = TO_EJECT;
+		else if (!(keys & (PORT_A_KEY_1 | START)))
+			continue;
+		down = at;
+		press = 3;
+		if (at == TO_EJECT)
+			continue;
+		if (at == TO_REW)
+			song = song ? song - 1 : SONG_COUNT - 1;
+		else if (at == TO_FF)
+			song = song == SONG_COUNT - 1 ? 0 : song + 1;
+		left = NO_TIME;
+		if (at == TO_PLAY)
+		{
+			played = song;
+			for (n = 0; n < sizeof lengths / sizeof lengths[0]; n++)
+				if (lengths[n].song == song)
+					left = lengths[n].steps;
+			sound_song = songs[song];
+			back = ORANGE;
+			scratch = 1;
+		}
+		else
+		{
+			sound_song = SOUND_NO_SONG;
+			back = GREEN;
+			scratch = 0;
+		}
+		move = 0xFF;
+	}
+}
+
 /* GAME OPTION: up and down, left, right or 1 to change one; 2, or 1 on EXIT, to leave. Its strips: each option's values without the
    cursor, then with it */
 static void show_option(unsigned char option, unsigned char on)
 {
-	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 11, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 20, 18 },
-		values[OPTION_COUNT] = { 2, 2, 3, 2, 1, 1 };
+	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 11, 13, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 20, 22, 18 },
+		values[OPTION_COUNT] = { 2, 2, 3, 2, 1, 1, 1 };
 	unsigned char strip = first[option];
 	if (on)
 		strip += values[option];
@@ -309,8 +493,18 @@ again:
 		was = at;
 		if (pressed & PORT_A_KEY_2 || at == EXIT && pressed & FIRE)
 		{
-			OBJECT_SOUND(0x81);
+			OBJECT_SOUND(pressed & PORT_A_KEY_2 ? 0x81 : 0x80);
 			return 0;
+		}
+		if (at == SOUND_TEST && pressed & FIRE)
+		{
+			OBJECT_SOUND(0x80);
+			song_late = 0;
+			sound_song = SOUND_FADE;
+			sound_test();
+			song_late = OPTION_COUNT + 2;   /* (once the rows are there: a song's start takes most of a VBLANK) */
+			at = 0;
+			goto again;
 		}
 		if (at == LEVEL_SELECT && pressed & FIRE)
 		{
@@ -345,6 +539,170 @@ again:
 		if (was != at)
 			show_option(was, 0);
 		show_option(at, 1);
+	}
+}
+
+/* ---- CONTINUE's choice (spa's continue.c, ContSel): the zone's picture, its acts' lines and a cursor. A step is 2 frames ---- */
+
+#define ZONE_FLASH 20                           /* the steps the act taken flashes, before the screen goes dark */
+#define ZONE_BLINK 5
+#define ONE_ACT(act) ((act) == 8 || (act) == 9 || (act) >= 12)
+
+static const struct { unsigned char bank; unsigned int at; } zone_set = ZONE_SET, zone_places[] = { ZONE_PLACES };
+
+/* act's picture, in black; its set stays mapped */
+static void put_zone(unsigned char act)
+{
+	static const Run runs[] = { ZONE_RUNS };
+	static const unsigned char pictures[] = { ZONE_PICTURES };
+	static const Cells box = { 1, 4, 9, 14 };
+	const unsigned char n = pictures[act];
+	hide(zone_set.bank, zone_set.at, 4);
+	put_runs(runs, sizeof runs / sizeof runs[0]);
+	SMS_mapROMBank(picture_first_bank + zone_set.bank);
+	put_rows(MAPS, 0, 19);
+	if (save_cleared == 1)
+		put_rows(MAPS + ZONE_ONLY, 0, 3);
+	SMS_mapROMBank(picture_first_bank + zone_places[n].bank);
+	set_at = (const unsigned char *)zone_places[n].at;
+	put_tiles(ZONE_TILES, *(const unsigned char **)(set_at + 2), *(const unsigned int *)set_at);
+	put_cells(MAPS, &box);
+	SMS_waitForVBlank();
+	SMS_displayOn();
+}
+
+/* a strip of the zones' set: they are not in the zone's own, the mapped one */
+static void put_zone_cells(unsigned int strip, const Cells *at)
+{
+	const unsigned char bank = SMS_getROMBank();
+	SMS_mapROMBank(picture_first_bank + zone_set.bank);
+	put_cells((const unsigned int *)(zone_set.at + 0x44) + strip, at);
+	SMS_mapROMBank(bank);
+}
+
+/* the lines of act's zone, the chosen one's lit or not */
+static void put_act_1(unsigned char act, unsigned char lit)
+{
+	static const Cells line = { 12, 4, 8, 2 };
+	put_zone_cells(ZONE_ACT1 + (ONE_ACT(act) ? 2 : act & 1 ? 0 : lit) * 16, &line);
+}
+
+static void put_act_2(unsigned char act, unsigned char lit)
+{
+	static const Cells line = { 12, 6, 8, 3 };
+	put_zone_cells(ZONE_ACT2 + (ONE_ACT(act) || (act | 1) > save_cleared ? 2 : act & 1 ? lit : 0) * 24, &line);
+}
+
+/* the cursor at act's line, in its colour 0 or 1 */
+static void put_cursor(unsigned char act, unsigned char colour)
+{
+	static const Cells before = { 10, 4, 2, 5 };
+	put_zone_cells(ZONE_CURSOR + (ONE_ACT(act) ? 0 : 1 + (act & 1) * 2 + colour) * 10, &before);
+}
+
+static unsigned char next_zone(unsigned char act)
+{
+	const unsigned char next = act == 8 || act >= 12 ? act + 1 : (act & 0xFE) + 2;     /* (9: 10) */
+	return next > save_cleared || next > 13 ? 0 : next;
+}
+
+static unsigned char zone_before(unsigned char act)
+{
+	if (act < 2)
+		act = save_cleared > 13 ? 13 : save_cleared;
+	else if (act == 13 || act == 9)
+		return act - 1;
+	else if ((act & 0xFE) == 10)
+		return 9;
+	else
+		return (act & 0xFE) - 2;
+	return act == 9 || act == 13 ? act : act & 0xFE;
+}
+
+static unsigned char zones(void)                /* not 0: an act was picked */
+{
+	enum { COMES, CHOOSES, FLASHES, GOES } state;
+	unsigned char act = save_next < 13 ? save_next : 13, level, lit, dim, blink, timer = ZONE_FLASH, keys, line, shown_line, cursor, shown_cursor;
+
+	song_late = 16;
+	picked = 0;
+again:
+	put_zone(act);
+	state = COMES;
+	level = dim = 0;
+	cursor = act << 1;
+	shown_line = shown_cursor = 0xFF;
+	lit = 1;
+	blink = ZONE_BLINK;
+	for (;;)
+	{
+		if (state == COMES)
+			level++;
+		else if (state == GOES)
+			level--;
+		darken(level);
+		line = act << 1 | lit;
+		wait_frame();
+		keys = pressed;
+		if (line != shown_line)
+			put_act_2(act, lit);
+		wait_frame();
+		keys |= pressed;
+		if (state != CHOOSES)
+		{
+			GG_loadBGPalette(dark);
+			GG_loadSpritePalette(dark + 32);
+		}
+		if (line != shown_line)
+			put_act_1(act, lit);
+		if (cursor != shown_cursor)
+			put_cursor(cursor >> 1, cursor & 1);
+		shown_line = line;
+		shown_cursor = cursor;
+		cursor = act << 1 | dim;                /* (it goes a step after the line) */
+
+		if (picked)                             /* ContSel_Flash */
+		{
+			dim ^= 1;
+			lit = !(--timer & 1);
+			if (!timer)
+				state = GOES;
+		}
+		else if (!--blink)                      /* ContSel_BlnkRun, ContSel_CurRun */
+		{
+			blink = ZONE_BLINK;
+			dim ^= 1;
+			lit = !dim;
+		}
+		if (state == COMES && level == 15)
+			state = CHOOSES;
+		if (state == GOES && !level)
+			return picked;
+		if (state != CHOOSES)
+			continue;
+		if (keys & (act & 1 ? PORT_A_KEY_UP : PORT_A_KEY_DOWN) && !ONE_ACT(act) && (act ^ 1) <= save_cleared)
+		{
+			OBJECT_SOUND(0x82);
+			act ^= 1;
+			lit = 1;
+		}
+		if (save_cleared > 1 && keys & (PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT))
+		{
+			OBJECT_SOUND(0x82);
+			act = keys & PORT_A_KEY_RIGHT ? next_zone(act) : zone_before(act);
+			goto again;
+		}
+		if (keys & (PORT_A_KEY_1 | START))
+		{
+			OBJECT_SOUND(0x80);
+			picked = act + 1;
+			state = FLASHES;
+		}
+		else if (keys & PORT_A_KEY_2)
+		{
+			OBJECT_SOUND(0x81);
+			state = GOES;
+		}
 	}
 }
 
@@ -446,24 +804,27 @@ unsigned char pictures_opening(unsigned char title) __banked
 		}
 		if (pressed & (PORT_A_KEY_UP | PORT_A_KEY_DOWN))
 		{
-			OBJECT_SOUND(0x82);
+			i = at;
 			if (pressed & PORT_A_KEY_UP)
-				at = at ? at - 1 : lines - 1;
-			else
-				at = at + 1 == lines ? 0 : at + 1;
+				at = at ? at - 1 : 0;
+			else if (at + 1 != lines)
+				at++;
+			if (at != i)
+				OBJECT_SOUND(0x82);
 		}
 		else if (pressed & (PORT_A_KEY_1 | START))
 		{
 			OBJECT_SOUND(0x80);
-			if (at != lines - 1)
+			if (at == lines - 1)
 			{
-				chosen = at;
-				sound_song = SOUND_NO_SONG;
-				break;
+				sound_song = SOUND_FADE;
+				song_late = 32;                 /* (while the screen is there already) */
+				i = options();
+				save_write();
 			}
-			sound_song = 0x31;
-			i = options();
-			save_write();
+			else                                /* START; or CONTINUE, which with no act ended is the same */
+				i = !at || !save_cleared || zones();
+			song_late = 0;
 			if (i)
 			{
 				sound_song = SOUND_NO_SONG;
@@ -600,7 +961,7 @@ unsigned char pictures_continue(unsigned char left) __banked
 	{
 		ask_pose(0);
 		SMS_mapROMBank(picture_first_bank + CONTINUE);
-		darken(level);
+		darken(level * 3);
 		continue_step();
 		continue_step();
 		GG_loadBGPalette(dark);
@@ -767,16 +1128,12 @@ static void put_card(unsigned char act, unsigned char coming)
 
 unsigned char pictures_select(void) __banked
 {
-	unsigned char act = 0, was = 0xFF, now, last = acts_count - 1;
+	unsigned char act = 0, was = 0xFF, now;
+	const unsigned char last = acts_count - 1;
 
 	if (picked)
 		return picked & PICKED_SPECIAL ? picked : picked - 1;
-	if (chosen)                                 /* CONTINUE: the acts it has been to (spa has a screen of its own for it: ContSel) */
-	{
-		last = save_cleared < last ? save_cleared : last;
-		act = save_next < last ? save_next : last;
-	}
-	else if (!(SMS_getKeysStatus() & PORT_A_KEY_2))
+	if (!(SMS_getKeysStatus() & PORT_A_KEY_2))
 		return 0;
 	for (;;)
 	{
@@ -797,14 +1154,23 @@ unsigned char pictures_select(void) __banked
 	}
 }
 
+static unsigned char act_song_number(void)      /* (pictures_card's act is a number) */
+{
+	return act.song;
+}
+
 void pictures_card(unsigned char act) __banked
 {
 	unsigned char step;
 
-	last_keys = 0xFF;
 	put_card(act, 1);
 	for (step = 0; step < 67; step++)
 	{
+		if (step == 22)                         /* Game_DelayBGM, 25 steps after the load */
+		{
+			sound_song = act_song_number();
+			game_song_on = 1;
+		}
 		if (step >= 10 && step < 17)            /* TitleCard_Slide */
 		{
 			card_x = step == 16 ? 0 : card_x - 0x14;
@@ -824,21 +1190,92 @@ void pictures_card(unsigned char act) __banked
 				act_card_x -= 0x16;
 		}
 		card_sprites();
-		if (wait_frame())
-			break;
+		wait_frame();
 		SMS_setBGScrollX(card_x);
 		SMS_copySpritestoSAT();
-		if (wait_frame())
-			break;
+		wait_frame();
 		if (step == 13)
 			card_columns(1);
 		else if (step == 64)
 			card_columns(0);
 	}
 	SMS_waitForVBlank();
+	act_fade = FADE_STEPS;
 	SMS_displayOff();
+	GG_setSpritePaletteColor(0, 0xFFF);
 	SMS_setBGScrollX(0);
 	SMS_initSprites();
 	SMS_copySpritestoSAT();
 	picture_shown = 0;
+}
+
+void pictures_fade(void) __banked
+{
+	unsigned char part[16], n;
+	const unsigned int *from = (const unsigned int *)PALETTE_AT;
+	unsigned int c;
+
+	if (level_text_on)
+		return;
+	act_fade--;
+	for (n = 0; n < 16; n++)
+		part[n] = n + (((unsigned int)(unsigned char)(15 - n) * (unsigned char)(act_fade * 16) + 128) >> 8);
+	SMS_mapROMBank(act_bank);
+	for (n = 0; n < 32; n++, from++)
+	{
+		if (n == 16 && cur_player_chr)
+			from = (const unsigned int *)PALETTE_TAILS_AT;
+		c = *from;
+		level_text_colours[n] = part[c & 15] | part[(unsigned char)c >> 4] << 4 | part[c >> 8] << 8;
+	}
+	level_text_count = 0;
+	level_text_colours_on = 1;
+	level_text_on = 1;
+}
+
+__sfr __at 0xBE vram_data;
+__sfr __at 0xBF vram_control;
+void pictures_pause(unsigned char on) __banked
+{
+	static unsigned char first_row, letters;
+	unsigned int *cell = (unsigned int *)level_text_tiles;      /* (nobody's while the game stands) */
+	unsigned int address, entry;
+	unsigned char row, column;
+
+	if (on)
+	{
+		first_row = (unsigned char)(((unsigned int)scroll_y + 24 + 60 + 4) >> 3);
+		letters = (unsigned char)(48 + 60 + 4 - scroll_x) >> 3;
+	}
+	__asm__("halt");
+	__asm__("di");
+	for (row = 0; row < 3; row++)
+	{
+		address = 0x3800 + ((unsigned char)(first_row + row) % 28) * 64;
+		if (on)
+		{
+			vram_control = (unsigned char)address;
+			vram_control = (unsigned char)(address >> 8);
+			for (column = 0; column < 32; column++)
+			{
+				entry = vram_data;
+				entry |= (unsigned int)vram_data << 8;
+				*cell++ = entry;
+			}
+		}
+		vram_control = (unsigned char)address;
+		vram_control = (unsigned char)(address >> 8) | 0x40;
+		for (column = 0; column < 32; column++)
+		{
+			if (!on)
+				entry = *cell++;
+			else if (row == 1 && ((column - letters) & 31) < 5)
+				entry = 0x1900 + HUD_PAUSE_TILE + ((column - letters) & 31);    /* (over the sprites, in their colours) */
+			else
+				entry = 0x1900 + HUD_BAND_TILE;
+			vram_data = (unsigned char)entry;
+			vram_data = (unsigned char)(entry >> 8);
+		}
+	}
+	__asm__("ei");
 }

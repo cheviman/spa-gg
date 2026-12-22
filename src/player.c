@@ -39,7 +39,6 @@
 #define ST_PATH 0x39A8ABUL
 
 #define BOX_STAND 0x39939EUL
-#define BOX_SPDASH 0x3993AAUL
 #define BOX_SPDASH_ATK 0x3993B0UL
 #define BOX_CROUCH 0x3993B6UL
 #define BOX_INVINC 0x39C206UL
@@ -1357,9 +1356,12 @@ void spdsh_charge(void)      /* Plr_SpdshCharge */
 	if (!(pad_press & (PAD_A | PAD_B)))
 		return;
 	player.spdsh_charge += 0x200;
-	PLAYER_SOUND(0xA3);
 	if (player.spdsh_charge > 0x800)
+	{
 		player.spdsh_charge = 0x800;
+		return;
+	}
+	PLAYER_SOUND(0xA3);
 }
 
 void spdsh_state(void)       /* Plr_SpdshState */
@@ -1589,6 +1591,8 @@ static void cscrew_loop(uint8_t left)
 	main_act_spr(sprite);
 	if (left ? player.speed_x > -0x700 : player.speed_x < 0x700)
 	{
+		if (!(player.flags & 4))                /* Plr_CScrewAni: he keeps the pose of its point */
+			set_ani_script((left ? ANI_CORK_LEFT : ANI_CORK_RIGHT) + (along >> 4) * 6);
 		player.speed_y = 0;
 		player.coll_plane = 1;
 		if (!death_mode && player.state != ST_JUMPING)

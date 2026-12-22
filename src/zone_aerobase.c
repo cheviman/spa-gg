@@ -581,7 +581,7 @@ typedef struct
 	uint8_t jet;                                /* the flame at his feet (Boss4_FxMain): 1, 2 turned round */
 	uint8_t speed, part;                        /* AniSpeed (0: the whole), and what it has added up to */
 	uint8_t back;                               /* the dash's way back */
-	uint8_t eyes;                               /* 0 off, 1 red, 2 in the fight: red and white */
+	uint8_t eyes;                               /* 0 off, 1 turning red, 2 in the fight: red and white */
 	uint8_t steps;
 } Silver;
 #define silver (*(Silver *)(zone_ram + 16))     /* (after Zone; boss_code.h's are at the end) */
@@ -646,7 +646,7 @@ static void silver_show(Object *o)
 	show(o, FRAME_SSAppear + (step->frame & 0x7F));
 	o->flip = flip;
 	/* his eyes, and his black, white as he is hit */
-	level_patch_colours[0] = !silver.eyes ? 0 : silver.eyes == 2 && silver.steps & 1 ? 0xFFF : 0x00F;
+	level_patch_colours[0] = !silver.eyes ? 0 : silver.eyes == 2 && silver.steps & 1 ? 0xFFF : silver.eyes == 1 && o->timer > 30 ? (60 - o->timer) >> 1 : 0x00F;
 	level_patch_colours[1] = !(silver.steps & 1) && keep->invulnerable && keep->hits ? 0xFFF : 0;
 	if (silver.speed)                           /* the slower animation of his ball */
 	{
@@ -1032,25 +1032,18 @@ static uint8_t silver_flees(Object *o)
 				made->b = shape < 2 ? 3 : shape < 6 ? 4 : 5;
 			}
 		}
-		if (o->timer > 66 && !(o->timer - 2 & 7))
+		if (o->timer <= 90 - 3 && o->timer >= 90 - 24 && !(o->timer % 3))       /* Boss4_ExplSpawn */
 			boss_boom(o->x, o->y + 0x10);
 		level_shake = o->timer > 54 ? shake[90 - o->timer] : 0;
 		if (--o->timer)
 			return 0;
 		keep->right = keep->was_max_x;          /* BossFreeCamera, SetPlrRunRight */
-		player.ani_script |= 0xFFFF;
-		player.gnd_speed = 0;
+		boss_run_right();
 		o->timer = 120;
 		o->state = RUNS_AFTER;
 		return 0;
-	case RUNS_AFTER:                            /* Plr_ScnRunRight */
-		if (player.x < cam.pos_x + 0xB8)
-		{
-			player.gnd_speed += 0x20;
-			player.speed_x = player.gnd_speed;
-			player.x += player.gnd_speed >> 8;
-			player.signal = 0;                  /* (the screen's side does not stop him) */
-		}
+	case RUNS_AFTER:
+		boss_runs_right();
 		if (--o->timer)
 			return 0;
 		act_cleared = 2;
@@ -1128,6 +1121,7 @@ static void silver_sonic(Object *o)
 		sound_song = SOUND_NO_SONG;             /* Boss4_Defeated */
 		OBJECT_SOUND(0x8A);
 		act_cleared = 1;                        /* DoActClear: the time stops */
+		player.flags &= ~0x60;
 		keep->left = keep->right;
 		silver.jet = silver.eyes = 0;
 		silver_animate(o, A_BEATEN);
@@ -1141,18 +1135,20 @@ static void silver_sonic(Object *o)
 			boss_boom(o->x, o->y + 0x10);
 		if (!o->timer)
 		{
-			o->timer = 60;                      /* (90, and boss_act_over's 30) */
+			o->timer = 90;
 			o->state = STILL;
 		}
 		break;
 	case STILL:
-		if (!--o->timer)
-			o->state = OVER;
-		break;
+		if (--o->timer)
+			break;
+		act_cleared = 2;
+		o->state = OVER;
+		/* fallthrough */
 	case OVER:
-		boss_act_over();
 		if (tally_then == TALLY_GONE)
 		{
+			hud_gone();                         /* (RemoveHUD) */
 			player_hold(cur_player_chr ? ANI_STAND_TAILS : ANI_STAND);      /* SetPlrWait */
 			player.spr_flags &= 0x7F;
 			player.speed_x = 0;

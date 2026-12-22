@@ -7,7 +7,7 @@ enum
 {
 	PISTON = 0x4F, SIDE_SPRING, CRUSHER_DOWN, CRUSHER_UP, ARROW, SLIDER, TWO_HALVES, RISER, SINKER, PLATFORM_Y, PLATFORM_X,
 	SWITCH_SLIDE, SWITCH_FAR, BAR, WHEEL, TUBE, TUBE_OPEN, LAVA, NUT, CRAB, SLICER, STAR,
-	BLADES = ZONE_MADE, SPIKE, CLAW, GA_EGGMAN, GA_BOMB, GA_BLAST, GA_BURST, GA_SHOT
+	BLADES = ZONE_MADE, SPIKE, CLAW, GA_EGGMAN, GA_BOMB, GA_BLAST, GA_BURST, GA_SHOT, GA_PIECE
 };
 
 /* the zone's own variables */
@@ -17,7 +17,7 @@ typedef struct
 	uint8_t reach;                              /* how far out the arrows are, 0: in */
 	uint8_t scene, scene_step;                  /* act 2's: where it is, and since how many steps */
 	uint8_t bridge;                             /* the steps since the bridge broke, from 1 */
-	uint8_t eggman, held_eggman, held_piece;    /* his frame */
+	uint8_t eggman, held_eggman;                /* his frame */
 	/* wheel()'s, in its step (at fixed addresses they cost less than on the stack) */
 	int8_t wheel_x, wheel_y;                    /* a platform from the centre */
 	int8_t wheel_player_x, wheel_player_y;      /* the player's feet */

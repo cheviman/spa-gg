@@ -634,7 +634,11 @@ static void tube(Object *o)
 	if (o->state == 1)
 	{
 		if (--o->timer)
+		{
+			if (o->timer & 1)
+				sprites_draw(FRAME_TubeLight * 4, player.x - cam.pos_x, cam.pos_y + 0x97 - player.y, &o->held);
 			return;
+		}
 		o->state = 2;
 	}
 	SLOT2_BANK = act_bank;

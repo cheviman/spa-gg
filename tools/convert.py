@@ -45,13 +45,18 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots as slots_of_tiles  # noqa: E402
 import gg_format  # noqa: E402
-from convert_objects import named_layouts, palette_of, picture  # noqa: E402
+from convert_objects import ZONE, frames_of, named_layouts, palette_of, picture  # noqa: E402
+from object_frames import zone_frames, zone_of  # noqa: E402
 from measure import LEVELS, in_zone, read_tiles, read_words  # noqa: E402
 
 BACKDROP = 0x0F0F
 # the sprites' colours, line 1's last entries (10 to 15): Sonic's two palettes on the Pocket (PalSlot 4 and 5, read
 # from a K2GE dump), white, blue, black over skin, red, green; tools/convert_player.py's --map puts them there
 SPRITE_COLOURS = (0xFFF, 0xF55, 0x000, 0x2CF, 0x00F, 0x080)
+TAILS = (0xFFF, 0x08F, 0x000, 0x04F, 0xFC5, 0xF00)       # line 1's last ones with him
+BOSS_SKY = 0xE60                 # the sky behind Neo South Island's boss, which line 1 has too
+OBJECTS = {None: 0.02, "aquatic_relix": 0.06}      # how much the objects' pixels count for each of the level's (the ruin's blocks are large)
+PLAIN = {0xFFF, 0x000}          # of them, the ones Tails has too
 HERE = Path(__file__).resolve().parents[1]
 
 
@@ -88,6 +93,36 @@ FLAMES_MADE_ONE = {0x970: 0xEDA, 0x9A0: 0x670}             # (a window's, 60 cel
 
 
 
+# The palettes that go round (InitLvlPalAni, LvlInit_*: water, waterfalls, lights): each a list of steps, (frames, palette), from the one the act
+# has loaded; tables/stages.txt has them. A colour of theirs that changes is a colour of its own here (its number times 1000h over the 12
+# bits, from CYCLED), whatever else has that colour, in line 0's first entries, which only the level uses; cycles.bin has them for src/level.c.
+CYCLED = 3
+NSI_CYCLES = (((4, 0x35), (4, 0x36), (4, 0x37)), ((18, 0x51), (18, 0x0E)))
+SP_CYCLE = ((10, 0x124), (6, 0x179), (10, 0x17A), (6, 0x179))
+CC_CYCLES = (((8, 0x171), (8, 0x16F)), ((15, 0x1AC), (15, 0x1AD), (15, 0x1AE)), ((6, 0x1AA), (6, 0x1AB)))      # (CC2, 17D to 17F, stays still, and CC3 in act 1: 22 cells)
+AR_CYCLES = (((6, 0x19D), (6, 0x19E), (6, 0x19F)),)
+GA_CYCLES = (((4, 0x1F7), (4, 0x1FE), (4, 0x1FF)), ((4, 0x1FA), (4, 0x1FB), (4, 0x1FC)))        # (GA3's palette is in no cell)
+CYCLES = {"neo_south_island/act1": NSI_CYCLES, "neo_south_island/act2": NSI_CYCLES,
+          "secret_plant/act1": (SP_CYCLE,), "secret_plant/act2": (((6, 0x1C4), (6, 0x1C5), (6, 0x1C6)), SP_CYCLE),
+          "cosmic_casino/act1": CC_CYCLES[:2], "cosmic_casino/act2": CC_CYCLES, "aquatic_relix/act1": AR_CYCLES, "aquatic_relix/act2": AR_CYCLES,
+          "aerobase": (((5, 0x146), (5, 0x147)),), "gigantic_angel/act1": GA_CYCLES, "gigantic_angel/act2": GA_CYCLES}
+
+
+def cycled_palettes(level, collection):
+    """the act's cycles, {palette: its 3 colours, the ones that change marked}"""
+    marked, cycles, number = {}, [], CYCLED
+    for steps in CYCLES.get(level, ()):
+        entries, colours = [], list(collection[steps[0][1]])
+        for i in range(3):
+            if len({collection[p][i] for _, p in steps}) > 1:
+                colours[i] |= number << 12
+                number += 1
+                entries.append(i)
+        marked[steps[0][1]] = tuple(colours)
+        cycles.append((steps, entries))
+    return marked, cycles
+
+
 def in_flames(cell):
     return [FLAME_COLOURS.get(c, c) for c in cell]
 
@@ -97,10 +132,10 @@ def distance(a, b):
     return sum(((a >> k & 15) - (b >> k & 15)) ** 2 for k in (0, 4, 8))
 
 
-def pack(sets, shared, tries=3000):
+def pack(sets, shared, tries=3000, cycled=frozenset()):
     """Two lines of colours that every cell's colours fit in one of: line 0 at most 15, line 1 at most 15 with the
     shared colours (the sprites') always in it, line 1's others as few as can be found. Only the sets no other set holds are placed; each, in a shuffled order
-    (a fixed seed), goes where it adds the fewest colours. None when no try fits."""
+    (a fixed seed), goes where it adds the fewest colours. The cycled ones are line 0's. None when no try fits."""
     if len(set().union(*sets) - set(shared)) > 15 + 15 - len(shared):
         return None                             # more colours than the two lines hold, however they are placed
     maximal = sorted((s for s in sets if not any(s < t for t in sets)), key=lambda s: (-len(s), sorted(s)))
@@ -110,9 +145,9 @@ def pack(sets, shared, tries=3000):
         order = list(maximal)
         if attempt:
             shuffle(order)
-        lines = [set(), set(shared)]
+        lines = [set(cycled), set(shared)]
         for s in order:
-            options = [(len(s - lines[n]), n) for n in (0, 1) if len(lines[n] | s) <= 15]
+            options = [(len(s - lines[n]), n) for n in ((0,) if s & cycled else (0, 1)) if len(lines[n] | s) <= 15]
             if not options:
                 break
             lines[min(options)[1]] |= s
@@ -124,11 +159,67 @@ def pack(sets, shared, tries=3000):
     return best
 
 
+FAR = 1 << 20                   # a distance no colour has: never taken
+
+
+def fitted(groups, line0, line1, own, fixed, barred, objects, players):
+    """The colours that did not fit, by cell: each group of cells (its colours' Counter, how many times it is there) goes in the line where
+    its colours are nearest to the line's, and the entries of the two lines that are not fixed change for any colour of the act that makes
+    the sum of the distances less. own: line 1's that only their own colour takes (the player's); barred: in neither line; objects: the
+    pixels of each colour in the act's objects, which have line 1 with each of players' colours in place of the fixed ones. Gives the two
+    lines and each group's (line, {colour: the line's})."""
+    import numpy as np                          # (the Python of the build, which takes pack from here, has not got it)
+    colours = sorted({c for held, _ in groups for c in held} | set(line0) | set(line1) | set(objects) | {c for line in players for c in line})
+    number = {c: i for i, c in enumerate(colours)}
+    held = np.zeros((len(groups), len(colours)), np.int64)
+    for g, (counts, times) in enumerate(groups):
+        for c, n in counts.items():
+            held[g, number[c]] = n * times
+    far = np.array([[0 if c == into else FAR if max(c, into) >= 0x1000 or into in own or into in barred else distance(c, into)
+                     for into in colours] for c in colours], np.int64)
+    of_objects = np.array([objects.get(c, 0) for c in colours], np.int64)
+    plain = np.array([[distance(c, into) if max(c, into) < 0x1000 else FAR for into in colours] for c in colours], np.int64)
+    kept = [plain[:, [number[c] for c in line]].min(1) for line in players]
+    lines = [[number[c] for c in line0], [number[c] for c in line1]]
+
+    def objects_cost(line):                     # (the mean of the players')
+        others = plain[:, [n for n in line if colours[n] not in fixed]].min(1)
+        return sum(int(of_objects @ np.minimum(others, own_line)) for own_line in kept) // len(kept)
+
+    cost = lambda line: held @ far[:, line].min(1)
+    costs = [cost(line) for line in lines]
+    free = [c for c in colours if c < 0x1000 and c not in own and c not in barred]
+    while True:
+        best = int(np.minimum(*costs).sum()) + objects_cost(lines[1]), None
+        for n, line in enumerate(lines):
+            for k, entry in enumerate(line):
+                if colours[entry] in fixed:
+                    continue
+                rest = far[:, line[:k] + line[k + 1:]].min(1)
+                for c in free:
+                    if number[c] not in line:
+                        total = int(np.minimum(held @ np.minimum(rest, far[:, number[c]]), costs[1 - n]).sum())
+                        total += objects_cost(line[:k] + [number[c]] + line[k + 1:] if n else lines[1])
+                        if total < best[0]:
+                            best = total, (n, k, number[c])
+        if not best[1]:
+            break
+        n, k, c = best[1]
+        lines[n][k] = c
+        costs[n] = cost(lines[n])
+    ways = []
+    for g, (counts, _) in enumerate(groups):
+        n = int(costs[1][g] < costs[0][g])
+        ways.append((n, {c: colours[lines[n][int(far[number[c], lines[n]].argmin())]] for c in counts}))
+    return [[colours[i] for i in line] for line in lines], ways, int(np.minimum(*costs).sum())
+
+
 # a cell gets the priority bit when plane 1 shows in more than half of its pixels: a waterfall is a mesh of half of them,
 # through which the Pocket shows him, and here he would not be seen at all; and one where it shows less (an arc
 # of a ring, the edge of a trunk) is drawn under Sonic, or its plane 2 pixels would hide him (all of his body, as
 # he ran past a row of rings)
 PRIORITY_PIXELS = 33
+WEIGHT = 0.3                    # how much the cells that have a colour count, against its distance, to choose the ones made one
 
 ROM_BASE = 0x200000
 LEVEL_TABLE = 0x39DE1A          # LevelTable: 14 bytes an act, BgPal at 10
@@ -136,8 +227,8 @@ RING_TILES = (1, 2, 3, 4)       # plane 1's ring, left to right and top to botto
 RING_TILE_DATA = 0x242442       # RingTileData: 4 frames of those 4 tiles, 16 bytes each
 
 
-def ring_frames(rom):
-    """The ring's 4 frames: {tile: its 64 colour numbers}, as read_tiles gives a tile"""
+def ring_frames(rom, moved=(0, 0)):
+    """The ring's 4 frames: {tile: its 64 colour numbers}, as read_tiles gives a tile; moved: its pixels so many to the right and down"""
     frames = []
     for n in range(4):
         frame = {}
@@ -145,12 +236,42 @@ def ring_frames(rom):
             at = RING_TILE_DATA - ROM_BASE + n * 64 + k * 16
             rows = [int.from_bytes(rom[at + 2 * y:at + 2 * y + 2], "little") for y in range(8)]
             frame[tile] = [row >> (14 - 2 * x) & 3 for row in rows for x in range(8)]
-        frames.append(frame)
+        whole = {(k % 2 * 8 + n % 8 + moved[0], k // 2 * 8 + n // 8 + moved[1]): colour
+                 for k, tile in enumerate(RING_TILES) for n, colour in enumerate(frame[tile]) if colour}
+        frames.append({tile: [whole.get((k % 2 * 8 + n % 8, k // 2 * 8 + n // 8), 0) for n in range(64)] for k, tile in enumerate(RING_TILES)})
     return frames
 
 
 BOSS_ACT = "neo_south_island/act2"
 BOSS_PLANE1 = range(338, 340), range(39, 42)    # its 16x16 cells: src/boss.c takes them away as the boss comes
+
+
+# Gigantic Angel 2's bridge (Obj7A, Obj79), which Eggman breaks: spa has 13 sprites side by side. Here it is the act's cells while it
+# stands, and its 16x16 cells are in the walls' list (src/zone_gigantic_angel_badniks.c takes them as its pieces fall)
+BRIDGE_ACT = "gigantic_angel/act2"
+BRIDGE_X, BRIDGE_TOP, BRIDGE_PIECES = 0x180, 0x4BF, 13      # its left edge, its first line (y bottom-up)
+BRIDGE_FRAME = [("GAPlfrmC_f0", 0xC2)]                      # a piece, from 8 pixels left of its point and 7 over it
+BRIDGE_COLOURS = {0x09F: 0x08F, 0x00B: 0x00C}               # its colours the act's lines do not have
+
+
+def bridge_piece(decomp, rom):
+    """its 64 colours, None where it is clear"""
+    pixels = picture(rom, BRIDGE_FRAME, named_layouts(Path(decomp, "assets", "sprites")))
+    colours = [pixels.get((n % 8 - 8, n // 8 - 7)) for n in range(64)]
+    return [BRIDGE_COLOURS.get(c, c) for c in colours]
+
+
+# Sky Chase's rings (Obj67), which spa has as sprites: here they are the act's cells, as the other acts' rings (Tails's plane is the 8 sprites
+# of its lines), and the 16x16 cells they touch are in the walls' list (src/zone_sky_chase.c takes them)
+RINGS_ACT = "sky_chase"
+RINGS_PALETTE = 4                               # of plane 1's: 1Bh, the sprite's
+RINGS_MOVED = 1, -1                             # the sprite's pixels from where the cells have them
+
+
+def placed_rings(level_dir, rows):
+    """the first 8x8 cell (x, y down) of the 4 of each"""
+    lines = [line.split() for line in Path(level_dir, "objects.txt").read_text(encoding="utf-8").splitlines()]
+    return [(int(words[3], 16) // 8 - 1, rows - 1 - int(words[4], 16) // 8) for words in lines if words[:2] == ["obj", "67"]]
 
 
 def wall_places(level_dir, rows):
@@ -172,6 +293,10 @@ def wall_places(level_dir, rows):
     if level in CAPSULES:
         columns, lines = capsule_places(level, rows)
         places |= {(x, y) for x in columns for y in lines}
+    if Path(level_dir).name == RINGS_ACT:
+        places |= {((x + i) // 2, (y + j) // 2) for x, y in placed_rings(level_dir, rows) for i in (0, 1) for j in (0, 1)}
+    if level == BRIDGE_ACT:
+        places |= {(BRIDGE_X // 16 + n, (rows * 8 - 1 - BRIDGE_TOP) // 16) for n in range((BRIDGE_PIECES + 1) // 2)}
     return sorted(places)
 
 
@@ -220,27 +345,17 @@ def capsule_pictures(decomp, rom, rows, level):
         for layers in (CAPSULE_CLOSED, CAPSULE_OPEN)]
 
 
-def ramp_cells(level_dir, rows, columns):
-    """the 8x8 cells, by rows, along the ramps he runs up (object 14h's paths): he is in front of plane 1 there (PathMove_InitWk's
-    SPR_FRONT), so they get no priority"""
-    points = []
-    for line in Path(level_dir, "paths.txt").read_text(encoding="utf-8").splitlines()[1:]:
-        points += [tuple(int(v, 16) for v in line.split("#")[0].split())]
-    cells = set()
-    for line in Path(level_dir, "objects.txt").read_text(encoding="utf-8").splitlines():
-        parts = line.split()
-        if parts[:2] != ["obj", "14"] or parts[5] != "point":
-            continue
-        n = int(parts[6])
-        while points[n + 1][0]:
-            (x0, y0), (x1, y1) = points[n], points[n + 1]
-            steps = max(abs(x1 - x0), abs(y1 - y0), 1)
-            for i in range(0, steps + 1, 4):
-                x, y = x0 + (x1 - x0) * i // steps, rows * 8 - 1 - (y0 + (y1 - y0) * i // steps)
-                cells |= {r * columns + c for r in range((y - 18) // 8, (y + 18) // 8 + 1)
-                          for c in range((x - 18) // 8, (x + 18) // 8 + 1) if 0 <= r < rows and 0 <= c < columns}
-            n += 1
-    return cells
+def objects_colours(rom, decomp, level, pixels):
+    """the colours of the act's objects that have to find theirs in line 1, by how many pixels, so many that all are OBJECTS of the level's"""
+    act = level.replace("/", "_")
+    zone = zone_frames(zone_of(act))
+    ZONE.setdefault(zone_of(act), zone)
+    named, use = named_layouts(Path(decomp, "assets", "sprites")), Counter()
+    for name, layers in frames_of(act):
+        if layers and not name.startswith((*getattr(zone, "OWN_ENTRIES", {}), "Shield", "Star_", "TailsTails")):
+            use.update(c for c in picture(rom, layers, named).values() if c is not None)
+    total = sum(use.values())
+    return {c: int(n * pixels * OBJECTS.get(zone_of(act), OBJECTS[None]) / total) for c, n in use.items()}
 
 
 def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
@@ -255,12 +370,21 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
         planes.append(cells_of(words, width, blocks))
         ids, _ = read_words(in_zone(level_dir, f"palettes_plane{n}.txt"))
         palettes.append(ids[:ids.index(0xFFFF)] if 0xFFFF in ids else ids)
+    plain = collection
+    marked, cycles = cycled_palettes(level, collection)
+    collection = {n: marked.get(n, c) for n, c in enumerate(collection)}
     front, back = planes
     rows, columns = len(front), len(front[0])
+    if level == RINGS_ACT:
+        for x, y in placed_rings(level_dir, rows):
+            for k, tile in enumerate(RING_TILES):
+                front[y + k // 2][x + k % 2] = tile, RINGS_PALETTE, False, False
     rom = Path(decomp, "rom", "sonic.ngc").read_bytes()
     at = LEVEL_TABLE - ROM_BASE + LEVELS.index(level) * 14 + 10
     backdrop = collection[int.from_bytes(rom[at:at + 2], "little")][0]
-    frames = ring_frames(rom)
+    frames = ring_frames(rom, RINGS_MOVED if level == RINGS_ACT else (0, 0))
+    if level == RINGS_ACT:
+        tiles[RING_TILES[0]:RING_TILES[-1] + 1] = [frames[0][tile] for tile in RING_TILES]
 
     # the merged cells: 64 colours each (BACKDROP where both planes are transparent), and whether plane 1 shows
     merged, shows, made = [], [], {}            # made: a pair of plane cells is worked out once
@@ -278,9 +402,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
             merged.append(made[pair][0])
             shows.append(made[pair][1])
 
-    for cell in ramp_cells(level_dir, rows, columns):
-        shows[cell] = False
-    opened = {}                                 # the capsule's cells once open: their 64 colours
+    opened = {}                                 # the capsule's cells once open, the bridge's once broken: their 64 colours
     if level in CAPSULES:
         closed, burst = capsule_pictures(decomp, rom, rows, level)
         across, down = capsule_places(level, rows)
@@ -292,6 +414,15 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
                 cells = [tuple(image.get((x * 8 + n % 8, y * 8 + n // 8), under[n]) for n in range(64)) for image in (closed, burst)]
                 merged[y * columns + x], opened[x, y] = cells
                 shows[y * columns + x] = False
+
+    if level == BRIDGE_ACT:
+        piece = bridge_piece(decomp, rom)
+        y = (rows * 8 - 1 - BRIDGE_TOP) // 8
+        for x in range(BRIDGE_X // 8, BRIDGE_X // 8 + (BRIDGE_PIECES + 1) // 2 * 2):
+            opened |= {(x, y + k): merged[(y + k) * columns + x] for k in (0, 1)}
+        for x in range(BRIDGE_X // 8, BRIDGE_X // 8 + BRIDGE_PIECES):
+            merged[y * columns + x] = tuple(under if c is None else c for c, under in zip(piece, opened[x, y]))
+            shows[y * columns + x] = False
 
     # the ring cells: a kind for each pair of ring tile and plane 2 cell; each kind's 4 frames and the cell without
     # the ring go after the grid's cells, so that the colours are packed with them
@@ -329,8 +460,10 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     # taking the other's (the merges are in info.json, and the Pocket's picture is drawn with them)
     colours_of = {cell: frozenset(cell) - {BACKDROP} for cell in set(merged)}
     use = Counter(c for cell in merged for c in colours_of[cell])
+    cycled = frozenset(c for c in use if c >= CYCLED << 12)
     same = {c: FLAMES_MADE_ONE.get(c, c) if level == FLAMES[0] else c for c in use}
-    while True:
+
+    def packed_with(same, tries=3000):
         made_one = {cell: frozenset(same[c] for c in held) for cell, held in colours_of.items()}
         sets = [made_one[cell] for cell in merged]
         for k in range(len(ring_kinds)):        # a ring's frames share a line
@@ -338,21 +471,101 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
             sets[at:at + 4] = [frozenset().union(*sets[at:at + 4])] * 4
         for c, k in ring_cell.items():
             sets[c] = sets[grid_cells + k * 5]
-        packed = pack(set(sets), shared)
+        found = pack(set(sets), shared, tries, cycled)
+        if found and level == BOSS_ACT and len(found[1]) >= CAPSULE_ENTRY:       # (that entry stays free)
+            found = None
+        return found, sets
+
+    while True:
+        packed, sets = packed_with(same)
         if packed:
             break
         kept = sorted(c for c in set(same.values()) if c < 0x1000)
-        a, b = min(((a, b) for i, a in enumerate(kept) for b in kept[i + 1:]), key=lambda pair: (distance(*pair), pair))
-        gone, into = (a, b) if (use[a], a) < (use[b], b) else (b, a)
+        if level == BOSS_ACT:                   # (the capsule's yellow has an entry of its own)
+            kept = [c for c in kept if c != CAPSULES[level][3][0x0EE]]
+        weight = Counter()                      # the cells each one has now
+        for c, into in same.items():
+            weight[into] += use[c]
+        a, b = min(((a, b) for i, a in enumerate(kept) for b in kept[i + 1:]),
+                   key=lambda pair: (distance(*pair) * min(weight[c] for c in pair) ** WEIGHT, pair))
+        gone, into = (a, b) if (weight[a], a) < (weight[b], b) else (b, a)
         for c in same:
             if same[c] == gone:
                 same[c] = into
+    # then the worst ones are given back, or made one with a closer one, or change places with one that costs less, as long as the
+    # lines still hold them all
+    if any(c != into for c, into in same.items()):
+        better = True
+        barred = {CAPSULES[level][3][0x0EE]} if level == BOSS_ACT else set()    # (the capsule's yellow, an entry of its own)
+        while better:
+            better = False
+            for c in sorted((c for c in same if same[c] != c and c < 0x1000), key=lambda c: (-use[c] * distance(c, same[c]), c)):
+                far = distance(c, same[c])
+                for into in sorted({c, *(v for v in same.values() if v < 0x1000)} - barred, key=lambda into: (distance(c, into), into)):
+                    if distance(c, into) >= far:
+                        break
+                    trial = {k: into if k == c else v for k, v in same.items()}
+                    found, held = packed_with(trial, 300)
+                    if found:
+                        same, packed, sets, better = trial, found, held, True
+                        break
+                if better:
+                    break
+                ways = []
+                kept = {v for v in same.values() if v < 0x1000}
+                for gone in kept - set(shared) - {c} - barred:
+                    trial = {k: c if k == c else v for k, v in same.items()}
+                    for k in [k for k in trial if trial[k] == gone]:
+                        trial[k] = min(kept - {gone} - barred | {c}, key=lambda into: (distance(k, into), into))
+                    ways.append((sum(use[k] * distance(k, v) for k, v in trial.items() if v < 0x1000), gone, trial))
+                now = sum(use[k] * distance(k, v) for k, v in same.items() if v < 0x1000)
+                for cost, gone, trial in sorted(ways, key=lambda way: way[:2]):
+                    if cost >= now:
+                        break
+                    found, held = packed_with(trial, 300)
+                    if found:
+                        same, packed, sets, better = trial, found, held, True
+                        break
+                if better:
+                    break
     line0, line1 = packed
+    error = 0                                   # a pixel's distance to spa's
+    ways = {}                                   # a merged cell's number: its line and its colours'
+    if any(c != into for c, into in same.items()) and level != FLAMES[0]:
+        yellow = {CAPSULES[level][3][0x0EE]} if level == BOSS_ACT else set()
+        times = Counter(ring_cell.values())
+        kinds = {}                              # the cells that share a line and their colours: the rings' four frames, the others alone
+        for c, cell in enumerate(merged):
+            k = (c - grid_cells) // 5
+            if c in ring_cell or grid_cells <= c < wall_first and (c - grid_cells) % 5:
+                if not (grid_cells <= c < wall_first and (c - grid_cells) % 5 == 4):
+                    continue
+            key = tuple(merged[c:c + 4]) if grid_cells <= c < wall_first and (c - grid_cells) % 5 == 0 else (cell,)
+            kinds.setdefault(key, [0, []])
+            kinds[key][0] += times[k] if len(key) == 4 else 1
+            kinds[key][1] += range(c, c + len(key))
+        groups = [(Counter(v for cell in key for v in cell if v != BACKDROP), n * (4 // len(key))) for key, (n, _) in kinds.items()]
+        unused = sorted({v for held_, _ in groups for v in held_ if v < 0x1000} - set(line0) - set(shared), reverse=True)
+        line0 = list(line0) + unused[:15 - len(line0)]
+        boss = {BOSS_SKY} if level == BOSS_ACT else set()       # (what shows round the boss: tools/convert_boss.py)
+        if boss - set(line1):
+            line1 = list(line1)
+            line1[min(range(len(line1)), key=lambda e: distance(line1[e], BOSS_SKY))] = BOSS_SKY
+        (line0, line1), found, now = fitted(groups, line0, list(line1) + list(shared), set(shared) - PLAIN, set(shared) | cycled | boss, yellow,
+                                              objects_colours(rom, decomp, level, len(merged) * 64 * 4), (shared, TAILS))
+        line1 = line1[:len(line1) - len(shared)]
+        for (n, way), (_, cells) in zip(found, kinds.values()):
+            ways |= {c: (n, way) for c in cells}
+        for c, k in ring_cell.items():
+            ways[c] = ways[grid_cells + k * 5]
+        error = now / 4 / len(merged) / 64
+    line0 = sorted(line0, key=lambda c: (c < CYCLED << 12, c))
     held = set(line0)
+    original = merged
     made_one = {cell: tuple(same.get(c, c) for c in cell) for cell in colours_of}
-    merged = [made_one[cell] for cell in merged]
+    merged = [tuple(ways[n][1].get(c, c) for c in cell) if n in ways else made_one[cell] for n, cell in enumerate(merged)]
     flames = [c for c in line1 if c >= 0x1000]
-    assert max(line0, default=0) < 0x1000, "the flames' colours are in line 0"
+    assert not any(0x1000 <= c < CYCLED << 12 for c in line0), "the flames' colours are in line 0"
     line1 = [c for c in line1 if c < 0x1000]
     line1 += [None] * (15 - len(shared) - len(line1) - len(flames)) + flames + list(shared)
     assert not flames or line1[FLAME_ENTRY - 1:FLAME_ENTRY + 1] == flames
@@ -370,7 +583,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     tile_ids, tile_data, entries = {}, [], []
     ring_tiles, gone, wall_gone, turned = [[] for _ in frames], [], [], {}
     for number, (cell, s) in enumerate(zip(merged, sets)):
-        line = 0 if s <= held else 1
+        line = ways[number][0] if number in ways else 0 if s <= held else 1
         priority = number < grid_cells and shows[number]
         if number in ring_cell:                 # its tile's number is known once the others are counted
             entries.append((ring_cell[number], line << 14 | priority << 15))
@@ -391,7 +604,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
     for frame in ring_tiles:
         tile_data += frame
     # each block column's rings: where they start in the list, then (row of 16 pixels) * 2 + (right half)
-    places = sorted({(c % columns // 2, c // columns // 2) for c in ring_cell})
+    places = sorted({(c % columns // 2, c // columns // 2) for c in ring_cell} - set(walls))
     seen = {y for _, y in places} | {y for _, y in walls}
     if seen and max(seen) - min(seen) > 127:    # (a byte has the row less 128 when it is past: no two may be the same)
         sys.exit(f"{level}: rings on rows {min(seen)} to {max(seen)}, more than a byte counts")
@@ -428,6 +641,15 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
         for (x, y), cells in zip(walls, wall_under)))
     (folder / "slots.bin").write_bytes(bytes(v for pair in slots for v in pair))
     (folder / "tiles.bin").write_bytes(b"".join(tile_data))
+    # cycles.bin: how many cycles, how many entries of line 0 from 1; each cycle: its steps, its entries, and each step's frames and colours
+    data = bytearray((sum(bool(entries) for _, entries in cycles), len(cycled)))
+    for steps, entries in cycles:
+        assert all(collection[steps[0][1]][i] in cycled for i in entries), f"{level}: a cycle's colour is in no cell"
+        if entries:
+            data += bytes((len(steps), len(entries)))
+            for frames, number in steps:
+                data += bytes((frames,)) + b"".join(((plain[number][i]).to_bytes(2, "little")) for i in entries)
+    (folder / "cycles.bin").write_bytes(data)
     (folder / "palette.bin").write_bytes(gg_format.cram_bytes(palette))
     (folder / "blocks.bin").write_bytes(b"".join(e.to_bytes(2, "little") for b in block_list for e in b))
     (folder / "map.bin").write_bytes(b"".join(n.to_bytes(2, "little") for n in block_map))
@@ -467,9 +689,9 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
             image.save(folder / picture)
     info = {"act": level, "size": [columns * 8, rows * 8], "blocks wide": columns // 4, "tiles": len(tile_data),
             "blocks": len(block_list), "rings": len(places), "ring tiles": len(ring_kinds), "line 0": len(line0), "line 1": len(set(line1) - {0} - set(shared)),
-            "line 1 shared": sorted(f"{c:03X}" for c in shared if any(c in cell for cell in made_one.values())),
+            "line 1 shared": sorted(f"{c:03X}" for c in shared if any(c in cell for cell in merged)),
             "backdrop": f"{backdrop:03X}", "priority cells": sum(shows), "pixels that differ": differ,
-            "colours made one": {f"{c:03X}": f"{into:03X}" for c, into in sorted(same.items()) if c != into}}
+            "cycled": len(cycled), "error": round(error, 3)}
     (folder / "info.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"{name}: {time.perf_counter() - took:.1f} s", flush=True)
     return info
@@ -487,11 +709,10 @@ def main():
     took = time.perf_counter()
     with ThreadPoolExecutor(args.threads) as pool:
         infos = list(pool.map(lambda act: convert(args.decomp, collection, act, args.out), args.acts))
-    print(f"{'act':<24} {'size':>11} {'tiles':>5} {'blocks':>6} {'line0':>5} {'line1':>5} {'prio':>5} {'differ':>6}"
-          " merged")
+    print(f"{'act':<24} {'size':>11} {'tiles':>5} {'blocks':>6} {'line0':>5} {'line1':>5} {'prio':>5} {'differ':>6}")
     for i in infos:
         print(f"{i['act']:<24} {'x'.join(map(str, i['size'])):>11} {i['tiles']:>5} {i['blocks']:>6} {i['line 0']:>5}"
-              f" {i['line 1']:>5} {i['priority cells']:>5} {i['pixels that differ']:>6} {len(i['colours made one']):>6}")
+              f" {i['line 1']:>5} {i['priority cells']:>5} {i['pixels that differ']:>6} cycled {i['cycled']}, error {i['error']}")
     print(f"all: {time.perf_counter() - took:.1f} s")
     sys.exit(1 if any(i["pixels that differ"] for i in infos) else 0)
 

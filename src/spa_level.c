@@ -55,7 +55,7 @@ unsigned char tile_queue[QUEUE_TILES * 4];      /* the tiles' queue: the act's t
 unsigned char *tile_queue_head, *tile_queue_end;    /* the next to send, the end */
 unsigned char tiles_bank;                       /* LEVEL_TILES_BANK, for the assembly */
 unsigned char flush_cap;                        /* the tiles level_flush_tiles sends at most */
-static unsigned char scroll_x, scroll_y;        /* the scroll registers for the camera, set in the step */
+unsigned char scroll_x, scroll_y;               /* the scroll registers for the camera, set in the step */
 unsigned char queue_cells[QUEUE_CELLS * 4];      /* the name table's queue: place, entry (2 bytes each) */
 unsigned char *queue_head, *queue_end;
 unsigned char run_count;                        /* the cells of a run (level_column_run, level_row_run) */
@@ -64,8 +64,8 @@ unsigned int run_entry, run_tile, run_slot_at;  /* the assembly's own */
 
 static unsigned int window_x, window_y;         /* the window's top left cell */
 static unsigned int window_place_y;             /* (window_y % 28) * 32 */
-static unsigned char map_row_bank[LEVEL_HEIGHT];
-static const unsigned char *map_row_at[LEVEL_HEIGHT];
+unsigned char map_row_bank[LEVEL_HEIGHT];
+const unsigned char *map_row_at[LEVEL_HEIGHT];
 
 void level_column_run(const unsigned char *cells) __naked;
 void level_row_run(const unsigned char *cells) __naked;

@@ -7,6 +7,12 @@ CRAB = [(0x13C7, -8, -23), (0x13E6, -8, -15), (0x13E7, -8, -7), (0x13EB, -16, -1
         (0x13D1, 0, -7), (0x13D2, 8, -15), (0x13D3, 8, -7), (0x13D4, 2, -23)]      # Shellcrk_f4 without its arm
 SPARKS = (0, 4, 8, 12, 16, 20, 22)              # Obj4F_Loop's: how far out each frame of the sparks is
 
+
+def tube_light(rom, named):
+    """PathMove_InitDl's sprite (60BEh), in the gap of the tube's door behind the player"""
+    return {(x - 4, y + dy): 0xFFF for x in range(8) for y in range(8) for dy in (-19, -11, 5)}
+
+
 FRAMES = [
     *series("Obj4F_Loop", 3, 0xC1),
     *[(f"PistonSpark_{k}", [(f"Obj4F_Loop_f{k + 3}", 0xC1, dx, 0), (f"Obj4F_Loop_f{k + 3}", 0xC1, dx, 1)])
@@ -39,10 +45,11 @@ FRAMES = [
     ("GABridge", [("GAPlfrmC_f0", 0xC2)]),
     *[(f"GA2_Eggman_{k}", [(f"{name}_f{n}", 0x1D3), (f"{name}_f{n + 1}", 0x1D2), (f"GA2Cutscn_f{lever}", 0x1D2)])     # with his lever
       for k, (name, n, lever) in enumerate((("GA2", 0, 6), ("GA2Cutscn", 0, 6), ("GA2Cutscn", 2, 6), ("GA2Cutscn", 4, 7)))],
+    ("TubeLight", [(tube_light, None)]),
     ("SPDoor", [("Obj2B_Loop_f0", 0x89), ("Obj2B_Loop_f1", 0x12A)]),        # src/object_2b.h
     *series("MovSpikes", 2, 0x89),                                          # src/object_68.h
 ]
-AS_IT_IS = ("Obj4F_Loop", "PistonSpark", "Crusher", "GAPlfrm", "GABall", "GABar", "GARotPlfrm", "GASw", "Nut_", "Asteron_up", "SPDoor", "GABridge", "GA2_Eggman",
+AS_IT_IS = ("Obj4F_Loop", "PistonSpark", "Crusher", "GAPlfrm", "GABall", "GABar", "GARotPlfrm", "GASw", "Nut_", "Asteron_up", "SPDoor", "TubeLight", "GABridge", "GA2_Eggman",
             "MovSpikes", "GABomb", "GABlast", "GABurst", "GABossShot", "GAEggman")
 ALL_TURNS = ("GAArrow",)
 

@@ -18,13 +18,14 @@
 #include "anim.h"
 #include "game.h"
 #include "tally.h"
+#include "ending.h"
 
 #define FADING 6                                /* tally.c's FADE */
 
 enum { RING = ZONE_MADE, TWINKLE, SHOT, ROCKET, BANG, BLAST };         /* the objects made in play */
 
 /* Super Sonic's states, then the ones of the end (PlayerAction 1 to 5) */
-enum { WAIT_BOSS, FLY_IN, FLY, DASH, HURT, KNOCKED, TO_SPOT, AT_SPOT, PAUSE, THROUGH, DRIFT, REST };
+enum { WAIT_BOSS, FLY_IN, FLY, DASH, HURT, KNOCKED, TO_SPOT, AT_SPOT, PAUSE, THROUGH, DRIFT, REST, OUT };
 /* the machine's */
 enum { COMING, APPEAR, MOVE_IN, WAIT_START, ADVANCE, FIGHT, FLY_AHEAD, BEATEN, WHITE, END_WAIT, BODY_FALL, EGGMAN_WAIT, EGGMAN_FALL, OVER };
 
@@ -42,6 +43,7 @@ typedef struct
 	uint8_t ring_timer, ring_row, ring_wait;    /* the countdown's; the script of the rows */
 	uint8_t held_gun, held_craft;
 	uint8_t sent;                               /* the stars' tiles are in VRAM */
+	uint8_t drift;                              /* how far the picture has gone by itself, a pixel every other step (Plr_CSCamFollow) */
 } Space;
 _Static_assert(sizeof(Space) <= ZONE_RAM, "Space");
 #define OBJECT_BYTES 32
@@ -469,7 +471,10 @@ static void draw_scenery(void)
 	if (sat_count >= most)
 		return;
 	point_room = most - sat_count;
-	point_x = space.view_x;
+	point_x = space.view_x + space.drift;
+#ifndef DIRECT
+	closing_x = point_x;
+#endif
 	point_y = space.view_y - 64 + 24 - 4 - 1;
 	point_after = death_mode ? KEPT_TILE - 1 : 0;
 	hide[0] = hide[2] = 210;                    /* (past the last X: no box) */
@@ -560,7 +565,7 @@ static void colours(void)
 	static uint8_t faded;
 	if (tally_phase >= TALLY_STILL)             /* the other entries are the text's */
 		sky.count = 1;
-	if (tally_phase >= FADING)
+	if (tally_phase == FADING)
 	{
 		if (++faded == 3)
 		{
@@ -579,7 +584,7 @@ static void colours(void)
 		memcpy(sky.colours + FLAMES, flames[flame], sizeof flames[0]);
 	}
 	sky.colours[BODY_BLACK] = space.flash & 1 ? 0xFFF : 0x000;
-	sky.glow = space.steps & 1 ? 0x0FF : 0x0DF;
+	sky.glow = space.steps & 1 ? 0xFFF : 0x0DF;
 }
 
 /* ---- Super Sonic ---- */
@@ -765,14 +770,38 @@ static void hero_draw(void)
 	draw(frame, 0, hero.x, hero.y - (hero.state == HURT && hero.ani & 2 ? 4 : 0), &hero.held);
 }
 
-/* with no rings left (Death_SuperOut), or no time: he is Sonic again and falls as in the other acts (player.c) */
-static void hero_dies(void)
+/* he is Sonic again, the act's player, where Super Sonic is */
+static void hero_out(void)
 {
 	space.dead = 1;
 	player.x = cam.pos_x + hero.x - space.view_x;
 	player.y = cam.pos_y + hero.y - space.view_y;
-	if (!death_mode)
-		player_kill();
+}
+
+/* Death_SuperOut: with no rings left he goes down past the screen first */
+static void hero_falls(void)
+{
+	hero_out();
+	hero.state = OUT;
+	hero.speed_y = 0;
+	death_mode = 1;                             /* DoDeath */
+	player.state = ST_DEATH_WAIT;
+	player.ani_script = 0xFFFF;                 /* PlrAni_SupOut's frames are the walk's, 2 steps each */
+	player.gnd_speed = 0x300;
+	player.ani_frame = player.ani_tmr = 0;
+	player.spr_flags = 0x18;
+}
+
+static void hero_drop(void)                     /* Death_SuperDrop */
+{
+	hero.speed_y -= 0x80;
+	move_y(&hero);
+	hero_out();
+	if (space.view_y + 0x97 - hero.y <= 0xA0)
+		return;
+	hero.state = REST;
+	death_mode = 0;
+	player_kill();                              /* and up he goes, as in the other acts (player.c) */
 }
 
 /* ---- the rings ---- */
@@ -806,7 +835,7 @@ static void ring_countdown(void)
 	space.ring_timer = 0;
 	game_add_rings(-1);
 	if (!ring_count)
-		hero_dies();
+		hero_falls();
 }
 
 /* ---- the machine ---- */
@@ -945,6 +974,7 @@ static void boss_steps(void)
 		if (!space.hits)
 		{
 			space.flash = 0;
+			hud_gone();
 			boss.state = BEATEN;
 			break;
 		}
@@ -1020,6 +1050,7 @@ static void boss_steps(void)
 		boss.state = OVER;
 		game_score(4, 1);                       /* LvlCS_GameClear */
 		act_cleared = 2;
+		tally_then = TALLY_THEN;
 		player.x = cam.pos_x - 200;             /* (his pose is not seen: tally.c) */
 		player.y = cam.pos_y;
 		cam.min_x = cam.max_x = cam.pos_x;
@@ -1308,6 +1339,7 @@ void zone_chaotic_space(void) __banked
 	if (!space.begun)
 		begin();
 	space.steps++;
+	space.drift += space.steps & 1;
 	if (!death_mode)
 	{
 		scroll();
@@ -1326,15 +1358,17 @@ void zone_chaotic_space(void) __banked
 	}
 	else
 	{
-		if (!space.dead)                        /* the time is over (game.c) */
-			hero_dies();
+		if (hero.state == OUT)
+			hero_drop();
+		else if (!space.dead)                   /* the time is over (game.c) */
+			hero_out();
 		if (boss.x - space.view_x < 240)        /* it flies on: GAME OVER needs its lines' 8 sprites */
 			space.body_x = boss.x += 4;
 	}
 	place_body();
 	sky_top(space.view_y - 61);
 	colours();
-	if (tally_phase >= FADING)
+	if (tally_phase == FADING)
 		return;
 	/* the first ones are over the others, and the ones a line of 8 sprites shows: he and the rockets take turns */
 	find_objects(sky.there);
