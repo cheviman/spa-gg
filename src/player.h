@@ -67,6 +67,7 @@ typedef struct
 
 extern uint8_t player_steps;        /* counts the steps: tools/compare_steps.py reads it with the record */
 extern Player player;
+extern uint8_t player_still;        /* the place he stands at is known (player.c): 0 at an act's start */
 extern uint8_t pad_hold, pad_press; /* spa's Joypad +0 and +1 (4D40, 4D41) */
 
 void player_step(void) __banked;

@@ -165,8 +165,10 @@ LEFT_OUT_SOURCES = ()                           # src's files not compiled
 # are not in it, and it is built in folders of its own (build/game), in seconds
 SOUNDS = 126                                # spa's songs and effects
 GAME_PAGES = 0xDC00                         # src/level.c's table at a page of its own: the game's variables end before it
+BOSS_ACT = "neo_south_island_act2"
+BOSS_BANKED = ("boss", "player_objects",)           # and the third
 OBJECTS_BANKED = ("objects", "anim")        # the game's second code bank, with their tables (--spa: anim in the first)
-GAME_ONLY = ("level", "game", "acts", "pictures", "sound")               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
+GAME_ONLY = ("level", "game", "acts", "pictures", "sound", *BOSS_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
 SPA_ONLY = ("spa_level", "board", "flash", "hardware", "layer", "screen", "spa_hand", "spa_play", "spa_sprites", "spa_video",
             "tlcs900")
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
@@ -436,7 +438,10 @@ def main():
         dumps = [Path(args.play) if args.play and act == args.act else first_dump(act) for act in acts]
         run([sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
              "--dumps", *dumps, "--out", generated, "--first-bank", "2"])
-        coll_last = max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.c"))
+        coll_last = 1 + max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.c"))
+        palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
+        run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
+             palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(coll_last)])
     else:
         run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
         last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
@@ -522,12 +527,12 @@ def main():
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
-                     and path.stem not in SCREEN_BANKED + OBJECTS_BANKED
+                     and path.stem not in SCREEN_BANKED + OBJECTS_BANKED + BOSS_BANKED
                      and path.stem not in HAND_BANKED + SPRITES_BANKED
                      and path.stem not in LEFT_OUT_SOURCES + (SPA_ONLY if game else GAME_ONLY))
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED if not game or module not in OBJECTS_BANKED]
     screen_banked = [HERE / "src" / f"{module}.c" for module in OBJECTS_BANKED] if game else [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
-    hand_banked = [] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
+    hand_banked = [(hand_bank, HERE / "src" / f"{module}.c") for module in BOSS_BANKED] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
                    ((hand_bank, HAND_BANKED), (sprites_bank, SPRITES_BANKED)) for module in modules]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
     if not game:
@@ -553,7 +558,7 @@ def main():
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}"
-           for number in ((screen_bank,) if game else (screen_bank, hand_bank, sprites_bank))],
+           for number in ((screen_bank, hand_bank) if game else (screen_bank, hand_bank, sprites_bank))],
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
          *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked],

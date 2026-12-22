@@ -15,9 +15,11 @@
 #define HUD_COLON_TILE (HUD_FIRST_TILE + 10)
 #define HUD_RING_TILE (HUD_FIRST_TILE + 11)
 #define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
+#define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E */
 extern unsigned char sat_xn[];
 #define HUD_TILE(n) sat_xn[(n) * 2 + 1]
 
+void sprites_pause(void);           /* the word PAUSE over the step shown: the next sprites_flush has it */
 void hud_start(void);               /* its tiles to VRAM (the display off) and its places */
 
 /* An object's frame (convert_objects.py's FRAME_ * 4 + flip / 40h) drawn from the Pocket's screen point (x, y), y down:
@@ -25,6 +27,7 @@ void hud_start(void);               /* its tiles to VRAM (the display off) and i
    are in VRAM the last one is shown */
 #define SPRITE_NONE 0xFF
 void sprites_draw(unsigned int frame, int x, int y, unsigned char *held);
+void sprites_keep(unsigned int frame);          /* the frame is brought to VRAM, or stays there, without being drawn */
 #endif
 
 void sprites_prepare(void);         /* a step's sprites begin: the HUD, the player */

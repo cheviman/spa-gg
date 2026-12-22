@@ -18,9 +18,9 @@ Sonic of stages 2-4, at 30 fps, and each thing added after must keep the step un
 reference each piece is ported from and checked against, as at the start of this plan; the ROM that runs spa's C whole
 (`--spa`, stage 5's measures) stays as a reference, 6 times over the budget.
 
-What it has (21-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
+What it has (22-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
 tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, Neo South Island's acts 1 and 2
-one after the other, the HUD (time, rings, lives), both acts' objects but the boss and the capsule, the breakable walls, the rings lost when hurt,
+one after the other, the HUD (time, rings, lives), both acts' objects but the capsule, act 2's boss, the pause, the breakable walls, the rings lost when hurt,
 the pits and the deaths, the lampposts; with no lives left, or after act 2, the title again.
 
 - A step is shown 2 VBLANKs after the last by the frame interrupt (main.c's count_vblank), and the next one is computed
@@ -43,6 +43,19 @@ the pits and the deaths, the lampposts; with no lives left, or after act 2, the 
   Game Gear frame of that (section 9 says what is not the same), src/sound.c plays them at 1,050 to 1,500 cycles a VBLANK. An effect
   takes its channels from the song, by spa's priorities. The Speed Shoes' tempo, the invincibility's song, the extra life's and
   the act's end as spa; the SEGA voice is its samples, by the three tones' volumes, with nothing else running.
+- Act 2's boss (22-12-2026; src/boss.c, tools/convert_boss.py) is spa's boss 0: its fall, its passes with the hammer, the great
+  blow when 4 hits or fewer are left, 8 hits (6 in EASY), the explosions, the tracks' fall, Eggman's escape, the song and its
+  effects. Its body, 61 pixels wide, would take the 8 sprites of a line alone: it is in the name table, as spa has it in plane 1, 147 tiles for
+  the 4 places of 2 pixels in a cell, in the slots the arena leaves free (189); the hammer, the faces, the explosions and the escape are
+  sprites. The cells it covers in part show the sky and not the posts behind; it does not bounce at each blow. Plane 1's totem in the
+  arena goes as it comes, as spa's. For the fight line 1's entries 8 and 9 are Eggman's skin and the body's black, which is white every
+  other step after a hit (spa's Boss0_PalHit). 29.7 steps a second, no VDP write in the display.
+- START pauses with the word PAUSE, the song going on, as spa. The HUD's lives are 4 lines higher than spa's place, which the
+  Game Gear's 144 lines leave at the edge.
+- A waterfall's cells (exactly half of a cell's pixels) have no priority bit: with it they covered Sonic, the badniks and the HUD.
+- The player's checks of a place (balance, edges) are kept while he does not move (player_still): charging the spin dash went from
+  37,228 cycles a step to 11,097, and drops no step.
+- The effects' priorities are those of the acts' sound groups (25 were another group's: the hit was silent in a jump).
 - `--direct` builds it without those screens, for the key scripts of the checks.
 - Checked: zone1's 297 steps are spa's; 13 frames' VRAM as the act; 16 runs with random keys of 1,500 frames in act 1, none
   out of the act; act 2's pipe, ramp, 4 platforms and slanted spring looked at, not compared with spa's steps; Tails in act 1 beside the
@@ -50,7 +63,7 @@ the pits and the deaths, the lampposts; with no lives left, or after act 2, the 
   1's song and the 18 effects the acts use are the converted ones, register by register (tools/check_sound.py, tools/ggrun.mjs
   --psg), and the voice its samples; the song's notes are like the reference's sound (0.82, 0.33 against another place of it).
   Not heard by anyone yet, nor on a console.
-- Missing: act 2's boss (type 12) and capsule (10: a signpost is in its place); the special stage's ring (11; 13 is
+- Missing: act 2's capsule (10: a signpost is in its place); the special stage's ring (11; 13 is
   only for the duel mode); the act's tally, the Game Over, the
   fades between acts and the cards' movement; Continue; the save (the options too); gigantic_angel's act 2 (272 rows of cells, the converter takes 254).
 

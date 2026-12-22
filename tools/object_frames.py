@@ -12,6 +12,7 @@ HUD = ([(0x0296 + 6 * n, HUD_PALETTE) for n in range(10)]           # HexNumSpri
        + [(0x02D2, HUD_PALETTE)]                                    # the time's colon
        + [(0x28FC + 6 * n, HUD_PALETTE) for n in range(4)]          # HUDRingSprPtrs: the turning ring
        + [(0x2898, 0x00)])                                          # the life icon
+HUD_LETTERS = (0x240F9A, 0x240F5A, 0x240F7A, 0x240F8A, 0x240F6A)     # the pause's: SmallFnt_P, A, U, S, E
 
 ITEM_PALETTES = (0x8B, 0x8B, 0x8B, 0x00, 0x8C)  # Obj0C_IconPals: the shield, ten rings, invincibility, a life, the shoes
 
@@ -51,4 +52,17 @@ FRAMES = [
     *[(f"Puzzle_{k}", [(f"Obj0D_Loop_f{n}", 0x45), ("Obj0D_Loop_f1", 0x89)]) for k, n in enumerate((0, 2, 3, 4))],
     *[(f"TailsTails_{k}", [(layout, 0x1B9)]) for k, layout in enumerate(     # TailsTailsSpr's 3 lists: up or down, across, slanted
         (0xC300, 0xC312, 0xC324, 0xC336, 0xC34C, 0xC362, 0xC374, 0xC38A, 0xC3A0, 0xC3B6, 0xC3CC, 0xC3E2))],
+]
+
+# Neo South Island's boss (src/boss.c; its body is tools/convert_boss.py's): only act 2's banks have these frames
+BOSS_COLOURS = {8: 0xBDF, 9: 0x000}             # what src/boss.c puts in line 1 for the fight: Eggman's skin, and the body's own
+                                                # black, which turns white when it is hit (only the body's tiles have it)
+BOSS_ACT = "neo_south_island_act2"
+BOSS_FRAMES = [
+    *[(f"BossHammer_{k}", [(f"Boss0_f{n}", 0x12F), (f"Boss0_f{n + 1}", 0x12D)]) for k, n in enumerate((13, 15, 17))],
+    *[(f"BossFace_{k}", [(f"Boss0_f{n}", 0x157), (f"Boss0_f{n + 1}", 0x156)]) for k, n in enumerate((3, 5, 7, 9))],
+                                                # laughing (2), hurt, beaten
+    ("BossEscape", [("Boss0_f1", 0x157), ("Boss0_f2", 0x156), ("Boss0_f0", 0x12F)]),
+    ("BossWreck", [("Boss0_f11", 0x12F)]),
+    *[(f"BossBoom_{k}", [(f"BossExplodeLd_f{k}", 0x15C + (k > 1))]) for k in range(4)],
 ]

@@ -7,6 +7,7 @@
 #define TARGET_GG
 #include "SMSlib.h"
 #include "game.h"
+#include "boss.h"
 #include "acts.h"
 #include "anim.h"
 #include "camera.h"
@@ -78,10 +79,15 @@ static void act_song(void)              /* RestoreBGM: the act's (Neo South Isla
 	song_back = 0;
 }
 
+void game_song_back(void)
+{
+	act_song();
+}
+
 void game_sounds(void)
 {
 	const uint8_t invincible = player.flags & 0x40;
-	if (death_mode || act_cleared)
+	if (death_mode || act_cleared || boss_on)
 		return;
 	if (invincible != was_invincible)
 	{

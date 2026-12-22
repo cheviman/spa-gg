@@ -190,7 +190,7 @@ static void add_pieces(const signed char *piece, unsigned char count, int x, int
 static const unsigned char hud_places[HUD_SPRITES * 2] = {     /* spa's points (hud.c), each tile 7 up and left of it */
 	0x0F - 7, 0x0F - 7, 0x17 - 7, 0x0F - 7, 0x1F - 7, 0x0F - 7, 0x27 - 7, 0x0F - 7,
 	0x0F - 7, 0x1F - 7, 0x17 - 7, 0x1F - 7, 0x1F - 7, 0x1F - 7, 0x27 - 7, 0x1F - 7,
-	0x0F - 7, 0x94 - 7, 0x1B - 7, 0x94 - 7
+	0x0F - 7, 0x90 - 7, 0x1B - 7, 0x90 - 7      /* (spa's 94h: 4 lines up, 3 from the edge as on the Pocket's 152) */
 };
 
 #define UNSEEN 3                                /* the steps since a frame's last one until neither the screen nor the step to be
@@ -351,6 +351,19 @@ void sprites_draw(unsigned int frame, int x, int y, unsigned char *held)
 	add_pieces(held_pieces[place], held_count[place], 48 + x, 24 - 4 + y, held_tile[place]);
 }
 
+void sprites_keep(unsigned int frame)
+{
+	unsigned char place = frame_place[frame];
+	if (place == SPRITE_NONE && !hold_tried)
+	{
+		hold_tried = 1;
+		SMS_mapROMBank(OBJECT_DATA_BANK);
+		place = hold(frame);
+	}
+	if (place != SPRITE_NONE)
+		held_step[place] = draw_step;
+}
+
 /* In the middle VBLANK: the queued frames' tiles, room at most */
 static void send_objects(unsigned char room)
 {
@@ -445,6 +458,13 @@ void sprites_commit(void)
 	memcpy(flush_y, sat_y, sat_count + 1);
 	memcpy(flush_xn, sat_xn, sat_count * 2);
 	flush_count = sat_count;
+	if (level_shake)
+	{
+		unsigned char n, *to = flush_y + HUD_SPRITES;
+		for (n = sat_count - HUD_SPRITES; n; n--, to++)
+			if ((*to += level_shake) == SAT_END)
+				*to = 0xE0;
+	}
 	if (turning)
 		turning = 2;
 }
@@ -472,6 +492,27 @@ void sprites_flush(void)
 		turning = 0;
 #endif
 }
+
+#ifndef SPA
+#define PAUSE_X (48 + 60)
+#define PAUSE_Y (24 + 48 - 1)
+void sprites_pause(void)
+{
+	unsigned char i;
+	if (sat_count > SPRITES - 5)
+		sat_count = SPRITES - 5;
+	memmove(sat_y + HUD_SPRITES + 5, sat_y + HUD_SPRITES, sat_count - HUD_SPRITES);
+	memmove(sat_xn + (HUD_SPRITES + 5) * 2, sat_xn + HUD_SPRITES * 2, (sat_count - HUD_SPRITES) * 2);
+	for (i = 0; i < 5; i++)
+	{
+		sat_y[HUD_SPRITES + i] = PAUSE_Y;
+		sat_xn[(HUD_SPRITES + i) * 2] = PAUSE_X + i * 8;
+		sat_xn[(HUD_SPRITES + i) * 2 + 1] = HUD_PAUSE_TILE + i;
+	}
+	sat_count += 5;
+	sat_y[sat_count] = SAT_END;
+}
+#endif
 #undef sat_y
 #undef sat_xn
 #undef sat_count

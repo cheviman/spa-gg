@@ -11,5 +11,6 @@ extern uint8_t act_cleared;         /* steps since the signpost was touched (0: 
 void objects_start(void) __banked;  /* an act's start: none is in play, none was destroyed */
 void objects_step(void) __banked;   /* after the player's step, between sprites_prepare() and sprites_end() */
 void objects_sparkle(int16_t x, int16_t y) __banked;    /* a taken ring's, at a point of the level (y bottom-up) */
+uint8_t objects_hurt(void) __banked;    /* what a boss does to the player (Plr_TakeHit): 1 when it hurt him */
 
 #endif

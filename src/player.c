@@ -652,13 +652,48 @@ void stand_floor(void)
 		player.y += coll_push;
 }
 
+/* Standing where he was a step ago, the ground is what it was: what is known of this place (STILL_...) is not worked out
+   again, a third of a step's time as he waits, looks or charges the spin dash. Not with solid objects by him */
+#define STILL_STAND 1
+#define STILL_GROUND 2
+#define STILL_BALANCE 4
+uint8_t player_still;
+static int16_t still_x, still_y;
+static uint8_t still_angle, still_plane, still_radius, still_flags;
+
+static uint8_t still(uint8_t what)
+{
+	return (player_still & what) && player.x == still_x && player.y == still_y && player.angle == still_angle
+	       && player.coll_plane == still_plane && player.radius_y == still_radius;
+}
+
+static void still_here(void)
+{
+	still_x = player.x;
+	still_y = player.y;
+	still_angle = player.angle;
+	still_plane = player.coll_plane;
+	still_radius = player.radius_y;
+	player_still = 0xFF;                        /* (for still(); the caller says what is known) */
+}
+
 void stand_coll(void)        /* Plr_StandColl: Plr_StandBGColl */
 {
 	move_with_obj();
+	if (push_count)
+		player_still = 0;
+	else if (still(STILL_STAND))
+	{
+		player.stand_obj = 0;
+		return;
+	}
+	else
+		still_here();
 	load_coll();
 	stand_walls();
 	stand_floor();
 	chk_stand_obj();
+	player_still = still(STILL_STAND) ? STILL_STAND : 0;
 }
 
 /* ---- the air ---- */
@@ -1113,9 +1148,19 @@ void chk_balance(void)
 		idle_ani();
 		return;
 	}
+	if (still(STILL_BALANCE) && player.spr_flags == still_flags)      /* (flat ground under his middle) */
+	{
+		idle_ani();
+		return;
+	}
 	coll_near4((uint16_t)player.x, y, player.coll_plane, 0x10);
 	if (coll_push)
 	{
+		if (still(STILL_STAND))
+		{
+			player_still |= STILL_BALANCE;
+			still_flags = player.spr_flags;
+		}
 		idle_ani();
 		return;
 	}
@@ -1140,8 +1185,16 @@ void chk_balance(void)
 
 void chk_fall_off(void)      /* Plr_ChkFallOff */
 {
-	if (!probe_ground())
+	if (still(STILL_GROUND))
 		return;
+	if (!probe_ground())
+	{
+		if (still(STILL_STAND))
+			player_still |= STILL_GROUND;
+		else
+			player_still = 0;
+		return;
+	}
 	player.ani_script |= 0xFFFF;
 	player.state = ST_LEAVE_GROUND;
 }
@@ -1680,60 +1733,6 @@ void player_hurt(void) __banked
 	player.state = ST_HURT;
 	if (player.invinc_tmr < 0x96)           /* SetInvulTimeMin */
 		player.invinc_tmr = 0x96;
-}
-
-/* DoSpring: SpringPtrTbl's directions: 0 to the right, 1 up and right, 2 up, 3 up and left, 4 to the left, 6 down */
-uint8_t player_spring(uint8_t dir, uint8_t red) __banked
-{
-	const int16_t speed = red ? 0xF00 : 0xD00, slanted = red ? 0xA9B : 0x931;
-
-	switch (dir)
-	{
-	case 0:
-	case 4:
-		if (player.flags & 2)
-			return 0;
-		player.spr_flags = dir ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
-		player.angle = 0;
-		player.ctrl_lock_tmr = 7;
-		player.state = player.flags & 4 ? ST_ROLLING : ST_WALKING;
-		player.gnd_speed = player.flags & 4 ? 0xF00 : 0xD00;
-		return 1;
-	case 2:
-		if (!(player.flags & 2) || player.speed_y >= 0)
-			return 0;
-		player.speed_y = speed;
-		break;
-	case 6:
-		if (player.speed_y < 0)
-			return 0;
-		player.speed_y = -speed;
-		break;
-	default:
-		player.spr_flags = dir == 3 ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
-		player.speed_x = dir == 3 ? -slanted : slanted;
-		player.speed_y = slanted;
-		break;
-	}
-	player.state = ST_SPRING_JUMP;
-	return 1;
-}
-
-void player_corkscrew(int16_t x, int16_t y) __banked
-{
-	if (death_mode || (player.flags & 2) || (uint16_t)magnitude(player.speed_x) < 0x700)
-		return;
-	player.state = player.speed_x < 0 ? ST_CSCREW_LEFT : ST_CSCREW_RIGHT;
-	player.lvl_data = (uint16_t)x | (uint32_t)(uint16_t)y << 16;
-	player.coll_plane = 0;
-}
-
-void player_corkscrew_end(void) __banked
-{
-	if (death_mode)
-		return;
-	player.state = player.flags & 4 ? ST_ROLLING : ST_WALKING;
-	player.gnd_speed = magnitude(player.speed_x);
 }
 
 void player_step(void) __banked

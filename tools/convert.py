@@ -4,7 +4,7 @@ Usage: py -u tools/convert.py [--decomp D:/vs-cheviman/spa-decomp] [--threads 13
 
 An act's two planes become one: a cell where plane 1 shows is drawn from plane 1 over plane 2's pixels (plane 1 is
 drawn over Sonic, plane 2 under him: ScrollPlane2 clears PF's bit 7), and that cell gets the priority bit when
-plane 1 shows in half of it or more (PRIORITY_PIXELS), so its colour-0 pixels are the only ones a sprite shows
+plane 1 shows in more than half of it (PRIORITY_PIXELS), so its colour-0 pixels are the only ones a sprite shows
 through (a mixed cell's plane 2 pixels go over Sonic too, and one with less of plane 1 goes under him: what the
 one plane loses). Each cell is a 4-bit tile of its colours, kept once with its flips (the Game Gear's tile flips).
 The colours (12-bit on both consoles) go in the two 16-colour lines, each cell's in one (pack): line 1 as small as
@@ -109,10 +109,11 @@ def pack(sets, shared, tries=3000):
     return best
 
 
-# a cell gets the priority bit when plane 1 shows in half of its pixels or more: one where it shows less (an arc
+# a cell gets the priority bit when plane 1 shows in more than half of its pixels: a waterfall is a mesh of half of them,
+# through which the Pocket shows him, and here he would not be seen at all; and one where it shows less (an arc
 # of a ring, the edge of a trunk) is drawn under Sonic, or its plane 2 pixels would hide him (all of his body, as
 # he ran past a row of rings)
-PRIORITY_PIXELS = 32
+PRIORITY_PIXELS = 33
 
 ROM_BASE = 0x200000
 LEVEL_TABLE = 0x39DE1A          # LevelTable: 14 bytes an act, BgPal at 10
@@ -133,6 +134,9 @@ def ring_frames(rom):
     return frames
 
 
+BOSS_PLANE1 = range(338, 340), range(39, 42)    # its 16x16 cells: src/boss.c takes them away as the boss comes
+
+
 def wall_places(level_dir, rows):
     """the 16x16 cells (x, y down) of the breakable walls (Obj1C: 32x32 blocks, as many as argument 1, one after another
     toward argument 2: right, up, left, down)"""
@@ -146,6 +150,8 @@ def wall_places(level_dir, rows):
         for n in range(count or 1):
             left, top = x + (2, 0, -2, 0)[way] * n, y + (0, -2, 0, 2)[way] * n
             places |= {(left - i, top - j) for i in (0, 1) for j in (0, 1)}
+    if "neo_south_island/act2" in Path(level_dir).as_posix():     # plane 1 in the boss's arena, which spa clears (InitBossPlane)
+        places |= {(x, y) for x in BOSS_PLANE1[0] for y in BOSS_PLANE1[1]}
     return sorted(places)
 
 

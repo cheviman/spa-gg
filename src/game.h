@@ -13,6 +13,7 @@ void game_restart(void);            /* the act again after a death: the life les
 void game_step(void);
 void game_add_rings(int16_t rings);
 void game_add_life(void);
+void game_song_back(void);          /* RestoreBGM: the act's song, after a boss's */
 void game_sounds(void);             /* the act's song, each step */
 
 /* the title's OPTIONS (pictures.c), as spa's GAME OPTION */

@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from convert_player import CARTRIDGE_BASE, ORIENTATIONS, BANK_SIZE, c_array, pieces_of, tile_pixels  # noqa: E402
-from object_frames import FRAMES, HUD  # noqa: E402
+from object_frames import BOSS_ACT, BOSS_COLOURS, BOSS_FRAMES, FRAMES, HUD, HUD_LETTERS  # noqa: E402
 
 PAL_COLLECTION = 0x23C748
 TAILS_PALETTES = (0x1B9, 0x1BA)                 # PlrPal_AWater's second pair
@@ -105,6 +105,13 @@ def tiles_of(image, entry_of):
     return bytes(tiles), bytes(pieces)
 
 
+def letter(rom, at):
+    """A letter of the small font, white with its shadow, without the box's ground"""
+    rows = [int.from_bytes(rom[at - CARTRIDGE_BASE + 2 * y:at - CARTRIDGE_BASE + 2 * y + 2], "little") for y in range(8)]
+    return {(x - 7, y - 7): 0xFFF if value == 1 else 0 for y, row in enumerate(rows) for x in range(8)
+            if (value := row >> (14 - 2 * x) & 3) in (1, 3)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("act")
@@ -120,17 +127,22 @@ def main():
         line[10:] = [c for number in TAILS_PALETTES for c in palette_of(rom, number)]
     named = named_layouts(Path(args.rom).parents[1] / "assets" / "sprites")
     images = {name: picture(rom, layers, named) for name, layers in FRAMES}
-    hud = [picture(rom, [layer], named) for layer in HUD]
+    images |= {name: picture(rom, layers, named) if Path(args.act).name == BOSS_ACT else {} for name, layers in BOSS_FRAMES}
+    hud = [picture(rom, [layer], named) for layer in HUD] + [letter(rom, at) for at in HUD_LETTERS]
     line = fill_line(line, [*images.values(), *hud])
     usable = [e for e in range(1, 16) if line[e] or e >= 10]
     entry_of = {c: min(usable, key=lambda e: (distance(c, line[e]), e))
                 for image in [*images.values(), *hud] for c in image.values()}
 
+    fight = [BOSS_COLOURS.get(e, c) for e, c in enumerate(line)]
+    of_boss = {c: min((e for e in range(1, 16) if e != 9), key=lambda e: (distance(c, fight[e]), e))
+               for name, _ in BOSS_FRAMES for c in images[name].values()}
+
     first = args.first_bank
     banks, table, most = [bytearray()], [], 0
     for name, image in images.items():
         for turn in ORIENTATIONS:
-            tiles, pieces = tiles_of(turn(image), entry_of)
+            tiles, pieces = tiles_of(turn(image), of_boss if name in dict(BOSS_FRAMES) else entry_of)
             count = len(pieces) // 2
             most = max(most, count)
             if len(banks[-1]) + len(tiles) + len(pieces) > BANK_SIZE:
@@ -169,7 +181,7 @@ def main():
         "/* tools/convert_objects.py: the objects' frames and the HUD's tiles (src/sprites.c) */\n"
         "#ifndef OBJECT_SPRITES_H\n#define OBJECT_SPRITES_H\n"
         f"#define OBJECT_DATA_BANK {first}\n#define OBJECT_LAST_BANK {first + len(banks)}\n"
-        f"#define HUD_TILES {len(HUD)}\n#define OBJECT_FRAMES {len(FRAMES)}\n" + names +
+        f"#define HUD_TILES {len(HUD) + len(HUD_LETTERS)}\n#define OBJECT_FRAMES {len(images)}\n" + names +
         "/* a frame: its bank, its tiles (then its pieces) and their count */\n"
         "typedef struct { unsigned char bank; const unsigned char *tiles; unsigned char count; } ObjectFrame;\n"
         "/* OBJECT_DATA_BANK starts with them; an act of the game's ROM has its own (tools/pack_acts.py) */\n"

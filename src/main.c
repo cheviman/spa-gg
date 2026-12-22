@@ -28,6 +28,7 @@
 #endif
 #if defined(PLAY) && !defined(SPA)
 #include "anim.h"
+#include "boss.h"
 #ifndef SPA
 #include "sound.h"
 #endif
@@ -101,6 +102,11 @@ __sfr __at 0x7E vdp_line;                       /* the V counter: VBLANK is its 
 volatile unsigned char step_running;            /* the step has not ended */
 volatile unsigned char step_ready;              /* a step has ended and is not on the screen yet */
 volatile unsigned char flushed;                 /* vblanks at the last flush */
+#if defined(PLAY) && !defined(SPA)
+__sfr __at 0x00 start_port;                     /* bit 7: 0 while START is down */
+static volatile unsigned char pause_due;        /* the pause's sprites are to be sent */
+static unsigned char start_held;
+#endif
 
 /* A step is on the screen for 2 VBLANKs. The game does not wait for its step to be shown: it goes on with the next one,
    and waits only when that one ends too before the first is out. So a step that takes more than 2 frames is not seen
@@ -142,6 +148,13 @@ static void count_vblank(void)
 		level_flush_rest();
 		step_ready = 0;
 	}
+#ifdef PLAY
+	else if (pause_due)
+	{
+		sprites_flush();
+		pause_due = 0;
+	}
+#endif
 	else
 #else
 	if (step_running || (unsigned char)(vblanks - flushed) < 2)
@@ -251,6 +264,27 @@ void play_frame(void)
 #endif
 
 #if defined(PLAY) && !defined(SPA)
+/* START has just been pressed */
+static unsigned char start_pressed(void)
+{
+	const unsigned char before = start_held;
+	start_held = !(start_port & 0x80);
+	return start_held && !before;
+}
+
+/* CheckPauseBtn: the game stops with the word PAUSE until START again; the song goes on, as in spa */
+static void pause(void)
+{
+	OBJECT_SOUND(0x88);
+	while (step_ready)
+		__asm__("halt");
+	sprites_pause();
+	pause_due = 1;
+	do
+		__asm__("halt");
+	while (!start_pressed());
+}
+
 #define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
 static unsigned char death_steps;
 
@@ -298,6 +332,7 @@ static void act_again(void)
 	else
 		game_restart();
 	play_start();
+	player_still = 0;
 	if (game_lamp_passed)                       /* from the lamppost: the player and the camera moved to it together */
 	{
 		const int dx = lamp_x - player.x, dy = lamp_y - player.y;
@@ -417,6 +452,8 @@ void main(void)
 		       | (keys & PORT_A_KEY_1 ? PAD_A : 0) | (keys & PORT_A_KEY_2 ? PAD_B : 0);
 		if (act_cleared)                        /* he stops by the signpost */
 			hold = 0;
+		if (start_pressed() && !death_mode && !act_cleared)
+			pause();
 		pad_press = hold & ~pad_hold;
 		pad_hold = hold;
 		player_timer++;
@@ -428,12 +465,14 @@ void main(void)
 			death_steps = 0;
 		else if (++death_steps == DEATH_STEPS)
 			act_again();
-		level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
+		level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
 		game_step();
 		game_sounds();
 		sprites_prepare();
 		tails_draw();
 		objects_step();
+		if (boss_on)
+			boss_step();
 		sprites_end();
 #else
 		keys = SMS_getKeysStatus();

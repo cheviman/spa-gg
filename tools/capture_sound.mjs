@@ -105,7 +105,9 @@ class Driver {
 fs.mkdirSync(out, { recursive: true });
 const [part, parts] = option('--part', '0/1').split('/').map(Number);       // (several at once, the sounds dealt out)
 const done = new Set();
-for (let group = 0; group < at.groups; group++) {
+// the acts' groups first (songs 32h to 3Dh): an effect's priority is its group's, and the jump's is 31 in the acts, 1 with the extra life's song
+const order = [...Array(at.groups).keys()].sort((a, b) => (b >= 16 && b < 28) - (a >= 16 && a < 28) || a - b);
+for (const group of order) {
   const sounds = new Driver().load(group);
   if (!sounds) continue;
   console.log('group', group, sounds.map(s => s.toString(16)).join(' '));

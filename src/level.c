@@ -17,6 +17,8 @@
 #define TARGET_GG
 #include "SMSlib.h"
 #include "anim.h"
+#include "boss.h"
+#include "boss_data.h"
 #include "level.h"
 #include "level_data.h"
 #include <string.h>
@@ -32,6 +34,7 @@
 #define ISR_TILES 25                            /* and the sprites' tiles (sprites.c) that VBLANK sends, with them */
 extern unsigned char isr_tiles;
 #define CELL_CAP 64                             /* the name table entries the step's flush sends (~150 cycles each) */
+#define PATCH_CELL_CAP 24                       /* and with a patch */
 #define ISR_CELL_TILES 14                       /* and entries, when those tiles are fewer than these: 4 for each one less */
 #define ISR_TILE_CELLS 4
 #define QUEUE_CELLS 192                         /* the name table's queue: 2 columns and 2 rows, and what waits */
@@ -70,7 +73,9 @@ const unsigned char *run_map;
 unsigned char run_offset, run_next;             /* the first cell in the next block, and in the blocks after it */
 unsigned int run_place;                         /* the name table place of the run's next cell */
 
-static unsigned int window_x, window_y;         /* the window's top left cell */
+unsigned int level_window_x;                    /* the window's top left cell */
+#define window_x level_window_x
+static unsigned int window_y;
 static unsigned int window_place_y;             /* (window_y % 28) * 32 */
 static unsigned char map_row_bank[ACT_MAX_HEIGHT];
 static const unsigned char *map_row_at[ACT_MAX_HEIGHT];
@@ -620,6 +625,69 @@ static void rings_gone_column(unsigned int x)
 	}
 }
 
+unsigned int level_patch_cells[PATCH_ROWS * PATCH_COLUMNS];
+unsigned int level_patch_x, level_patch_y, level_patch_colours[2];
+unsigned char level_patch_rows, level_patch_columns, level_patch_on;
+/* the step's, for its flush */
+static unsigned int patch_cells[PATCH_ROWS * PATCH_COLUMNS];
+static unsigned char patch_row, patch_column, patch_rows, patch_columns, patch_on;
+static unsigned int patch_colours[2];
+
+__sfr __at 0xBF patch_control;
+/* count entries (E, not 0) from cells (HL) to the name table's place the VDP was given */
+static void send_entries(const unsigned int *cells, unsigned int count) __naked
+{
+	(void)cells;
+	(void)count;
+	__asm
+		ld	a, e
+		add	a, a
+		ld	b, a
+		ld	c, #0xBE
+		otir
+		ret
+	__endasm;
+}
+
+static void send_run(const unsigned int *cells, unsigned char column, unsigned char count)
+{
+	const unsigned int address = 0x7800 | (((unsigned int)patch_row << 5) + column) << 1;
+	patch_control = (unsigned char)address;
+	patch_control = (unsigned char)(address >> 8);
+	send_entries(cells, count);
+}
+
+/* In VBLANK: the patch by rows, each in one run, or two where the name table goes round */
+static void flush_patch(void)
+{
+	const unsigned int *cells = patch_cells;
+	const unsigned char first = patch_column + patch_columns > 32 ? 32 - patch_column : patch_columns;
+	patch_control = BOSS_SKIN * 2 + 32;         /* (BOSS_OUTLINE is the next) */
+	patch_control = 0xC0;
+	send_entries(patch_colours, 2);
+	while (patch_rows)
+	{
+		send_run(cells, patch_column, first);
+		if (first != patch_columns)
+			send_run(cells + first, 0, patch_columns - first);
+		cells += patch_columns;
+		if (++patch_row == 28)
+			patch_row = 0;
+		patch_rows--;
+	}
+	patch_on = 0;
+}
+
+void level_queue_tile(unsigned int tile, unsigned char slot)
+{
+	unsigned int *to = (unsigned int *)tile_queue_end;
+	variant_in[slot] = NONE;
+	to[0] = tile;
+	to[1] = slot;
+	tile_queue_end = (unsigned char *)(to + 2);
+}
+unsigned char level_shake;
+
 static unsigned char taking_wall;               /* level_take_ring's: FFh for a breakable wall's cell */
 
 /* A breakable wall's 16x16 cell gone (spa's RemoveFGCell): they are in the rings' list, wall_bits tells them apart */
@@ -755,6 +823,21 @@ void level_commit(void)
 	flush_y = scroll_y;
 	flush_camera_x = camera_x;
 	flush_camera_y = camera_y;
+	if (level_patch_on)
+	{
+		patch_rows = level_patch_rows;
+		patch_columns = level_patch_columns;
+		patch_row = (unsigned char)level_patch_y;
+		while (patch_row >= 28)
+			patch_row -= 28;
+		patch_column = (unsigned char)level_patch_x & 31;
+		patch_colours[0] = level_patch_colours[0];
+		patch_colours[1] = level_patch_colours[1];
+		memcpy(patch_cells, level_patch_cells, patch_rows * patch_columns * 2);
+		patch_on = 1;
+		if (!boss_on)                           /* (the colours that were there go back once) */
+			level_patch_on = 0;
+	}
 }
 
 /* In the VBLANK a step is shown in (the frame interrupt): the scroll registers first (the screen's new cells came in the
@@ -766,6 +849,13 @@ void level_flush(void)
 	shown_x = flush_camera_x;
 	shown_y = flush_camera_y;
 	cell_cap = CELL_CAP;
+	if (patch_on)
+	{
+		cell_cap = PATCH_CELL_CAP;
+		level_flush_cells();
+		flush_patch();
+		return;
+	}
 	level_flush_cells();
 }
 
@@ -924,6 +1014,7 @@ void level_start(int x, int y)
 #else
 	GG_loadSpritePalette((const void *)(PALETTE_AT + 32));
 #endif
+	patch_on = level_patch_on = 0;              /* (a boss's, of the life before) */
 	set_camera(x, y);
 	level_bring_all();
 }

@@ -9,6 +9,7 @@
 #include "sound.h"
 #define TARGET_GG
 #include "SMSlib.h"
+#include "boss.h"
 #include "camera.h"
 #include "collision.h"
 #include "game.h"
@@ -25,7 +26,7 @@
 enum
 {
 	SPIKES_BTM = 0x01, SPIKES_TOP, PATH_SWAP, SPRING_U, SPRING_D, SPRING_L, SPRING_LU2 = 0x08, SPRING_RU, SPRING_LU, SPRING_RU2,
-	ITEM, PUZZLE, LAMP_POST, SIGNPOST, CAPSULE,
+	ITEM, PUZZLE, LAMP_POST, SIGNPOST, CAPSULE, BOSS = 0x12,
 	RAMP = 0x14, RAMP_END, PIPE, PIPE_END, PLATFORM, WIDE_PLATFORM, PLATFORM_X, WIDE_PLATFORM_X, WALL, COCONUTS = 0x1D, CHOPPER = 0x20, BUZZER, CORKSCREW, FALLING = 0x27,
 	SPARKLE, LOST_RING, BOOM, FLICKY, ICON, SHELL, NUT, SHOT, DEBRIS
 };
@@ -128,7 +129,7 @@ static void load(uint8_t slot)
 
 	if (def[1] == 1 && option_easy)
 		return;
-	if (type == CAPSULE)                        /* TODO: act 2's boss (12h) and capsule are not ported: the signpost is there */
+	if (type == CAPSULE)                        /* TODO: act 2's capsule is not ported: the signpost is there */
 		type = SIGNPOST;
 	if (type > FALLING || !is_ported(type))
 		return;                                 /* not ported yet */
@@ -423,6 +424,13 @@ static void hurt_player(void)
 		game_add_rings(-(int16_t)ring_count);
 	}
 	player_hurt();
+}
+
+uint8_t objects_hurt(void) __banked
+{
+	has_body = 1;
+	hurt_player();
+	return !has_body;
 }
 
 /* Obj_LandOnFloor: 1 when it falls into the floor, and it is put on it */
@@ -1124,6 +1132,8 @@ void objects_start(void) __banked
 	recheck = 0;
 	push_count = 0;
 	act_cleared = 0;
+	boss_on = 0;
+	level_shake = 0;
 	lamp_passed = game_lamp_passed ? lamp_passed : 0;
 }
 
@@ -1252,10 +1262,19 @@ static void debris(Object *o)
 		show(o, FRAME_Debris);
 }
 
+static void boss(Object *o)
+{
+	if (boss_touch(o->x, o->y))
+	{
+		destroy(o);
+		o->type = 0;
+	}
+}
+
 /* by the type; 0: not ported (load leaves it out) */
 static void (*const handlers[])(Object *) = {
 	0, spikes, spikes, path_swap, spring, spring, spring, 0, spring, spring, spring, spring, item, puzzle, lamp_post, signpost,
-	0, 0, 0, 0, path_entry, path_entry, path_entry, path_entry, platform, platform, platform, platform, wall, coconuts, 0, 0, chopper, buzzer, corkscrew,
+	0, 0, boss, 0, path_entry, path_entry, path_entry, path_entry, platform, platform, platform, platform, wall, coconuts, 0, 0, chopper, buzzer, corkscrew,
 	0, 0, 0, 0, falling,
 	sparkle, lost_ring, boom, flicky, icon, shell, shot, shot, debris
 };
