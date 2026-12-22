@@ -9,6 +9,7 @@
 
 /* spa's addresses of the player's scripts the ported states set (symbols.txt); AniScript holds them as spa's does */
 #define ANI_STAND 0x398737UL
+#define ANI_STAND_TAILS 0x398750UL
 #define ANI_IDLE 0x3987F1UL
 #define ANI_IDLE_TAILS 0x39884CUL
 #define ANI_SKID 0x3988DDUL
@@ -27,6 +28,9 @@
 #define ANI_SPINDASH 0x398BAAUL
 #define ANI_HURT 0x39893DUL
 #define ANI_SPRING 0x398A68UL          /* PlrAni_Spring1 */
+#define ANI_SPRING2 0x398A85UL         /* he turns once */
+#define ANI_SPRING3 0x398AD1UL         /* he goes on turning */
+#define ANI_THROWN 0x398946UL          /* PlrAni_GA2Hurt */
 #define ANI_DYING 0x398950UL
 #define ANI_LOOK_UP 0x398BC6UL
 #define ANI_LOOK_UP_TAILS 0x398BCCUL

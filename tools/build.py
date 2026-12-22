@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -30,9 +31,12 @@ def run(command, sdcc=None):
     # sdcpp runs cc1 through the PATH, as SDCC's installer puts its bin there
     bin_folder = sdcc or Path(command[0]).parent
     environment = dict(os.environ, PATH=str(bin_folder) + os.pathsep + os.environ["PATH"])
+    began = time.time()
     result = subprocess.run([str(part) for part in command], env=environment, capture_output=True, text=True,
                             errors="replace")
     sys.stdout.write(result.stdout)
+    if time.time() - began > 1:
+        print(f"({time.time() - began:.1f} s)", flush=True)
     sys.stderr.write(result.stderr)
     # makesms says "Fatal: Bank N overflow." and leaves the old ROM with its exit code 0
     if result.returncode or "Fatal" in result.stdout + result.stderr:
@@ -58,6 +62,11 @@ def header_hashes(commands):
 
 
 def cache_key(command, headers):
+    source = Path(command[-1])
+    if re.fullmatch(r"\w+_bank\d+|bank\d+", source.stem) and b"#include" not in (data := source.read_bytes()):
+        # a bank of data: nothing but its text and the bank it goes in matter
+        options = [str(part) for part in command if str(part).startswith("-") or re.fullmatch(r"BANK\d+", str(part))]
+        return hashlib.sha1("\0".join(["data", source.stem, *(o for o in options if not o.startswith("-D"))]).encode() + data).hexdigest()
     digest = hashlib.sha1("\0".join(str(part) for part in command).encode())
     if (HERE / "build" / "widen") in Path(command[-1]).parents:      # (widen_int.py's copies are preprocessed already:
         digest.update(b"preprocessed\0" + Path(command[-1]).read_bytes())       # their headers are in their text)
@@ -166,9 +175,10 @@ LEFT_OUT_SOURCES = ()                           # src's files not compiled
 SOUNDS = 126                                # spa's songs and effects
 GAME_PAGES = 0xDC00                         # src/level.c's table at a page of its own: the game's variables end before it
 BOSS_ACT = "neo_south_island_act2"
-BOSS_BANKED = ("boss", "player_objects", "goal", "tally")           # and the third
-OBJECTS_BANKED = ("objects", "anim")        # the game's second code bank, with their tables (--spa: anim in the first)
-GAME_ONLY = ("level", "game", "acts", "pictures", "sound", *BOSS_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
+BOSS_BANKED = ("boss", "player_objects", "goal", "tally", "pictures")           # and the third
+OBJECTS_BANKED = ("objects", "anim", "camera")      # the game's second code bank, with their tables (--spa: anim and camera in the first)
+ZONE_BANKED = tuple(path.stem for path in sorted((HERE / "src").glob("zone_*.c")))       # each zone's objects: a bank each after the third
+GAME_ONLY = ("level", "game", "acts", "sound", *BOSS_BANKED, *ZONE_BANKED)               # --spa has its own level.c, as it was before the rings (src/spa_level.c)
 SPA_ONLY = ("spa_level", "board", "flash", "hardware", "layer", "screen", "spa_hand", "spa_play", "spa_sprites", "spa_video",
             "tlcs900")
 # the playable ROM's spa (--spa): spa's functions that only copy to the K2GE, written by src/spa_video.c instead
@@ -184,12 +194,16 @@ SPA_HAND = ("RefreshPalettes", "GetLevelTileXY", "GetCollValue", "GetCollDataPtr
             "as_AddSprFlgPos", "as_AddSpriteFlg", "DoAnimScript", "DoSpriteAnimat")
 
 
-GAME_ACTS = ("neo_south_island_act1", "neo_south_island_act2")          # the game's ROM has these, in its order
+# the game's ROM has these, in spa's order
+GAME_ACTS = ("neo_south_island_act1", "neo_south_island_act2", "secret_plant_act1", "secret_plant_act2", "cosmic_casino_act1",
+             "cosmic_casino_act2", "aquatic_relix_act1", "aquatic_relix_act2", "sky_chase", "aerobase", "gigantic_angel_act1",
+             "gigantic_angel_act2", "last_utopia")
 FIRST_DUMPS = {"neo_south_island_act1": "zone1", "neo_south_island_act2": "objects_1-2",
                "secret_plant_act1": "objects_2-1", "secret_plant_act2": "objects_2-2",
                "cosmic_casino_act1": "objects_3-1", "cosmic_casino_act2": "objects_3-2",
                "aquatic_relix_act1": "objects_4-1", "aquatic_relix_act2": "objects_4-2", "sky_chase": "objects_5-1",
-               "aerobase": "objects_5-2", "gigantic_angel_act1": "objects_6-1", "gigantic_angel_act2": "objects_6-2"}
+               "aerobase": "objects_5-2", "gigantic_angel_act1": "objects_6-1", "gigantic_angel_act2": "objects_6-2",
+               "last_utopia": "last_utopia"}
 
 
 # the full dumps (work RAM, Z80 RAM, K2GE, I/O) spa's game starts from in --spa, by act (ngpref --dump's)
@@ -410,6 +424,9 @@ def main():
     parser.add_argument("--free-camera", action="store_true", help="stage 2's ROM: the camera moved by the pad, 8 "
                         "pixels a step, from --start (tools/check_acts.py)")
     parser.add_argument("--tails", action="store_true", help="the option PLAY AS starts on TAILS")
+    parser.add_argument("--zone", choices=[path.stem[5:] for path in sorted((HERE / "src").glob("zone_*.c"))], help="a ROM with "
+                        "only this zone's acts and objects, to work on them: no other zone's files are compiled")
+    parser.add_argument("--name", help="the game's ROM is build/NAME.gg, built in build/game-NAME: several can be built at once")
     parser.add_argument("--direct", action="store_true", help="the game without the logo, the title and the acts' cards: it "
                         "starts in the act (the tests' key scripts count from there)")
     parser.add_argument("--no-edits", action="store_true", help="spa's ROM as it is, without assets/gg_edits.txt's "
@@ -429,22 +446,24 @@ def main():
         build_spa_test(args, sdcc, kit)
         return
     game = not args.spa
-    build = HERE / "build" / ("game/rom" if game else "rom")
+    folder = f"game-{args.name}" if args.name else "game"
+    build = HERE / "build" / (f"{folder}/rom" if game else "rom")
     build.mkdir(parents=True, exist_ok=True)
-    generated = HERE / "build" / ("game/gen" if game else "gen")
+    generated = HERE / "build" / (f"{folder}/gen" if game else "gen")
     shutil.rmtree(generated, ignore_errors=True)      # an act's banks are not another's: no file of the last one is left
     if game:                                    # the game's acts, each with its banks (src/acts.h); a test has only its own
-        acts = GAME_ACTS if args.act == GAME_ACTS[0] and not (args.test or args.test_chains or args.campath) else [args.act]
+        acts = [act for act in GAME_ACTS if act.startswith(args.zone)] if args.zone else GAME_ACTS if args.act == GAME_ACTS[0] and not (args.test or args.test_chains or args.campath) else [args.act]
         dumps = [Path(args.play) if args.play and act == args.act else first_dump(act) for act in acts]
         run([sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
              "--dumps", *dumps, "--out", generated, "--first-bank", "2"])
-        coll_last = 1 + max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.c"))
+        coll_last = 1 + max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.bin"))
         palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
         run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
              palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(coll_last)])
-        run([sys.executable, HERE / "tools" / "convert_tally.py", *[HERE / "build" / "levels" / act for act in acts],
-             "--palettes", generated, "--out", generated, "--first-bank", str(coll_last + 1)])
-        coll_last += len(acts)
+        if "last_utopia" in acts:
+            coll_last += 1
+            run([sys.executable, HERE / "tools" / "convert_boss_last_utopia.py", HERE / "build" / "levels" / "last_utopia",
+                 "--out", generated, "--bank", str(coll_last)])
     else:
         run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
         last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))
@@ -512,7 +531,7 @@ def main():
         if args.tails:
             include.append("-DTAILS_FIRST")
     # spa's decompiled C (plan stage 5): its ROM after the act's data, its code after its ROM; table.c is fixed code
-    data_last = max(int(match.group(1)) for path in generated.rglob("*.c")
+    data_last = max(int(match.group(1)) for path in [*generated.rglob("*.c"), *generated.glob("*.bin")]
                     if (match := re.fullmatch(r"\w+_bank(\d+)", path.stem)))
     if game:
         code_banks, port_bank = [], data_last + 1
@@ -524,18 +543,22 @@ def main():
         port_bank = code_banks[-1][0] + 1
     screen_bank = port_bank + 1
     hand_bank = screen_bank + 1
-    sprites_bank = hand_bank + 1
+    zones = [module for module in ZONE_BANKED if not args.zone or f"{module}_".startswith(f"zone_{args.zone}_")]     # (a zone can have two files)
+    if args.zone:
+        include.append(f"-DONLY_ZONE=zone_{args.zone}")
+    sprites_bank = hand_bank + (len(zones) if game else 1)
     if sprites_bank > LAST_CODE_BANK:
         sys.exit(f"the code needs banks {first_code} to {sprites_bank}: past {LAST_CODE_BANK}")
     library = smslib(args.make, kit, sdcc)
     sources = sorted(path for folder in (HERE / "src", generated) for path in folder.glob("*.c")
                      if not re.fullmatch(r"(\w+_)?bank\d+", path.stem) and path.stem not in PORT_BANKED
-                     and path.stem not in SCREEN_BANKED + OBJECTS_BANKED + BOSS_BANKED
+                     and not path.stem.startswith("zone_") and path.stem not in SCREEN_BANKED + OBJECTS_BANKED + BOSS_BANKED + ZONE_BANKED
                      and path.stem not in HAND_BANKED + SPRITES_BANKED
                      and path.stem not in LEFT_OUT_SOURCES + (SPA_ONLY if game else GAME_ONLY))
     port_banked = [HERE / "src" / f"{module}.c" for module in PORT_BANKED if not game or module not in OBJECTS_BANKED]
     screen_banked = [HERE / "src" / f"{module}.c" for module in OBJECTS_BANKED] if game else [HERE / "src" / f"{module}.c" for module in SCREEN_BANKED]
-    hand_banked = [(hand_bank, HERE / "src" / f"{module}.c") for module in BOSS_BANKED] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
+    hand_banked = [(hand_bank, HERE / "src" / f"{module}.c") for module in BOSS_BANKED] + [
+                   (hand_bank + n, HERE / "src" / f"{module}.c") for n, module in enumerate(zones, 1)] if game else [(bank, HERE / "src" / f"{module}.c") for bank, modules in
                    ((hand_bank, HAND_BANKED), (sprites_bank, SPRITES_BANKED)) for module in modules]
     sources.sort(key=lambda path: path.stem != "main")       # main first: crt0, then main, as devkitSMS's README
     if not game:
@@ -561,16 +584,24 @@ def main():
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}" for number, _ in code_banks],
          f"-Wl-b_BANK{port_bank}=0x{port_bank * 0x10000 + 0x4000:X}",
          *[f"-Wl-b_BANK{number}=0x{number * 0x10000 + 0x4000:X}"
-           for number in ((screen_bank, hand_bank) if game else (screen_bank, hand_bank, sprites_bank))],
+           for number in ((screen_bank, *range(hand_bank, hand_bank + len(zones) + 1)) if game else (screen_bank, hand_bank, sprites_bank))],
          kit / "crt0" / "crt0_sms.rel", *[build / f"{path.stem}.rel" for path in sources], library,
          *[build / f"bank{number}.rel" for number, _ in banks],
          *[build / f"{path.stem}.rel" for _, path in code_banks], *[build / f"{path.stem}.rel" for path in port_banked],
          *[build / f"{path.stem}.rel" for path in screen_banked], *[build / f"{path.stem}.rel" for _, path in hand_banked]])
     fixed_code_fits(build / "spa-gg.map")
     ram_fits(build / "spa-gg.map", *([GAME_PAGES] if game else []))
-    rom = HERE / "build" / ("sonic-gg.gg" if game else "spa-gg.gg")
+    data = {int(path.stem.rsplit("_bank", 1)[1]): path for path in generated.glob("*_bank*.bin")}
+    rom = HERE / "build" / (f"{args.name}.gg" if args.name else "sonic-gg.gg" if game else "spa-gg.gg")
     run([sdcc / "makesms", build / "spa-gg.ihx", rom])
-    print(f"build/{rom.name}: {rom.stat().st_size:,} bytes")
+    image = bytearray(rom.read_bytes())
+    for number, path in data.items():           # the banks of data that no C names go in as they are
+        held = path.read_bytes()
+        if number > LAST_CODE_BANK or len(held) > 0x4000 or len(set(image[number * 0x4000:number * 0x4000 + 0x4000])) > 1:
+            sys.exit(f"{path.name}: the bank is not free")
+        image[number * 0x4000:number * 0x4000 + len(held)] = held
+    rom.write_bytes(image)
+    print(f"build/{rom.name}: {rom.stat().st_size:,} bytes, the last bank {max(n for n in range(255) if len(set(image[n * 0x4000:n * 0x4000 + 0x4000])) > 1)}")
 
 
 if __name__ == "__main__":

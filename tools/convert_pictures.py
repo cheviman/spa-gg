@@ -25,6 +25,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gg_format  # noqa: E402
 from convert import pack  # noqa: E402
+from convert_objects import palette_of  # noqa: E402
+from convert_player import pieces_of, tile_pixels  # noqa: E402
 from grab_pictures import FADE_FRAMES, RING_FRAMES  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
@@ -162,12 +164,12 @@ class Set:
         return out
 
     def palette(self, colour=lambda key: key):
-        return b"".join((0 if key is None else colour(key)).to_bytes(2, "little") for line in self.keys for key in line)
+        return b"".join((0 if key is None else colour(key) & 0xFFF).to_bytes(2, "little") for line in self.keys for key in line)
 
-    def bank(self, maps, palette=None):
+    def bank(self, maps, palette=None, at=0):
         if len(self.tiles) > VRAM_TILES:
             sys.exit(f"{self.name}: {len(self.tiles)} tiles, past VRAM's {VRAM_TILES}")
-        head = len(self.tiles).to_bytes(2, "little") + (0x8000 + 68 + len(maps)).to_bytes(2, "little")
+        head = len(self.tiles).to_bytes(2, "little") + (0x8000 + at + 68 + len(maps)).to_bytes(2, "little")
         out = head + (palette or self.palette()) + maps + b"".join(bytes(gg_format.encode_tile(list(key))) for key in self.tiles)
         return checked(self.name, out), f"{self.name}: {len(self.tiles)} tiles, {len(out)} bytes"
 
@@ -182,6 +184,23 @@ def one_picture(name, path, top):
     cells = cells_of(colours_of(path, top))
     made = Set(name, cells)
     return [made.bank(made.entries(cells))], {}
+
+
+def cards(acts):
+    """The acts' cards, as many as fit in each bank; CARD_PLACES: each one's bank and its place in it"""
+    banks, places = [], []
+    for act in acts:
+        cells = cells_of(colours_of(PICTURES / f"{act}.bmp", TOP))
+        made = Set(act, cells)
+        maps = made.entries(cells)
+        size = len(made.bank(maps)[0])
+        if not banks or len(banks[-1][0]) + size > 16384:
+            banks.append((b"", ""))
+        at = len(banks[-1][0])
+        data, said = made.bank(maps, at=at)
+        banks[-1] = banks[-1][0] + data, "; ".join(filter(None, (banks[-1][1], said)))
+        places.append((len(banks) - 1, at))
+    return banks, {"CARD_PLACES": ", ".join(f"{{ {bank}, 0x{0x8000 + at:X} }}" for bank, at in places)}
 
 
 def title():
@@ -346,6 +365,87 @@ def ring():
     return [(data, said), (stream, f"ring's steps: {len(steps)}, {len(stream)} bytes")], {"RING_SCROLL": scroll[RING_FRAMES[0]]}
 
 
+# the continue screen's Sonic: a pose's layers (layout, palette), the first over the others, as spa's two sprites have them.
+# Waiting: each body with each foot; worried; the time out; running, 3 steps to start and the 5 that go round with them
+CONTINUE_BODIES = [((0x7860, 0x360), (0x78E8, 0x362)), ((0x789E, 0x360), (0x7906, 0x362))]
+CONTINUE_FEET = [((0x792C, 0x361), (0x7996, 0x363)), ((0x7952, 0x361), (0x7BAC, 0x363)), ((0x7974, 0x361), (0x7996, 0x363))]
+CONTINUE_POSES = ([body + foot for body in CONTINUE_BODIES for foot in CONTINUE_FEET]
+                  + [((a, 0x360), (b, 0x362), (c, 0x361)) for a, b, c in
+                     ((0x7A5E, 0x7B86, 0x7AFE), (0x7A18, 0x7B60, 0x7AE0), (0x79DA, 0x7B3A, 0x7AC2), (0x79A0, 0x7B1C, 0x7AA4))]
+                  + [((a, 0x360), (b, 0x362)) for a, b in
+                     ((0x7BB6, 0x7C16), (0x7CCA, 0x7D3A), (0x7E0E, 0x7E8A), (0x7F42, 0x7F9A), (0x804E, 0x80CA), (0x818A, 0x81FE),
+                      (0x8748, 0x86FC), (0x8880, 0x8848))])
+CONTINUE_OUT, CONTINUE_OUT_AT = ((0x8E10, 0x360), (0x8E6C, 0x362), (0x8E52, 0x361)), (0x4A, 0x7C - TOP)
+CONTINUE_TIME, CONTINUE_LEFT, CONTINUE_LAID = (4, 3), (15, 3), (8, 8)      # the strips' first row and rows (src/pictures.c)
+POSE_TILES = 40
+SPRITE_BLACK = 0x1000                           # black in an entry that is not the first
+CONTINUE_NEAR = {0x003: 0x004, 0x06E: 0x08F, 0x00F: 0x00E}      # 18 colours and Sonic's 8 are 3 too many: the ones seen least
+
+
+def pose_picture(rom, layers):
+    image = {}
+    for layout, palette in reversed(layers):
+        colours = palette_of(rom, palette)
+        for tile, x, y in reversed(pieces_of(rom, 0x200000 | layout)):
+            for r, row in enumerate(tile_pixels(rom, tile)):
+                image |= {(x + c, y + r): colours[v - 1] for c, v in enumerate(row) if v}
+    return image
+
+
+def continue_screen():
+    """CONTINUE ?: the picture with OK and no Sonic, then strips: the time's 9 to 0, the continues left (0 to 9), Sonic lying down
+    when the time is out (he is too wide for the 8 sprites of a line). His other poses are sprites, in line 1's colours, in
+    two banks after: for each pose its address (0: in the second bank), how many tiles, its tiles, its pieces (x and y each)"""
+    rom = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc").read_bytes()
+    seen = lambda name: [[CONTINUE_NEAR.get(c, c) for c in row] for row in colours_of(PICTURES / f"continue_{name}.bmp")]
+    left = [seen(f"left_{n}") for n in range(9)]
+    times = [seen(f"time_{n}") for n in range(9, -1, -1)]
+    laid = [list(row) for row in left[0]]
+    for (x, y), c in pose_picture(rom, CONTINUE_OUT).items():
+        laid[CONTINUE_OUT_AT[1] + y][CONTINUE_OUT_AT[0] + x] = c
+    poses = [pose_picture(rom, layers) for layers in CONTINUE_POSES]
+    his = sorted({c for pose in poses for c in pose.values()})
+    # the cells at his edge have his colours and the ground's, in no line together: there the ground is black
+    lying = [tuple(c if c in his else BLACK for c in cell) if set(cell) & (set(his) - {BLACK}) else cell
+             for cell in cells_of(laid, *CONTINUE_LAID)]
+    parts = ([cells_of(left[0])] + [cells_of(s, *CONTINUE_TIME) for s in times] + [cells_of(s, *CONTINUE_LEFT) for s in left]
+             + [lying])
+    made = Set("continue", [cell for part in parts for cell in part] + [tuple(((his + [SPRITE_BLACK]) * 8)[:64])], BLACK)
+    his.append(SPRITE_BLACK)                    # (entry 0 of a sprite is not drawn)
+    if not all(c in made.index[1] for c in his):
+        made.index.reverse()
+        made.keys.reverse()
+    if not all(c in made.index[1] for c in his):
+        sys.exit("continue: Sonic's colours are not in a line")
+    entry_of = {c & 0xFFF: made.index[1][c] for c in his}
+    data, said = made.bank(b"".join(made.entries(part) for part in parts))
+    banks = [bytearray(3 * len(poses))]
+    for n, pose in enumerate(poses):
+        x0, y0 = min(x for x, _ in pose), min(y for _, y in pose)
+        best = None
+        for dx in range(8):
+            for dy in range(8):
+                cells = sorted({((x - x0 + dx) // 8, (y - y0 + dy) // 8) for x, y in pose}, key=lambda c: (c[1], c[0]))
+                best = min(best or (99, 99), (max(max(Counter(c[1] for c in cells).values()), 8), len(cells), dx, dy, cells))
+        if best[0] > 8 or best[1] > POSE_TILES:
+            sys.exit(f"continue: pose {n} has {best[0]} sprites on a line, {best[1]} in all")
+        _, count, dx, dy, cells = best
+        tiles, pieces = b"", b""
+        for cx, cy in cells:
+            left_x, top_y = x0 - dx + cx * 8, y0 - dy + cy * 8
+            tiles += bytes(gg_format.encode_tile([entry_of.get(pose.get((left_x + i, top_y + j)), 0) for j in range(8) for i in range(8)]))
+            pieces += bytes((left_x & 255, top_y & 255))
+        if len(banks[-1]) + len(tiles) + len(pieces) > 16384:
+            banks.append(bytearray())
+        banks[0][3 * n:3 * n + 3] = (0x8000 + len(banks[-1])).to_bytes(2, "little") + bytes((count | (len(banks) - 1) << 7,))
+        banks[-1] += tiles + pieces
+    if len(banks) != 2:
+        sys.exit(f"continue: {len(banks)} banks of poses")
+    return ([(data, said)] + [(bytes(b), f"continue's poses, bank {n}: {len(b)} bytes") for n, b in enumerate(banks)],
+            {"CONTINUE_TIMES": 360, "CONTINUE_LEFTS": 360 + 10 * CONTINUE_TIME[1] * 20,
+             "CONTINUE_LAID": 360 + 10 * CONTINUE_TIME[1] * 20 + 9 * CONTINUE_LEFT[1] * 20})
+
+
 def copy_all(kept, out):
     for path in kept.glob("picture*.[ch]"):
         (out / path.name).write_bytes(path.read_bytes())
@@ -358,12 +458,12 @@ def main():
     parser.add_argument("--first-bank", type=int, required=True)
     args = parser.parse_args()
     jobs = [lambda: one_picture("sega", PICTURES / "sega.bmp", TOP), lambda: one_picture("chevimanports", SPLASH, 0), title, ring,
-            options, *((lambda act=act: one_picture(act, PICTURES / f"{act}.bmp", TOP)) for act in args.acts)]
+            options, continue_screen, lambda: cards(args.acts)]
     # what was converted stays when nothing it comes from has changed
     sources = [*sorted(PICTURES.glob("*.bmp")), SPLASH, HERE / "assets" / "gg_edits.txt",
-               *(Path(__file__).with_name(name) for name in ("convert_pictures.py", "convert.py", "gg_format.py"))]
+               *(Path(__file__).with_name(name) for name in ("convert_pictures.py", "convert.py", "gg_format.py", "convert_objects.py", "convert_player.py"))]
     stamp = repr((args.acts, args.first_bank, [(path.name, path.stat().st_mtime_ns) for path in sources]))
-    out, args.out = args.out, PICTURES / "converted"        # (--out is emptied by each build)
+    out, args.out = args.out, PICTURES / f"converted_{args.first_bank}"        # (--out is emptied by each build)
     args.out.mkdir(exist_ok=True)
     kept = args.out / "pictures.stamp"
     if kept.exists() and kept.read_text(encoding="utf-8") == stamp:

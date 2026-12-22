@@ -1,4 +1,4 @@
-/* spa-gg: Neo South Island's capsule (Obj10), ported from spa's objects_common.c. The capsule itself is the act's cells
+/* spa-gg: an act 2's capsule (Obj10), ported from spa's objects_common.c. The capsule itself is the act's cells
    (tools/convert.py's capsule_pictures); what it shows once open is in the breakable walls' list, taken a row a step.
    The pieces that fly off and the animals are sprites. In the boss's code bank. */
 #include "goal.h"
@@ -12,15 +12,15 @@
 #include "camera.h"
 #include "game.h"
 #include "level.h"
+#include "level_data.h"
 #include "object_sprites.h"
 #include "objects.h"
 #include "player.h"
 #include "sprites.h"
 
-#define PLACE_X 373                 /* convert.py's CAPSULE_PLACES: its 16x16 cells */
-#define PLACE_Y 38
-#define PLACES_WIDE 4
-#define PLACES_HIGH 4
+#define PLACES_WIDE 4               /* its 16x16 cells (convert.py's capsule_places) */
+static uint8_t place_y, places_high;
+static uint16_t place_x;            /* the first one's X in pixels */
 
 #define YELLOW 0x0EE                /* line 1's entry 9 here (convert.py's CAPSULE_ENTRY), the boss's outline before */
 
@@ -160,7 +160,7 @@ static void step_part(Part *p)
 
 static void take(uint8_t column, uint8_t at_row)
 {
-	level_take_wall((PLACE_X + column) * 16, (PLACE_Y + at_row) * 16);
+	level_take_wall(place_x + column * 16, (unsigned int)(place_y + at_row) << 4);
 }
 
 uint8_t goal_step(int16_t x, int16_t y, uint8_t standing) __banked
@@ -172,12 +172,14 @@ uint8_t goal_step(int16_t x, int16_t y, uint8_t standing) __banked
 	case UNSEEN:
 		if (boss_on)
 			return 0;
+		goal_state = CLOSED;
+		if (act.zone)                           /* (the first one's boss had two colours changed) */
+			return 0;
 		SMS_mapROMBank(act_bank);
 		level_patch_colours[0] = ((const uint16_t *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32))[BOSS_SKIN];
 		level_patch_colours[1] = YELLOW;
 		level_patch_rows = 0;
 		level_patch_on = 1;
-		goal_state = CLOSED;
 		return 0;
 	case CLOSED:
 		if (!standing || death_mode)
@@ -188,6 +190,11 @@ uint8_t goal_step(int16_t x, int16_t y, uint8_t standing) __banked
 		player.flags &= ~0x60;
 		OBJECT_SOUND(0x99);
 		ground = y;
+		place_x = (x & 0xFFF0) - 32;
+		y = LEVEL_HEIGHT * 32 - 1 - y;
+		place_y = (uint8_t)((uint16_t)(y - 63) >> 4);
+		places_high = (uint8_t)((uint16_t)y >> 4) + 1 - place_y;
+		y = ground;
 		timer = 0x12;
 		down = 7;
 		for (p = parts, n = PARTS; n; n--, p++)
@@ -214,7 +221,7 @@ uint8_t goal_step(int16_t x, int16_t y, uint8_t standing) __banked
 		row = 1;
 		break;
 	case FREE:
-		if (row < PLACES_HIGH)
+		if (row < places_high)
 		{
 			for (n = 0; n < PLACES_WIDE; n++)
 				take(n, row);

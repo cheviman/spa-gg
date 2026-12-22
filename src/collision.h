@@ -42,6 +42,7 @@ void coll_near1(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach);  /* a wal
 void coll_near2(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach);  /* a wall, scanning right */
 void coll_near3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach);  /* a ceiling, scanning down */
 void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach);  /* a floor, scanning up */
+void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t side) __banked;     /* coll_near1 to 3 (side), from any bank */
 void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked;  /* coll_near4, from any bank */
 
 /* SineVals: sin(angle) and cos(angle) (0x100 the turn) times a factor, 8.8 */

@@ -10,6 +10,8 @@
 #define BOX_STAND 0x39939EUL
 #define ST_ROLLING 0x399F3BUL
 #define ST_SPRING_JUMP 0x39A98AUL
+#define ST_FLOATING 0x39AAF7UL
+#define ST_LEAVE_GROUND 0x39AAC6UL
 #define ST_CSCREW_RIGHT 0x39A18EUL
 #define ST_CSCREW_LEFT 0x39A23FUL
 
@@ -55,6 +57,19 @@ uint8_t player_spring(uint8_t dir, uint8_t red) __banked
 	return 1;
 }
 
+/* PlrSpeedBoost */
+void player_boost(uint8_t to_left) __banked
+{
+	if (death_mode || (player.flags & 2))
+		return;
+	if (!player.gnd_speed)
+		player.state = ST_WALKING;
+	player.ctrl_lock_tmr = 7;
+	player.angle = 0;
+	player.gnd_speed = 0xF00;
+	player.spr_flags = to_left ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
+}
+
 void player_corkscrew(int16_t x, int16_t y) __banked
 {
 	if (death_mode || (player.flags & 2) || (uint16_t)magnitude(player.speed_x) < 0x700)
@@ -73,21 +88,75 @@ void player_corkscrew_end(void) __banked
 }
 
 
+static void unroll(void)                        /* Plr_HBox_Unroll */
+{
+	if (player.body_box == BOX_STAND)
+		return;
+	player.body_box = BOX_STAND;
+	player.atk_box = 0;
+	player.radius_x = 7;
+	player.radius_y = 0x0D;
+	player.y += 3;
+	player.flags &= ~4;
+}
+
+/* Plr_SpringJump2, Plr_SpringJump3 (again 1: it goes on turning): into the air at a speed, turning */
+void player_launch(int16_t speed_x, int16_t speed_y, uint8_t again) __banked
+{
+	if (death_mode)
+		return;
+	player.speed_x = speed_x;
+	player.speed_y = speed_y;
+	if (!again)
+		set_ani_script(ANI_SPRING2);
+	else if (player.action != 0x0C)
+		set_ani_script(ANI_SPRING3);
+	unroll();
+	player.flags = (player.flags | 2) & 0x7F;   /* Plr_SetInAir */
+	player.stand_obj = 0;
+	player.state = ST_FLOATING;
+}
+
+/* He stands as an object holds him, in a script: his state only draws him until the object moves him on (Plr_PlnStand,
+   Plr_BoosterGrab...) */
+void player_hold(uint32_t script) __banked
+{
+	unroll();
+	if (script)
+		set_ani_script(script);
+	player.flags &= ~2;
+	player.stand_obj = 0;
+	player.state = ST_CLEAR_IDLE;
+}
+
+/* the end of PathMove_Delay and of Plr_PathMoving */
+void player_let_go(uint8_t rolled) __banked
+{
+	player.spr_flags = (int8_t)(player.angle + 0x40) < 0 ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
+	player.angle = 0;
+	player.speed_y = 0;
+	player.speed_x = player.gnd_speed = rolled ? 0x800 : 0;
+	player.ani_speed = 0x100;
+	player.ani_script |= 0xFFFF;
+	player.state = ST_LEAVE_GROUND;
+	if (!rolled)
+		unroll();
+	else if (player.body_box != BOX_ROLL)       /* Plr_HBox_Roll */
+	{
+		player.body_box = player.atk_box = BOX_ROLL;
+		player.flags |= 4;
+		player.radius_y = 0x0A;
+		player.y -= 3;
+	}
+}
+
 /* Plr_ActClear, once he is on the ground (Game_ClearPose): he stands, turned to the screen's middle; his state is then
    Plr_ActClrIdle's, which only draws him, as the death's wait */
 uint8_t player_clear_pose(void) __banked
 {
 	if (player.flags & 2 || (uint16_t)player.state == (uint16_t)ST_PATH_MOVING)
 		return 0;
-	if (player.body_box != BOX_STAND)           /* Plr_HBox_Unroll */
-	{
-		player.body_box = BOX_STAND;
-		player.atk_box = 0;
-		player.radius_x = 7;
-		player.radius_y = 0x0D;
-		player.y += 3;
-		player.flags &= ~4;
-	}
+	unroll();
 	set_ani_script(cur_player_chr ? ANI_CLEAR_TAILS : ANI_CLEAR);
 	player.spr_flags &= 0x7F;
 	if (player.x - cam.pos_x > 0x50)

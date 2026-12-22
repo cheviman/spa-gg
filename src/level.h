@@ -10,6 +10,7 @@
 extern unsigned int camera_x, camera_y, shown_x, shown_y;
 extern unsigned int level_jumps;
 
+void level_black(void);
 void level_start(int x, int y);
 void level_move(int x, int y);
 void level_scroll(int dx, int dy);
@@ -23,8 +24,9 @@ void level_flush_isr(void);
    boss its two colours go too, and level_shake moves the act and the sprites down */
 #define PATCH_ROWS 6
 #define PATCH_COLUMNS 10
-extern unsigned int level_patch_cells[PATCH_ROWS * PATCH_COLUMNS];
-extern unsigned int level_patch_x, level_patch_y, level_window_x;
+#define PATCH_CELLS 126                         /* (Last Utopia's boss has up to 18 columns of 7: zone_last_utopia.c) */
+extern unsigned int level_patch_cells[PATCH_CELLS];
+extern unsigned int level_patch_x, level_patch_y, level_window_x, level_window_y;
 extern unsigned int level_patch_colours[2];     /* line 1's entries BOSS_SKIN and BOSS_OUTLINE */
 extern unsigned char level_patch_on;             /* the step's flush has them to send */
 extern unsigned char level_patch_rows, level_patch_columns, level_shake;

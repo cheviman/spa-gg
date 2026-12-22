@@ -21,10 +21,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from convert_objects import distance, named_layouts, palette_of, picture  # noqa: E402
-from object_frames import BOSS_COLOURS  # noqa: E402
+from object_frames import zone_frames  # noqa: E402
 from convert_player import CARTRIDGE_BASE, c_array  # noqa: E402
 import gg_format  # noqa: E402
 
+BOSS_COLOURS = zone_frames("neo_south_island").BOSS_COLOURS
 MAPS = Path("D:/vs-cheviman/spa-decomp/assets/maps/bosses.txt")
 TILE_DATA = 0x26FC4C                            # Boss0_Def_TData: a word, then the tiles from 17Ch on
 FIRST_TILE = 0x17C

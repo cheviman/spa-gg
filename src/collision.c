@@ -1,5 +1,7 @@
 /* spa-gg: the level's collision, ported from spa's player_collision.c (BGCollChk1-4, GetCollDataPtr) and
-   level.c (GetPosY_Invert, GetLevelTileXY, GetCollValue), over tools/pack_collision.py's banks:
+   level.c (GetPosY_Invert, GetLevelTileXY, GetCollValue). On the Game Gear a point's block is the picture's (level.c's
+   map, tools/pack_level.py): the block's bank has, from 0xB800 on, where the 16 cells of its collision are in the cells'
+   bank, for each plane. On the PC, over tools/pack_collision.py's banks:
 
    - plane 1's and plane 2's block lists: rows of COLL_WIDTH words, COLL_ROWS_PER_BANK rows a bank
    - the cells: a byte for each of a block's 16 cells, the collision record's half (record * 2 + mirror)
@@ -32,15 +34,15 @@ uint8_t coll_reach_x, coll_reach_y;
 static uint8_t half;                                /* the tile's collision half (GetCollDataPtr's record) */
 static uint8_t pixel;                               /* the pixel's place in the map: row * 8 + column */
 
+#ifndef __SDCC
 /* Each block row's place in the planes' banks (the bank past the plane's first, the offset): coll_start's */
-#ifndef COLL_MAX_HEIGHT
-#define COLL_MAX_HEIGHT COLL_HEIGHT         /* (--spa and the PC: one act, its numbers the header's) */
-#endif
-static uint8_t row_bank[COLL_MAX_HEIGHT];
-static uint16_t row_at[COLL_MAX_HEIGHT];
+static uint8_t row_bank[COLL_HEIGHT];
+static uint16_t row_at[COLL_HEIGHT];
+#elif !defined(SPA)
 /* the act's, for the assembly */
+uint8_t coll_height, coll_cells_bank[2];
+#endif
 uint16_t coll_top;                                  /* COLL_SIZE_Y - 1 */
-uint8_t coll_height, coll_plane_bank[2], coll_cells_bank;
 /* The last 8x8 cells tile_at found, by the low bits of their place (4 across, 8 down: the player's probes of a step and
    of the next ones look at the same few): x & ~7, (top & ~7) + the plane (0 or 1), the half */
 struct cell_kept { uint16_t x, top; uint8_t half; uint8_t pad[3]; };
@@ -60,15 +62,17 @@ void coll_start(void) __banked
 	uint8_t row;
 
 	coll_top = (uint16_t)COLL_SIZE_Y - 1;
-	coll_height = COLL_HEIGHT;
-	coll_plane_bank[0] = COLL_PLANE1_BANK;
-	coll_plane_bank[1] = COLL_PLANE2_BANK;
-	coll_cells_bank = COLL_CELLS_BANK;
-	for (row = 0; row < coll_height; row++)
+#ifndef __SDCC
+	for (row = 0; row < COLL_HEIGHT; row++)
 	{
 		row_bank[row] = row / COLL_ROWS_PER_BANK;
 		row_at[row] = (uint16_t)(row % COLL_ROWS_PER_BANK) * (COLL_WIDTH * 2);
 	}
+#elif !defined(SPA)
+	coll_height = act.height;
+	coll_cells_bank[0] = act.cells_bank[0];
+	coll_cells_bank[1] = act.cells_bank[1];
+#endif
 	for (row = 0; row < CELLS; row++)
 		cells[row].x = 1;                           /* no cell's */
 }
@@ -202,11 +206,11 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	ld	h, #0
 	push	hl
 	add	hl, hl
-	ld	de, #_row_at
+	ld	de, #_map_row_at
 	add	hl, de
 	ld	e, (hl)
 	inc	hl
-	ld	d, (hl)             ; DE = row_at[row]
+	ld	d, (hl)             ; DE = the map's row
 	ld	h, b                ; HL = (x >> 5) * 2 = (x >> 4) & ~1
 	ld	l, c
 	srl	h
@@ -219,47 +223,48 @@ void tile_at(uint16_t x, uint16_t y, uint8_t plane) __naked
 	rr	l
 	res	0, l
 	add	hl, de
-	set	7, h                ; in slot 2
 	ex	de, hl
 	pop	hl
-	ld	bc, #_row_bank
+	ld	bc, #_map_row_bank
 	add	hl, bc
 	ld	a, (hl)
-	ld	hl, #2              ; the plane, again
-	add	hl, sp
-	ld	c, (hl)
-	ld	hl, #_coll_plane_bank
-	inc	c
-	dec	c
-	jr	Z, 00004$
-	inc	hl
-00004$:
-	add	a, (hl)
-	ex	de, hl
 	ld	(_ROM_bank_to_be_mapped_on_slot2), a
+	ex	de, hl
 	ld	e, (hl)
 	inc	hl
-	ld	d, (hl)             ; DE = the block
-	ld	a, d                ; the cells bank: + block >> 10
-	rrca
-	rrca
-	and	a, #0x3F
-	ld	hl, #_coll_cells_bank
+	ld	d, (hl)             ; DE = the block: its index's bits 0-7; bit 8 and its bank
+	ld	a, d
+	srl	a
+	ld	hl, #_blocks_bank
 	add	a, (hl)
 	ld	(_ROM_bank_to_be_mapped_on_slot2), a
-	ld	a, d                ; HL = 0x8000 + (block & 0x3FF) * 16 + cell_index
-	and	a, #3
+	ld	hl, #2              ; C = the plane (0 or not), again
+	add	hl, sp
+	ld	c, (hl)
+	ld	a, d                ; HL = 0xB800 + index * 4 + plane * 2
+	and	a, #1
 	ld	h, a
 	ld	l, e
 	add	hl, hl
 	add	hl, hl
-	add	hl, hl
-	add	hl, hl
-	set	7, h
+	ld	a, h
+	add	a, #0xB8
+	ld	h, a
+	ld	a, (_coll_cells_bank)
+	inc	c
+	dec	c
+	jr	Z, 00004$
+	set	1, l
+	ld	a, (_coll_cells_bank + 1)
+00004$:
+	ld	e, (hl)
+	inc	hl
+	ld	d, (hl)             ; DE = its 16 cells
+	ld	(_ROM_bank_to_be_mapped_on_slot2), a
 	ld	a, (_cell_index)
-	or	a, l
-	ld	l, a
-	ld	a, (hl)
+	or	a, e
+	ld	e, a
+	ld	a, (de)
 00008$:
 	ld	(_half), a
 	ld	hl, (_cell_slot)
@@ -632,6 +637,47 @@ void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 	}
 }
 
+/* coll_near1, 2 or 3 by side, from any bank: in asm because the bank is full (a wrapper in C each is as long as this) */
+#ifdef __SDCC
+void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t side) __banked __naked
+{
+	(void)x; (void)y; (void)plane; (void)reach; (void)side;
+	__asm
+	ld	hl, #11                 ; (after __banked's own 5 bytes)
+	add	hl, sp
+	ld	a, (hl)
+	dec	hl
+	ld	d, (hl)
+	dec	hl
+	ld	e, (hl)                 ; plane, reach
+	push	de
+	ld	bc, #1$
+	push	bc
+	dec	hl
+	ld	d, (hl)
+	dec	hl
+	ld	e, (hl)                 ; DE = y
+	dec	hl
+	ld	b, (hl)
+	dec	hl
+	ld	l, (hl)
+	ld	h, b                    ; HL = x
+	dec	a
+	jp	Z, _coll_near1
+	dec	a
+	jp	Z, _coll_near2
+	jp	_coll_near3
+1$:
+	ret
+	__endasm;
+}
+#else
+void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t side)
+{
+	(side == 1 ? coll_near1 : side == 2 ? coll_near2 : coll_near3)(x, y, plane, reach);
+}
+#endif
+
 void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	coll_near4(x, y, plane, reach);
@@ -725,7 +771,24 @@ uint8_t coll_atan(int16_t x, int16_t y) __banked
 	}
 	if (large == 0)
 		return 0;
-	angle = BANK(COLL_TABLES_BANK)[COLL_ATAN + (uint16_t)(((uint32_t)small << 8) / large)];
+	swap = 0x100;                               /* small * 0x100 / large, a bit at a time (a 32-bit division took ~12,000 cycles) */
+	if (small != large)
+	{
+		swap = 1;
+		do
+		{
+			small <<= 1;
+			swap <<= 1;
+			if (small >= large)
+			{
+				small -= large;
+				swap |= 1;
+			}
+		}
+		while (swap < 0x100);
+		swap &= 0xFF;
+	}
+	angle = BANK(COLL_TABLES_BANK)[COLL_ATAN + swap];
 	if (steep)
 		angle = (uint8_t)(0x40 - angle);
 	if (x < 0)

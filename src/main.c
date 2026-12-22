@@ -289,13 +289,16 @@ static void pause(void)
 #define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
 static unsigned char death_steps;
 
-/* What follows an act's end: after a death the act again, with a life less; after the signpost the next act, and after the ROM's
-   last one, or with no lives left, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
+/* What follows an act's end: after a death the act again, with a life less; with no lives left the continue screen (Game_Continue)
+   and the act from its start; after the signpost the next act, and after the ROM's last one, or with no continue taken, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
    pictures: the acts go round. The screen is off, and the frame interrupt held off until level_start has the whole window
    in: it writes to the VDP too */
+#ifdef DIRECT
+unsigned char test_act;                         /* the checks poke it: the act that follows a death, from 1 */
+#endif
 static void act_again(void)
 {
-	unsigned char next = act_number, over = 0, card = 0;
+	unsigned char next = act_number, over = 0, card = 0, more = 0;
 	if (act_cleared)
 	{
 		card = 1;
@@ -306,18 +309,29 @@ static void act_again(void)
 			over = 1;
 		}
 	}
-	else if (!life_count)
-	{
-		card = 1;
-		next = 0;
-		over = 1;
-	}
+	else if (life_count <= 1)
+		card = over = 1;
 	tally_phase = 0;
 	step_ready = 0;                             /* (the step before: not shown any more) */
 	sound_stop();
 #ifndef DIRECT
+	if (over && !act_cleared && continue_count && pictures_continue(continue_count))
+	{
+		over = 0;
+		more = 1;
+	}
+#endif
 	if (over)
+		next = 0;
+#ifdef DIRECT
+	if (test_act)
+		next = test_act - 1;
+#else
+	if (over)
+	{
 		pictures_opening();
+		next = pictures_select();
+	}
 	if (card)
 		pictures_card(next);
 #endif
@@ -325,12 +339,15 @@ static void act_again(void)
 		di
 	__endasm;
 	SMS_displayOff();
+	level_black();
 	if (over)
 		cur_player_chr = option_tails << 2;
 	if (over || next != act_number)
 		act_load(next);
 	if (over)
 		game_start();
+	else if (more)
+		game_continue();
 	else
 		game_restart();
 	play_start();
@@ -342,6 +359,8 @@ static void act_again(void)
 		player.y += dy;
 		cam.pos_x += dx;
 		cam.pos_y += dy;
+		if (cam.pos_x > player.x)               /* (Gigantic Angel's act 2 begins with him out of the picture, to its left) */
+			cam.pos_x = player.x - 0x50;
 		if (cam.pos_x < cam.min_x)
 			cam.pos_x = cam.min_x;
 		if (cam.pos_x > cam.max_x)
@@ -383,10 +402,11 @@ void main(void)
 	SMS_setFrameInterruptHandler(count_vblank);
 	__asm__("ei");
 	pictures_opening();
-	pictures_card(0);
+	act_number = pictures_select();
+	pictures_card(act_number);
 #endif
 	cur_player_chr = option_tails << 2;
-	act_load(0);
+	act_load(act_number);
 	play_start();
 	level_rings_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));
@@ -458,13 +478,14 @@ void main(void)
 		pad_hold = hold;
 		player_timer++;
 		player_step();
-		cam_refresh();                          /* the global object's RefreshCameras, after the player */
+		if (!death_mode)                        /* (NeedCamRefresh: only CamFollowPlrX asks, not while he dies) */
+			cam_refresh();                      /* the global object's RefreshCameras, after the player */
 		if (act_cleared && tally_step())
 			act_again();
 		if (!death_mode)
 			death_steps = 0;
-		else if (++death_steps == DEATH_STEPS)
-			act_again();
+		else if (death_steps < DEATH_STEPS)
+			death_steps++;
 		if (tally_phase < TALLY_STILL)
 			level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
 		game_step();
@@ -472,8 +493,14 @@ void main(void)
 		sprites_prepare();
 		tails_draw();
 		objects_step();
-		if (boss_on)
+		if (boss_on == 1)
 			boss_step();
+		if (death_steps == DEATH_STEPS && over_step())
+		{
+			death_steps = 0;
+			act_again();
+			sprites_prepare();                  /* the act's first step */
+		}
 		sprites_end();
 #else
 		keys = SMS_getKeysStatus();

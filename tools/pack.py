@@ -17,16 +17,6 @@ Layout:
             column and one more: where its rings start), ring_places (row of
             16 pixels * 2 + the right half) and ring_gone (each ring tile's
             entry once the ring is taken), as convert.py wrote them.
-  With --slots (the game; --spa's src/spa_level.c takes the layout above):
-    Tiles:  in the order of their places in VRAM (slots.bin), so that the
-            tile of slot s and variant v is slot_first[s] + v; then the ring
-            tiles' 4 frames, one frame after another.
-    Blocks: 256 blocks per bank, 64 bytes each: 16 cells of 3 bytes, the
-            variant, the slot and the name table entry's high byte (the last
-            16 bytes unused).
-    Map:    a block's index in its bank, then its bank.
-    Rings:  ring_columns, ring_places; ring_under (each ring's 4 cells once
-            taken, as a block's); ring_tiles (each ring tile's slot, variant).
   Each bank's data is packed from offset 0 with no padding at the end.
   Bank 255 must never be used.
 """
@@ -42,7 +32,6 @@ def main():
     parser.add_argument("act_folder", help="Folder containing tiles.bin, blocks.bin, map.bin, palette.bin, info.json")
     parser.add_argument("--out", required=True, help="Output directory for C files")
     parser.add_argument("--first-bank", type=int, default=2, help="First ROM bank number (default 2)")
-    parser.add_argument("--slots", action="store_true", help="the layout of src/level.c: each tile's place in VRAM fixed")
     args = parser.parse_args()
 
     act_folder = args.act_folder
@@ -93,34 +82,7 @@ def main():
     blocks_banks_needed = (total_blocks + 511) // 512
 
     ring_tiles = info["ring tiles"]
-    per_block_bank, block_bytes = (256, 64) if args.slots else (512, 32)
-    if args.slots:
-        with open(os.path.join(act_folder, "slots.bin"), "rb") as f:
-            slots = f.read()
-        with open(os.path.join(act_folder, "ring_under.bin"), "rb") as f:
-            under = f.read()
-        count = total_tiles - 3 * ring_tiles
-        order = sorted(range(count), key=lambda t: (slots[2 * t], slots[2 * t + 1]))
-        slot_first = [sum(slots[2 * t] < s for t in range(count)) for s in range(max(slots[::2]) + 1)]
-        order += range(count - ring_tiles, total_tiles)          # the ring's 4 frames
-        tiles_data = b"".join(tiles_data[t * 32:t * 32 + 32] for t in order)
-        total_tiles = len(order)
-        tiles_banks_needed = (total_tiles + 511) // 512
-        blocks_bank_start = tiles_bank_start + tiles_banks_needed
-
-        def cells(data):
-            """name table cells (the act's entries, 2 bytes each) as 3 bytes: variant, slot, the entry's high byte"""
-            out = bytearray()
-            for i in range(0, len(data), 2):
-                entry = data[i] | data[i + 1] << 8
-                tile = entry & 0xFFF
-                out += bytes((slots[2 * tile + 1], slots[2 * tile], entry >> 11 & 0x1E))
-            return bytes(out)
-
-        blocks_data = b"".join(cells(blocks_data[i * 32:i * 32 + 32]) + bytes(16) for i in range(total_blocks))
-        map_data = b"".join(bytes((n & 255, blocks_bank_start + (n >> 8)))
-                            for n in (map_data[i] | map_data[i + 1] << 8 for i in range(0, len(map_data), 2)))
-        blocks_banks_needed = (total_blocks + 255) // 256
+    per_block_bank, block_bytes = 512, 32
 
     row_bytes = blocks_wide * 2
     rows_per_bank = 16384 // row_bytes
@@ -139,20 +101,6 @@ def main():
     assert len(rings_data) == (blocks_wide + 1) * 2 + rings and len(gone_data) == ring_tiles * 2
     starts = [rings_data[i] | rings_data[i + 1] << 8 for i in range(0, blocks_wide * 2 + 2, 2)]
     places = rings_data[blocks_wide * 2 + 2:]
-    if args.slots:                              # the breakable walls' cells go in the rings' list, a bit apart
-        with open(os.path.join(act_folder, "walls.bin"), "rb") as f:
-            walls = f.read()
-        listed = [(column, places[n], under[n * 8:n * 8 + 8], 0)
-                  for column in range(blocks_wide) for n in range(starts[column], starts[column + 1])]
-        assert len(listed) == rings
-        listed += [(walls[i], walls[i + 1], walls[i + 2:i + 10], 1) for i in range(0, len(walls), 10)]
-        listed.sort(key=lambda one: one[0])     # (stable: a block column's rings keep their order)
-        rings = len(listed)
-        starts = [sum(one[0] < column for one in listed) for column in range(blocks_wide + 1)]
-        places = bytes(one[1] for one in listed)
-        under = b"".join(one[2] for one in listed)
-        wall_bits = bytes(sum(one[3] << k for k, one in enumerate(listed[i:i + 8])) for i in range(0, rings, 8))
-
     if last_bank >= 255:
         print(f"ERROR: last bank {last_bank} would use or exceed bank 255", file=sys.stderr)
         sys.exit(1)
@@ -244,19 +192,6 @@ def main():
 
     def table(data):
         return ",\n".join("    " + ", ".join(f"0x{b:02X}" for b in data[i:i + 24]) for i in range(0, len(data), 24))
-
-    if args.slots:                              # the rest is the act's own bank (tools/pack_acts.py)
-        first = count - ring_tiles
-        with open(os.path.join(out_dir, "act.json"), "w", newline="\n") as f:
-            json.dump({"width": blocks_wide, "height": height_blocks, "tiles_bank": tiles_bank_start,
-                       "map_bank": map_bank_start, "map_rows": rows_per_bank, "last_bank": rings_bank - 1,
-                       "ring_frames": count, "ring_tiles_count": ring_tiles, "ring_columns": starts,
-                       "ring_places": list(places), "wall_bits": list(wall_bits), "slot_first": slot_first,
-                       "palette": list(palette_data), "ring_tiles": list(slots[2 * first:2 * count]),
-                       "ring_under": list(cells(under))}, f)
-        print(f"{os.path.basename(os.path.normpath(act_folder))}: level in banks {first_bank}-{rings_bank - 1}, "
-              f"{len(slot_first)} slots")
-        return
 
     # (an array of no bytes is not C: an act without rings gets one of 0)
     with open(os.path.join(out_dir, f"bank{rings_bank}.c"), "w", newline="\n") as f:

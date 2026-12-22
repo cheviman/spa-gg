@@ -17,16 +17,19 @@
 #define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
 #define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E */
 extern unsigned char sat_xn[];
+extern unsigned char sat_count;     /* the step's sprites so far: 64, the SAT is full */
 #define HUD_TILE(n) sat_xn[(n) * 2 + 1]
 
 void sprites_pause(void);           /* the word PAUSE over the step shown: the next sprites_flush has it */
 void hud_start(void);               /* its tiles to VRAM (the display off) and its places */
+void hud_low(unsigned char on);      /* 1: the rings by the lives and no time, for a boss as wide as the 8 sprites of a line; 0: as always */
 
 /* An object's frame (convert_objects.py's FRAME_ * 4 + flip / 40h) drawn from the Pocket's screen point (x, y), y down:
    *held is the object's own, the place its last frame has in VRAM (SPRITE_NONE at first). Until a new frame's tiles
    are in VRAM the last one is shown */
 #define SPRITE_NONE 0xFF
 void sprites_draw(unsigned int frame, int x, int y, unsigned char *held);
+unsigned char sprites_show(const void *object, unsigned int frame);     /* object_code.h's show: 0 when sprites_draw is to do it */
 void sprites_keep(unsigned int frame);          /* the frame is brought to VRAM, or stays there, without being drawn */
 #endif
 

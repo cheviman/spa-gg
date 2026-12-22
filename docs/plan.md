@@ -19,9 +19,9 @@ reference each piece is ported from and checked against, as at the start of this
 (`--spa`, stage 5's measures) stays as a reference, 6 times over the budget.
 
 What it has (22-12-2026): the SEGA logo, the ChevimanPorts splash (assets/chevimanports.png, in SEGA's blues, made by
-tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, Neo South Island's acts 1 and 2
-one after the other, the HUD (time, rings, lives), both acts' objects, act 2's boss and its capsule, the acts' end with the tally, the pause, the breakable walls, the rings lost when hurt,
-the pits and the deaths, the lampposts; with no lives left, or after act 2, the title again.
+tools/make_splash.py from Sebas's logo), the opening's ring, the title and its menu (START, OPTIONS), the acts' cards, the 13 acts
+one after the other, from Neo South Island to Last Utopia, with their objects, enemies and bosses, the HUD (time, rings, lives), the capsules, the acts' end with the tally, the pause, the breakable walls, the rings lost when hurt,
+the pits and the deaths, the lampposts, the Game Over and the Continue; after Last Utopia, or with no continue taken, the title again.
 
 - A step is shown 2 VBLANKs after the last by the frame interrupt (main.c's count_vblank), and the next one is computed
   meanwhile, so only the average has to be under 119,472 cycles. Holding right in act 1: ~109,600 on average before the sound (about a
@@ -65,16 +65,34 @@ the pits and the deaths, the lampposts; with no lives left, or after act 2, the 
 - The player's checks of a place (balance, edges) are kept while he does not move (player_still): charging the spin dash went from
   37,228 cycles a step to 11,097, and drops no step.
 - The effects' priorities are those of the acts' sound groups (25 were another group's: the hit was silent in a jump).
+- The levels (22-12-2026): the 13 acts, 1.1 MB; the whole ROM takes 239 of its 256 banks. Each act's tiles have fixed places in VRAM (tools/slots.py), its map is of 32x32 blocks, over several
+  banks (tools/pack_level.py says how); Gigantic Angel 2's 272 rows are in, as a row's bank and place are looked up. The collision's tables are the
+  same for all the acts and are in one bank.
+- The objects (22-12-2026): src/objects.c has the list, what brings them in and the common ones; each zone's are in a src/zone_*.c, a code bank of its own
+  (two files, two banks), called by act.zone with the object's helpers (src/object_code.h) copied in each. A zone's variables are a struct over zone_ram
+  (96 bytes). Its frames are declared in tools/frames/ZONE.py, by spa's names and palettes. What each one simplifies is said in its file's comments.
+  `--zone NAME` builds a ROM with that zone only.
+- The bosses (22-12-2026): the first one and the last are in the name table (wider than the 64 pixels 8 sprites give), the others sprites
+  (src/boss_code.h has what they share). A boss made of sprites blinks when it is hit, instead of the palette's flash. Knuckles' ruin scene, with
+  Eggman and the plane, Silver Sonic's flight through the wall, and the bad and good endings are not there: after each boss the act ends with its tally, and after the last one, the title.
+- The Game Over and the Continue (22-12-2026; src/pictures.c): spa's screens and count. The continues are 2, a constant (src/game.c), until the special
+  stages that give them are in.
+- The acts' choice, for trying them: START with button 2 held in the title shows the cards; left and right change it, button 1 starts.
 - `--direct` builds it without those screens, for the key scripts of the checks.
+- Checked in every act (22-12-2026): random keys from its start and from random objects' places (local/fuzzall.py), 23 runs of 1,200 frames with Sonic and 10 with
+  Tails: 28.7 to 30.0 steps a second, no VDP write in the display, none stopped nor reset. The worst places, several objects at full speed on slopes, go down to
+  about 27 for some seconds.
 - Checked: zone1's 297 steps are spa's; 13 frames' VRAM as the act; 16 runs with random keys of 1,500 frames in act 1, none
   out of the act; act 2's pipe, ramp, 4 platforms and slanted spring looked at, not compared with spa's steps; Tails in act 1 beside the
   reference's screens, in the pipe and the ramp, and 12 runs with random keys, none out of the act; each option's effect. The sound: 9,000 frames of act
   1's song and the 18 effects the acts use are the converted ones, register by register (tools/check_sound.py, tools/ggrun.mjs
   --psg), and the voice its samples; the song's notes are like the reference's sound (0.82, 0.33 against another place of it).
   Not heard by anyone yet, nor on a console.
-- Missing: the special stage's ring (11; 13 is
-  only for the duel mode); the Game Over, the
-  cards' movement; Continue; the save (the options too); gigantic_angel's act 2 (272 rows of cells, the converter takes 254).
+- Space: the ROM takes 239 of its 256 banks; the special stage is ~230 KB as it is, and the 17 left are 272 KB. Knuckles as a player does not fit beside it
+  (Sonic's frames take 12 banks), and spa has about 35 drawings of him, none walking nor running (Sonic: 133).
+- tools/host_test.py does not build against today's decompiled C (RefreshCameras and others changed); the checks against spa are the reference emulator's.
+- Missing: the special stages and their ring (11; 13 is only for the duel mode), Chaotic Space, the endings and the credits, the cards' movement, the
+  save (the options too), the death between a wall and a block that comes sideways (CheckBGDeath: only Cosmic Casino's blocks crush, up and down).
 
 ## 0. Tools and the empty ROM
 
@@ -576,7 +594,7 @@ Options), the save in the cartridge's RAM (SRAMWorkData, without the cut modes' 
 
 ## 7. All the acts
 
-Zones 2 to 6, the bosses, Last Utopia, Chaotic Space.
+Zones 2 to 6, the bosses, Last Utopia (done 22-12-2026: the top of this file), Chaotic Space.
 
 - Check: zone2 ... zone6, boss_*, last_utopia, chaotic_space as the reference; cycles per step for each act.
 

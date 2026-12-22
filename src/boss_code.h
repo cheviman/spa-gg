@@ -1,0 +1,126 @@
+/* spa-gg: what the zones' bosses share, but the first one's (boss.c): each zone_*.c with a boss includes it after
+   object_code.h and has its own copy. The boss is an Object (type BOSS), and so are its parts (types from ZONE_MADE);
+   its variables are a struct at the start of zone_ram, these at its end. */
+#include "boss.h"
+#include "game.h"
+#include "goal.h"
+
+typedef struct
+{
+	int16_t was_min_x, was_max_x, was_screen_y;     /* the act's, back at the end */
+	int16_t left, right;            /* the camera's limits in the arena: the fight may change them */
+	uint8_t hits, invulnerable;
+	uint8_t over;                   /* boss_act_over's */
+} BossKeep;
+#define keep ((BossKeep *)(zone_ram + ZONE_RAM - sizeof(BossKeep)))
+
+#define BOSS_BOOM 0xBF              /* an explosion's type: the zone's switch calls boss_boom_step */
+
+/* the trigger (Obj12) was touched: the camera goes to the arena (left to right), the boss's song, hits (6 or 8) */
+static void boss_begin(int16_t left, int16_t right)
+{
+	boss_on = 2;
+	goal_state = 0;
+	keep->was_min_x = cam.min_x;
+	keep->was_max_x = cam.max_x;
+	keep->was_screen_y = plr_screen_y1;
+	keep->left = left;
+	keep->right = right;
+	keep->hits = option_easy ? 6 : 8;
+	keep->invulnerable = 0;
+	keep->over = 0;
+	sound_fast = 0;
+	sound_song = 0x3E;
+}
+
+/* each step, first: the limits come to the arena's 4 pixels a step; the time it cannot be hit */
+static void boss_limits(void)
+{
+	cam.min_x = cam.pos_x + 4 < keep->left ? cam.pos_x + 4 : keep->left;
+	cam.max_x = cam.pos_x > keep->right ? cam.pos_x : keep->right;
+	if (keep->invulnerable)
+		keep->invulnerable--;
+}
+
+/* it blinks while it cannot be hit: 0, not to show it in this step */
+#define boss_shown() (!(keep->invulnerable & 2))
+
+/* the player's attack on its box: 1, a hit; 2, the last one (the score is in; spa's sound for it is the caller's) */
+static uint8_t boss_hit(Object *o, const Box *box)
+{
+	if (keep->invulnerable || death_mode || !ATTACKED(o, box))
+		return 0;
+	player.flags |= 8;                          /* PlrSetRebound */
+	keep->invulnerable = 0x1E;
+	if (!--keep->hits)
+	{
+		game_score(4, 1);
+		return 2;
+	}
+	OBJECT_SOUND(0x8B);
+	return 1;
+}
+
+/* an explosion around the point (BossExplodeLd): every fourth step while it is beaten */
+static void boss_boom(int16_t x, int16_t y)
+{
+	Object *o = make(BOSS_BOOM, x + (object_random() & 0x1F) - 0x10, y + (object_random() & 0x1F) - 0x10);
+	if (o && !(object_random() & 0x22))
+		OBJECT_SOUND(0x8A);
+}
+
+static void boss_boom_step(Object *o)
+{
+	if (o->ani == 8)
+		o->type = 0;
+	else
+		show(o, FRAME_BossBoom_0 + (o->ani++ >> 1));
+}
+
+/* Each step, last of all: the lost rings, after the boss's own sprites. A body has 26 or more of the SAT's 64, and the rings the
+   common objects' step shows, before it, left it without its lower half. (Without the call they are shown there, as always) */
+static void boss_rings(void)
+{
+	const uint8_t *type = &objects[0].type;
+	Object *o;
+	uint8_t n;
+	for (n = OBJECTS; n; n--, type += sizeof(Object))
+		if (*type == LOST_RING)
+		{
+			o = (Object *)type;
+			o->b |= 0x80;                       /* (lost_ring's b: only its low bits count) */
+			if (o->ani & 1 && sat_count < 64)
+				show(o, FRAME_LostRing_f0 + (o->ani >> 2 & 3));
+		}
+}
+
+/* it is gone: the act's limits and song again */
+static void boss_end(void)
+{
+	boss_on = 0;
+	cam.min_x = keep->was_min_x;
+	cam.max_x = keep->was_max_x;
+	plr_screen_y1 = keep->was_screen_y;
+	cam_two_way_x = cam_two_way_y = 0;
+	game_song_back();
+}
+
+/* the acts with neither capsule nor signpost: each step once the boss is gone (boss_on stays 2, or the act's song
+   comes back): on the ground, the act is over, and half a second later its tally */
+static void boss_act_over(void)
+{
+	if (keep->over)
+	{
+		if (keep->over != 0xFF && ++keep->over == 0x20)
+		{
+			act_cleared = 2;
+			keep->over = 0xFF;
+		}
+	}
+	else if (!death_mode && !(player.flags & 2))
+	{
+		act_cleared = 1;
+		player.flags &= ~0x60;
+		keep->over = 1;
+	}
+}

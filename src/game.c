@@ -23,7 +23,7 @@
 #include "tally.h"
 
 uint16_t ring_count;
-uint8_t life_count;
+uint8_t life_count, continue_count;
 uint16_t level_time;
 uint8_t option_easy, option_no_time_out, option_lives = 3;
 #ifdef TAILS_FIRST
@@ -33,6 +33,7 @@ uint8_t option_tails;
 #endif
 static unsigned char tails_held;
 
+#define CONTINUES 2                     /* a new game's: spa's are won in the special stages, which the port has not yet */
 #define TIME_OUT 17999                  /* spa's 464Fh: 10 minutes less a step */
 
 extern uint8_t player_timer;
@@ -75,9 +76,9 @@ void game_add_life(void)                /* DoExtraLife */
 	song_back = 0x78;
 }
 
-static void act_song(void)              /* RestoreBGM: the act's (Neo South Island's are 32h and 33h) or the invincibility's */
+static void act_song(void)              /* RestoreBGM: the act's or the invincibility's */
 {
-	sound_song = was_invincible ? 0x23 : 0x32 + act_number;
+	sound_song = was_invincible ? 0x23 : act.song;
 	song_back = 0;
 }
 
@@ -122,12 +123,19 @@ void game_score(uint8_t digit, uint8_t count)
 
 uint8_t game_lamp_passed;
 int16_t lamp_x, lamp_y;
+static uint16_t lamp_time;              /* lampPostTime, and its digits */
+static uint8_t lamp_digits[4];
 
 void game_lamp_post(int16_t x, int16_t y)      /* ActivateLmpPost */
 {
 	game_lamp_passed = 1;
 	lamp_x = x;
 	lamp_y = y;
+	lamp_time = level_time;
+	lamp_digits[0] = time_sub;
+	lamp_digits[1] = time_sec;
+	lamp_digits[2] = time_ten;
+	lamp_digits[3] = time_min;
 }
 
 /* AddRings: 0 to 999, and a life at each new hundred */
@@ -153,8 +161,13 @@ static uint8_t turn_due;            /* the rings' next frame is still to send */
 static void counters_start(void)
 {
 	ring_count = 0;
-	level_time = 0;
-	time_sub = time_sec = time_ten = time_min = 0;
+	if (!game_lamp_passed || death_mode == 2)   /* (after a TIME OVER from 0) */
+		lamp_time = lamp_digits[0] = lamp_digits[1] = lamp_digits[2] = lamp_digits[3] = 0;
+	level_time = lamp_time;
+	time_sub = lamp_digits[0];
+	time_sec = lamp_digits[1];
+	time_ten = lamp_digits[2];
+	time_min = lamp_digits[3];
 	last_x = last_y = 0xFFFF;
 	tails_held = SPRITE_NONE;
 	was_invincible = 0;
@@ -162,11 +175,15 @@ static void counters_start(void)
 	hud_start();
 	show_lives();
 	show_rings();
+	HUD_TILE(HUD_TIME) = HUD_DIGIT(time_min);
+	HUD_TILE(HUD_TIME + 2) = HUD_DIGIT(time_ten);
+	HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(time_sec);
 }
 
 void game_start(void)
 {
 	life_count = option_lives;
+	continue_count = CONTINUES;
 	memset(score_digits, 0, sizeof score_digits);
 	game_lamp_passed = 0;
 	counters_start();
@@ -177,7 +194,15 @@ void game_restart(void)
 	if (act_cleared)                        /* the next act */
 		game_lamp_passed = 0;
 	else
-		life_count--;                       /* (with none left main.c starts a new game) */
+		life_count--;                       /* (after the last main.c does not come here) */
+	counters_start();
+}
+
+void game_continue(void)
+{
+	life_count = option_lives;
+	continue_count--;
+	game_lamp_passed = 0;
 	counters_start();
 }
 
@@ -248,12 +273,15 @@ void game_step(void)
 		level_turn_rings(player_timer);
 	}
 	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE + (player_timer >> 2 & 3);
-	if (death_mode || act_cleared)          /* the time stops with him */
+	if (death_mode || act_cleared || cur_level == 8 && !player.signal || player.signal == 2)     /* the time stops with him (Sky Chase: his plane comes; 2: act 6-2's scene) */
 		return;
 	if (level_time == TIME_OUT)
 		return;
 	if (++level_time == TIME_OUT && !option_no_time_out)
+	{
 		player_kill();
+		death_mode = 2;
+	}
 	if (++time_sub == 30)
 	{
 		time_sub = 0;

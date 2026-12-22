@@ -8,16 +8,20 @@
 typedef struct
 {
 	uint8_t width, height;                      /* in 32x32 blocks */
-	uint8_t tiles_bank, map_bank, map_rows;     /* (rows of the map a bank) */
+	uint8_t tiles_bank, blocks_bank, map_bank, map_rows;    /* (rows of the map a bank) */
 	uint16_t ring_frames;                       /* the first ring tile's frame 0 */
 	uint8_t ring_tiles;                         /* how many; their 3 other frames after them */
-	uint8_t plane1_bank, plane2_bank, cells_bank, coll_rows;
-	uint8_t object_bank;                        /* object_sprites.h's frame table */
+	uint8_t cells_bank[2];                      /* the collision cells of plane 1 and of plane 2 */
 	uint8_t cells_wide, cells_high, objects;    /* the objects' list */
+	uint8_t song;                               /* the sound that is its song */
+	uint8_t object_bank;                        /* object_sprites.h's frame table: its bank and place */
+	uint16_t object_at;
 	uint8_t object_bank_tails;                  /* the same frames in PALETTE_TAILS_AT's line */
+	uint16_t object_at_tails;
+	uint8_t zone;                               /* its zone: which zone_*.c steps its objects (objects.c's objects_step) */
 } Act;
 
-#define ACT_MAX_WIDTH 200
+#define ACT_MAX_WIDTH 208
 #define ACT_MAX_HEIGHT 68
 #define ACT_MAX_RINGS 512
 #define ACT_MAX_OBJECTS 254
@@ -36,6 +40,7 @@ typedef struct
 #define RING_UNDER_AT 0x9480
 #define PATHS_AT 0xAC80                         /* the ramps' and pipes' points: X and Y, 0 at each path's ends */
 #define PALETTE_TAILS_AT 0xBC80                 /* line 1 with Tails' colours */
+/* (then the tally's: tally_data.h) */
 
 extern Act act;
 extern uint8_t act_number, act_bank;

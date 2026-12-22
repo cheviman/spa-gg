@@ -1,13 +1,13 @@
-/* spa-gg: an act on the screen (plan stage 2). The act (tools/convert.py, banked by tools/pack.py --slots) is a map of
+/* spa-gg: an act on the screen (plan stage 2). The act (tools/convert.py, banked by tools/pack_level.py) is a map of
    32x32 blocks of 4x4 cells. The screen shows a window of 21x19 cells of it (160x144 and a cell more each way while it
    scrolls by pixels), kept in the name table at the cells' places modulo 32x28, so that only the column and the row
    the camera brings in are written.
 
    The act's tiles (99-631) do not all fit in VRAM. Each has its place there for good, its slot, worked out on the PC
    (tools/slots.py): two tiles that one window can show never have the same one (the 13 acts take 79 to 174 slots). A cell
-   is then 3 bytes of the ROM: the number of its tile among its slot's (the variant), the slot, and the name table
-   entry's high byte; bringing it is a copy, and a comparison with the variant its slot holds (variant_in), whose tile
-   is queued when it is another. Nothing is given back when a cell goes out of the window. (Until 21-12-2026 a cache
+   is then 2 bytes of the ROM: the slot, and the name table entry's high byte (its bits 1-4) with the number of its tile
+   among its slot's (the variant: bits 5-7, and 0 for its bit 3); bringing it is a copy, and a comparison with the variant
+   its slot holds (variant_in), whose tile is queued when it is another. Nothing is given back when a cell goes out of the window. (Until 21-12-2026 a cache
    counted the cells that show each tile: ~700 cycles a cell in and out, and a step that brought two columns and two
    rows took ~90,000; now ~200 a cell.) VRAM's tiles 256-447 are the sprites'.
 
@@ -24,6 +24,8 @@
 #include <string.h>
 
 #define NONE 0xFF                               /* variant_in's: the slot holds no tile yet */
+#define VARIANT 0xE1                            /* a cell's second byte: the variant's bits; the others are the entry's */
+#define VARIANT_TILE(v) ((unsigned char)((v) << 3 | (v) >> 5))      /* its number */
 /* the window: the screen's 21x19 cells and MARGIN more on each side, brought before the camera shows them, so that
    what a flush leaves for the next (TILE_CAP, CELL_CAP) is not seen; the assembly takes the sizes as numbers */
 #define MARGIN 2
@@ -35,6 +37,8 @@
 extern unsigned char isr_tiles;
 #define CELL_CAP 64                             /* the name table entries the step's flush sends (~150 cycles each) */
 #define PATCH_CELL_CAP 24                       /* and with a patch */
+#define WIDE_PATCH_CELL_CAP 6
+#define LAST_UTOPIA 7                           /* act.zone: its boss's colours are in line 0 (tools/frames/last_utopia.py) */
 #define ISR_CELL_TILES 14                       /* and entries, when those tiles are fewer than these: 4 for each one less */
 #define ISR_TILE_CELLS 4
 #define QUEUE_CELLS 192                         /* the name table's queue: 2 columns and 2 rows, and what waits */
@@ -49,11 +53,11 @@ unsigned int shown_x, shown_y;                 /* the camera the scroll register
 unsigned int level_jumps;                       /* the window brought whole, the screen off */
 
 /* the tiles in VRAM and the queues (not static: the assembly names them) */
-__at(0xDC00) unsigned char variant_in[0x100];   /* a slot -> the number of the tile it holds, among its own, or NONE; at
+__at(0xDC00) unsigned char variant_in[0x100];   /* a slot -> the variant it holds (a cell's bits), or NONE; at
                                                    a page of its own (tools/build.py's GAME_PAGES) */
 unsigned char tile_queue[QUEUE_TILES * 4];      /* the tiles' queue: the tile, its slot (2 bytes each, the high 0) */
 unsigned char *tile_queue_head, *tile_queue_end;    /* the next to send, the end */
-unsigned char tiles_bank;                       /* the act's, for the assembly */
+unsigned char tiles_bank, blocks_bank;          /* the act's, for the assembly */
 unsigned int row_step;                          /* a row of the map's bytes, less one */
 unsigned int rows_past;                         /* 10000h less where a bank's rows of the map end */
 unsigned char ring_tiles_count;
@@ -75,10 +79,11 @@ unsigned int run_place;                         /* the name table place of the r
 
 unsigned int level_window_x;                    /* the window's top left cell */
 #define window_x level_window_x
-static unsigned int window_y;
+unsigned int level_window_y;
+#define window_y level_window_y
 static unsigned int window_place_y;             /* (window_y % 28) * 32 */
-static unsigned char map_row_bank[ACT_MAX_HEIGHT];
-static const unsigned char *map_row_at[ACT_MAX_HEIGHT];
+unsigned char map_row_bank[ACT_MAX_HEIGHT];     /* (the collision reads the map too: collision.c) */
+const unsigned char *map_row_at[ACT_MAX_HEIGHT];
 
 void level_flush_cells(void) __naked;
 void level_flush_tiles(void) __naked;
@@ -114,22 +119,30 @@ void level_column_run(void) __naked
 	00104$:
 		ld	(_run_map), hl
 		pop	de
-		ld	a, d
+		ld	a, d                ; the bank after the blocks' first, and the index's bit 8
+		srl	a
+		ld	hl, #_blocks_bank
+		add	a, (hl)
 		ld	(0xFFFF), a
-		; its cells at 0x8000 + index * 64
+		; its cells at 0x8000 + index * 32: H = 80h, bit 8 as 20h, bits 3-7; L = bits 0-2, then the cell
 		ld	a, e
 		rrca
 		rrca
-		ld	l, a
-		and	a, #0x3F
-		or	a, #0x80
-		ld	h, a
-		ld	a, (_run_offset)
+		rrca
 		ld	e, a
-		ld	a, l
-		and	a, #0xC0
-		add	a, e
+		and	a, #0x1F
+		bit	0, d
+		jr	Z, 00103$
+		or	a, #0x20
+	00103$:
+		or	a, #0x80
+		ld	d, a
+		ld	a, e
+		and	a, #0xE0
+		ld	hl, #_run_offset
+		add	a, (hl)
 		ld	l, a
+		ld	h, d
 		ld	a, (_run_next)
 		ld	(_run_offset), a
 		; how many: run_first of them, or the ones left
@@ -155,23 +168,26 @@ void level_column_run(void) __naked
 		ld	a, b
 		ld	(de), a
 		inc	de
-		ld	a, (hl)             ; the variant
+		ld	a, (hl)             ; the slot
+		ld	(de), a
+		inc	de
 		inc	hl
 		push	hl
-		ld	l, (hl)             ; the slot
+		push	bc
+		ld	c, a
+		ld	a, (hl)             ; the entry's high byte
+		and	a, #0x1E
+		ld	(de), a
+		inc	de
+		xor	a, (hl)             ; and the variant
+		ld	l, c
 		ld	h, #0xDC            ; variant_in
 		cp	a, (hl)
 		call	NZ, bring_tile
+		pop	bc
 		pop	hl
-		ld	a, (hl)
-		ld	(de), a
-		inc	hl
-		inc	de
-		ld	a, (hl)
-		ld	(de), a
-		inc	de
-		ld	a, l                ; the cell under it: 12 bytes on, in the same 64
-		add	a, #10
+		ld	a, l                ; the cell under it: 8 bytes on, in the same 32
+		add	a, #7
 		ld	l, a
 		; the place a row down, modulo 28 rows (896 = 0x380)
 		ld	a, c
@@ -197,10 +213,12 @@ void level_column_run(void) __naked
 		jp	NZ, 00101$
 		ret
 
-	; bring_tile: the slot at HL (variant_in) gets the variant A: its tile is queued. Keeps BC and DE
+	; bring_tile: the slot at HL (variant_in) gets the variant A: its tile is queued. Keeps DE
 	bring_tile:
 		ld	(hl), a
-		push	bc
+		rlca
+		rlca
+		rlca
 		push	de
 		ld	c, a
 		ld	b, l
@@ -227,7 +245,6 @@ void level_column_run(void) __naked
 		inc	hl
 		ld	(_tile_queue_end), hl
 		pop	de
-		pop	bc
 		ret
 	__endasm;
 }
@@ -246,22 +263,30 @@ void level_row_run(void) __naked
 		ld	d, (hl)
 		inc	hl
 		ld	(_run_map), hl
-		ld	a, d
+		ld	a, d                ; the bank after the blocks' first, and the index's bit 8
+		srl	a
+		ld	hl, #_blocks_bank
+		add	a, (hl)
 		ld	(0xFFFF), a
-		; its cells at 0x8000 + index * 64
+		; its cells at 0x8000 + index * 32: H = 80h, bit 8 as 20h, bits 3-7; L = bits 0-2, then the cell
 		ld	a, e
 		rrca
 		rrca
-		ld	l, a
-		and	a, #0x3F
-		or	a, #0x80
-		ld	h, a
-		ld	a, (_run_offset)
+		rrca
 		ld	e, a
-		ld	a, l
-		and	a, #0xC0
-		add	a, e
+		and	a, #0x1F
+		bit	0, d
+		jr	Z, 00403$
+		or	a, #0x20
+	00403$:
+		or	a, #0x80
+		ld	d, a
+		ld	a, e
+		and	a, #0xE0
+		ld	hl, #_run_offset
+		add	a, (hl)
 		ld	l, a
+		ld	h, d
 		ld	a, (_run_next)
 		ld	(_run_offset), a
 		; how many: run_first of them, or the ones left
@@ -287,21 +312,24 @@ void level_row_run(void) __naked
 		ld	a, b
 		ld	(de), a
 		inc	de
-		ld	a, (hl)             ; the variant
+		ld	a, (hl)             ; the slot
+		ld	(de), a
+		inc	de
 		inc	hl
 		push	hl
-		ld	l, (hl)             ; the slot
+		push	bc
+		ld	c, a
+		ld	a, (hl)             ; the entry's high byte
+		and	a, #0x1E
+		ld	(de), a
+		inc	de
+		xor	a, (hl)             ; and the variant
+		ld	l, c
 		ld	h, #0xDC            ; variant_in
 		cp	a, (hl)
 		call	NZ, bring_tile
+		pop	bc
 		pop	hl
-		ld	a, (hl)
-		ld	(de), a
-		inc	hl
-		inc	de
-		ld	a, (hl)
-		ld	(de), a
-		inc	de
 		inc	hl
 		; the place a column right, modulo 32 columns
 		inc	c
@@ -323,19 +351,19 @@ void level_row_run(void) __naked
 	__endasm;
 }
 
-/* The 3 bytes of a cell (in the mapped bank) queued for the name table's place, and its tile when its slot lacks it */
+/* The 2 bytes of a cell (in the mapped bank) queued for the name table's place, and its tile when its slot lacks it */
 static void put_cell(const unsigned char *cell, unsigned int place)
 {
-	const unsigned char variant = cell[0], slot = cell[1];
+	const unsigned char slot = cell[0], variant = cell[1] & VARIANT;
 	unsigned int *to = (unsigned int *)queue_end;
 	to[0] = place;
-	to[1] = slot | cell[2] << 8;
+	to[1] = slot | (cell[1] & (unsigned char)~VARIANT) << 8;
 	queue_end = (unsigned char *)(to + 2);
 	if (variant_in[slot] != variant)
 	{
 		variant_in[slot] = variant;
 		to = (unsigned int *)tile_queue_end;
-		to[0] = slot_first[slot] + variant;
+		to[0] = slot_first[slot] + VARIANT_TILE(variant);
 		to[1] = slot;
 		tile_queue_end = (unsigned char *)(to + 2);
 	}
@@ -491,13 +519,13 @@ static unsigned int row_place(unsigned char k)
 /* The window's column at the act's cell x, rows window_y on */
 void level_bring_column(unsigned int x)
 {
-	const unsigned char sub = window_y & 3, by = window_y >> 2, inside = (x & 3) * 3;
+	const unsigned char sub = window_y & 3, by = window_y >> 2, inside = (x & 3) * 2;
 	run_place = window_place_y + (x & 31);
 	run_map = map_row_at[by] + (x >> 2) * 2;
 	run_bank = map_row_bank[by];
 	run_left = WINDOW_H;
 	run_first = 4 - sub;
-	run_offset = sub * 12 + inside;
+	run_offset = sub * 8 + inside;
 	run_next = inside;
 	level_column_run();
 }
@@ -505,13 +533,13 @@ void level_bring_column(unsigned int x)
 /* The window's row at the act's cell y (at the name table's row place), columns window_x on */
 void level_bring_row(unsigned int y, unsigned int place)
 {
-	const unsigned char sub = window_x & 3, by = y >> 2, inside = (y & 3) * 12;
+	const unsigned char sub = window_x & 3, by = y >> 2, inside = (y & 3) * 8;
 	run_place = place + (window_x & 31);
 	run_map = map_row_at[by] + (window_x >> 2) * 2;
 	run_bank = map_row_bank[by];
 	run_left = WINDOW_W;
 	run_first = 4 - sub;
-	run_offset = sub * 3 + inside;
+	run_offset = sub * 2 + inside;
 	run_next = inside;
 	level_row_run();
 }
@@ -573,14 +601,14 @@ static unsigned int find_ring(unsigned char column, unsigned char place) __naked
 /* The ring n's cells of its row j (0 or 1), those the window has across, put over the map's */
 static void ring_row_gone(unsigned int n, unsigned int cell_x, unsigned char j, unsigned int row)
 {
-	const unsigned char *under = ring_under + n * 12;
+	const unsigned char *under = ring_under + n * 8;
 	if (j)
-		under += 6;
+		under += 4;
 	if (cell_x - window_x < WINDOW_W)
 		put_cell(under, row + (cell_x & 31));
 	cell_x++;
 	if (cell_x - window_x < WINDOW_W)
-		put_cell(under + 3, row + (cell_x & 31));
+		put_cell(under + 2, row + (cell_x & 31));
 }
 
 /* The taken rings with a cell in the window's row at the act's cell y, just brought to the name table's row */
@@ -615,21 +643,21 @@ static void rings_gone_column(unsigned int x)
 		place = ring_places[n];
 		if ((place & 1) != half || !(rings_taken[n >> 3] & ring_bit[(unsigned char)n & 7]))
 			continue;
-		under = ring_under + n * 12;
+		under = ring_under + n * 8;
 		if (right)
-			under += 3;
+			under += 2;
 		place = (place & 0xFE) - (unsigned char)window_y;       /* (from -1: the ring's second row) */
-		for (j = 0; j < 2; j++, place++, under += 6)
+		for (j = 0; j < 2; j++, place++, under += 4)
 			if (place < WINDOW_H)
 				put_cell(under, row_place(place) + (x & 31));
 	}
 }
 
-unsigned int level_patch_cells[PATCH_ROWS * PATCH_COLUMNS];
+unsigned int level_patch_cells[PATCH_CELLS];
 unsigned int level_patch_x, level_patch_y, level_patch_colours[2];
 unsigned char level_patch_rows, level_patch_columns, level_patch_on;
 /* the step's, for its flush */
-static unsigned int patch_cells[PATCH_ROWS * PATCH_COLUMNS];
+#define patch_cells ((unsigned int *)level_text_tiles)          /* (no text comes while a boss is there) */
 static unsigned char patch_row, patch_column, patch_rows, patch_columns, patch_on;
 static unsigned int patch_colours[2];
 
@@ -649,31 +677,70 @@ static void send_entries(const unsigned int *cells, unsigned int count) __naked
 	__endasm;
 }
 
-static void send_run(const unsigned int *cells, unsigned char column, unsigned char count)
+static unsigned int patch_place;                /* the VDP's address of a row's first cell */
+static unsigned char patch_first, patch_rest;   /* the bytes of its run, and of the one after the name table's right end */
+/* patch_rows rows (1 or more) from cells (HL) */
+static void send_rows(const unsigned int *cells) __naked
 {
-	const unsigned int address = 0x7800 | (((unsigned int)patch_row << 5) + column) << 1;
-	patch_control = (unsigned char)address;
-	patch_control = (unsigned char)(address >> 8);
-	send_entries(cells, count);
+	(void)cells;
+	__asm
+		ld	c, #0xBE
+	00001$:
+		ld	de, (_patch_place)
+		ld	a, e
+		out	(0xBF), a
+		ld	a, d
+		out	(0xBF), a
+		ld	a, (_patch_first)
+		ld	b, a
+		otir
+		ld	a, (_patch_rest)
+		or	a, a
+		jr	Z, 00002$
+		ld	b, a
+		ld	a, e
+		and	a, #0xC0            ; the row's column 0
+		out	(0xBF), a
+		ld	a, d
+		out	(0xBF), a
+		otir
+	00002$:
+		ld	a, e                ; the next row, 28 of them
+		add	a, #0x40
+		ld	e, a
+		jr	NC, 00003$
+		inc	d
+		ld	a, d
+		cp	a, #0x7F
+		jr	NZ, 00003$
+		ld	d, #0x78
+	00003$:
+		ld	(_patch_place), de
+		ld	a, (_patch_rows)
+		dec	a
+		ld	(_patch_rows), a
+		jr	NZ, 00001$
+		ret
+	__endasm;
 }
 
 /* In VBLANK: the patch by rows, each in one run, or two where the name table goes round */
 static void flush_patch(void)
 {
-	const unsigned int *cells = patch_cells;
-	const unsigned char first = patch_column + patch_columns > 32 ? 32 - patch_column : patch_columns;
-	patch_control = BOSS_SKIN * 2 + 32;         /* (BOSS_OUTLINE is the next) */
+	patch_control = act.zone == LAST_UTOPIA ? 13 * 2 : BOSS_SKIN * 2 + 32;      /* (BOSS_OUTLINE is the next) */
 	patch_control = 0xC0;
 	send_entries(patch_colours, 2);
-	while (patch_rows)
+	if (patch_rows)
 	{
-		send_run(cells, patch_column, first);
-		if (first != patch_columns)
-			send_run(cells + first, 0, patch_columns - first);
-		cells += patch_columns;
-		if (++patch_row == 28)
-			patch_row = 0;
-		patch_rows--;
+		patch_place = 0x7800 | (((unsigned int)patch_row << 5) + patch_column) << 1;
+		patch_first = patch_columns << 1;
+		patch_rest = 0;
+		if (patch_column + patch_columns > 32)
+		{
+			patch_first = (32 - patch_column) << 1;
+			patch_rest = (patch_columns << 1) - patch_first;
+		}
+		send_rows(patch_cells);
 	}
 	patch_on = 0;
 }
@@ -749,7 +816,7 @@ unsigned char level_take_ring(unsigned int x, unsigned int y)
 	any_ring_taken = 1;
 	cell_x = x >> 4 << 1;
 	cell_y = y >> 4 << 1;
-	for (under = ring_under + n * 12, k = 0; k < 4; k++, under += 3)
+	for (under = ring_under + n * 8, k = 0; k < 4; k++, under += 2)
 	{
 		x = cell_x + (k & 1);
 		y = cell_y + (k >> 1);
@@ -882,7 +949,7 @@ void level_flush(void)
 	cell_cap = CELL_CAP;
 	if (patch_on)
 	{
-		cell_cap = PATCH_CELL_CAP;
+		cell_cap = patch_columns > PATCH_COLUMNS ? WIDE_PATCH_CELL_CAP : PATCH_CELL_CAP;
 		level_flush_cells();
 		flush_patch();
 		return;
@@ -1031,6 +1098,16 @@ static void set_camera(int x, int y)
 	camera_y = y < 0 ? 0 : y > most_y ? most_y : y;
 }
 
+/* The border's colour, which is the whole screen's while it is off, is line 1's first: black, until level_start has the
+   window in */
+void level_black(void)
+{
+	static const unsigned int black = 0;
+	patch_control = 32;
+	patch_control = 0xC0;
+	send_entries(&black, 1);
+}
+
 void level_start(int x, int y)
 {
 	unsigned int i;
@@ -1052,6 +1129,7 @@ void level_start(int x, int y)
 		}
 	}
 	tiles_bank = act.tiles_bank;
+	blocks_bank = act.blocks_bank;
 	SMS_mapROMBank(act_bank);
 	GG_loadBGPalette((const void *)PALETTE_AT);
 #ifdef PLAY
@@ -1059,9 +1137,25 @@ void level_start(int x, int y)
 #else
 	GG_loadSpritePalette((const void *)(PALETTE_AT + 32));
 #endif
+	level_black();
 	patch_on = level_patch_on = 0;              /* (a boss's, of the life before) */
 	set_camera(x, y);
 	level_bring_all();
+	__asm
+		di
+	__endasm;
+	SMS_mapROMBank(act_bank);
+	patch_control = 32;
+	patch_control = 0xC0;
+	send_entries((const unsigned int *)
+#ifdef PLAY
+	             (cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32), 1);
+#else
+	             (PALETTE_AT + 32), 1);
+#endif
+	__asm
+		ei
+	__endasm;
 }
 
 /* The camera to (x, y), clamped to the act: the window follows a column and a row at a time; a move of more than

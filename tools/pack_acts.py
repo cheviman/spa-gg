@@ -2,35 +2,47 @@
 
 Usage: py tools/pack_acts.py ACT ... --dumps DUMP ... --out build/game/gen --first-bank N
 
-An act's first bank is its own data at fixed places (PLACES); then pack.py's (tiles, blocks, map), pack_collision.py's
-and convert_objects.py's (the objects' frames in the act's colours), each run on a folder of the act's, OUT/<act>.
+The first bank is the collision's tables (pack_collision.py's), the same for all. An act's first bank is its own data at fixed
+places (PLACES); then pack_level.py's (tiles, blocks, map, collision cells). After the acts, convert_objects.py's (the objects'
+frames in each act's colours) and the tally's text (convert_tally.py).
 OUT gets acts_data.c (act_banks), level_data.h, collision_data.h and object_sprites.h, the same for all the acts: what
-changes with the act is in the struct `act`. The acts are packed in threads, each from the bank STRIDE after the last one's.
+changes with the act is in the struct `act`. The banks are .bin files: tools/build.py puts them in the ROM.
 """
 import argparse
 import json
-import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pack_level  # noqa: E402
+from convert_tally import Tally  # noqa: E402
+from object_frames import ZONES, zone_frames, zone_of  # noqa: E402
+from pack_collision import rom_bytes, tables  # noqa: E402
+
+RECORDS = pack_level.RECORDS
 SPA_LEVELS = Path("D:/vs-cheviman/spa-decomp/assets/levels")
-STRIDE = 28
+# PlayLevelBGM's sounds
+SONGS = {"neo_south_island/act1": 0x32, "neo_south_island/act2": 0x33, "secret_plant/act1": 0x34, "secret_plant/act2": 0x35,
+         "cosmic_casino/act1": 0x36, "cosmic_casino/act2": 0x37, "aquatic_relix/act1": 0x38, "aquatic_relix/act2": 0x39,
+         "sky_chase": 0x3A, "aerobase": 0x3B, "gigantic_angel/act1": 0x3C, "gigantic_angel/act2": 0x3D, "last_utopia": 0x40}
 # what: (its place in the bank, the bytes it has); src/acts.h has the same
 PLACES = {"ring_columns": (0x0000, 0x200), "ring_places": (0x0200, 0x200), "wall_bits": (0x0400, 0x40),
           "slot_first": (0x0440, 0x200), "palette": (0x0640, 0x40), "ring_tiles": (0x0680, 0x200), "act": (0x0880, 0x20),
           "start": (0x08A0, 0x80), "object_cells": (0x0920, 0x160), "act_objects": (0x0A80, 0xA00),
-          "ring_under": (0x1480, 0x1800), "paths": (0x2C80, 0x1000), "palette_tails": (0x3C80, 0x20)}
+          "ring_under": (0x1480, 0x1800), "paths": (0x2C80, 0x1000), "palette_tails": (0x3C80, 0x20), "tally": (0x3CA0, 0x140)}
+
+
+def with_own(act, line):
+    """the act's line 0 with what its zone's tools/frames puts in free entries (LINE_0)"""
+    own = getattr(zone_frames(zone_of(act)), "LINE_0", {})
+    return b"".join(own[n].to_bytes(2, "little") if n in own else line[2 * n:2 * n + 2] for n in range(16))
 
 
 def words(values):
     return b"".join(v.to_bytes(2, "little") for v in values)
-
-
-def defines(path):
-    return {name: int(value) for name, value in re.findall(r"#define (\w+) (\d+)\b", path.read_text(encoding="utf-8"))}
 
 
 def objects_of(level):
@@ -67,62 +79,17 @@ def paths_of(level):
 
 def start_of(dump):
     """src/acts.c's Start, from a RAM dump of spa's (4000-6FFF)"""
-    ram = Path(dump).read_bytes()
+    ram = bytearray(Path(dump).read_bytes())
+    if ram[0x27D2] == 8:                        # Sky Chase: the dump is of the plane already in its place; it comes in from the
+        for address, value in ((0x671A, 60), (0x6748, 0), (0x506C, 85), (0x67BC, 85), (0x4000, 66)):      # left, with him held on it
+            ram[address - 0x4000:address - 0x3FFE] = value.to_bytes(2, "little")
+        ram[0x2708:0x270B] = bytes.fromhex("11AA39")
+        ram[0x2714] = 0
     at = lambda address: ram[address - 0x4000]
     pair = lambda address: ram[address - 0x4000:address - 0x3FFE]
     return (ram[0x2708:0x2708 + 76] + ram[0x106C:0x106C + 22]
             + b"".join(map(pair, (0x67A4, 0x67A6, 0x67B8, 0x67BA, 0x67BC, 0x67BE, 0x67CE)))
             + bytes(map(at, (0x5088, 0x67B4, 0x67B5, 0x67D2, 0x67AE, 0x4000))))
-
-
-def pack(folder, dump, out, first):
-    """one act: (its last bank, what the programs printed)"""
-    out.mkdir(parents=True, exist_ok=True)
-    said = []
-
-    def run(script, *arguments):
-        done = subprocess.run([sys.executable, HERE / script, *map(str, arguments)], capture_output=True, text=True)
-        if done.returncode:
-            sys.exit(f"{script}, {folder.name}: {done.stderr[-600:]}{done.stdout[-300:]}")
-        said.append(done.stdout.strip())
-
-    run("pack.py", folder, "--out", out, "--first-bank", first + 1, "--slots")
-    level = json.loads((out / "act.json").read_text())
-    run("pack_collision.py", folder, "--out", out, "--first-bank", level["last_bank"] + 1)
-    coll = defines(out / "collision_data.h")
-    run("convert_objects.py", folder, "--out", out, "--first-bank", coll["COLL_LAST_BANK"] + 1)
-    sprites = defines(out / "object_sprites.h")
-    # the same frames in the line with Tails' colours: only their bank and the line are others
-    run("convert_objects.py", folder, "--out", out / "tails", "--first-bank", sprites["OBJECT_LAST_BANK"] + 1, "--tails")
-    tails = defines(out / "tails" / "object_sprites.h")
-    name = json.loads((folder / "info.json").read_text())["act"]
-    wide, high, cells, objects = objects_of(name)
-    if len(objects) // 10 > 254:
-        sys.exit(f"{folder.name}: {len(objects) // 10} objects, past a byte")
-    header = bytes((level["width"], level["height"], level["tiles_bank"], level["map_bank"], level["map_rows"]))
-    header += words([level["ring_frames"]]) + bytes((
-        level["ring_tiles_count"], coll["COLL_PLANE1_BANK"], coll["COLL_PLANE2_BANK"], coll["COLL_CELLS_BANK"],
-        coll["COLL_ROWS_PER_BANK"], sprites["OBJECT_DATA_BANK"], wide, high, len(objects) // 10,
-        tails["OBJECT_DATA_BANK"]))
-    assert level["width"] <= 200 and level["height"] <= 68
-    data = {"ring_columns": words(level["ring_columns"]), "ring_places": bytes(level["ring_places"]),
-            "wall_bits": bytes(level["wall_bits"]), "slot_first": words(level["slot_first"]),
-            "palette": bytes(level["palette"][:32]) + (out / "object_palette.bin").read_bytes(),
-            "ring_tiles": bytes(level["ring_tiles"]), "act": header, "start": start_of(dump), "object_cells": cells,
-            "act_objects": objects, "ring_under": bytes(level["ring_under"]), "paths": paths_of(name),
-            "palette_tails": (out / "tails" / "object_palette.bin").read_bytes()}
-    bank = bytearray(max(at + len(data[name]) for name, (at, _) in PLACES.items()))
-    for name, (at, room) in PLACES.items():
-        if len(data[name]) > room:
-            sys.exit(f"{folder.name}: {name} has {len(data[name])} bytes, its place {room}")
-        bank[at:at + len(data[name])] = data[name]
-    (out / f"act_bank{first}.c").write_text(
-        f"/* tools/pack_acts.py: {folder.name}'s data (src/acts.h) */\nconst unsigned char act_bank{first}[{len(bank)}] = {{\n"
-        + ",\n".join(", ".join(map(str, bank[i:i + 24])) for i in range(0, len(bank), 24)) + "\n};\n", encoding="utf-8")
-    last = tails["OBJECT_LAST_BANK"]
-    if last >= first + STRIDE:
-        sys.exit(f"{folder.name}: {last - first + 1} banks, past the {STRIDE} of an act")
-    return last, said
 
 
 def main():
@@ -133,34 +100,63 @@ def main():
     parser.add_argument("--first-bank", type=int, required=True)
     args = parser.parse_args()
     assert len(args.acts) == len(args.dumps)
-    first = [args.first_bank + STRIDE * n for n in range(len(args.acts))]
-    with ThreadPoolExecutor(8) as pool:
-        packed = list(pool.map(pack, args.acts, args.dumps, [args.out / act.name for act in args.acts], first))
-    for _, said in packed:
-        print("\n".join(said))
-    one = args.out / args.acts[0].name
-    coll = defines(one / "collision_data.h")
-    shared = [re.sub(r"#define OBJECT_(DATA|LAST)_BANK .*\n", "", (args.out / act.name / "object_sprites.h").read_text())
-              for act in args.acts]
-    assert all(text == shared[0] for text in shared)
-    (args.out / "object_sprites.h").write_text(shared[0].replace(
-        "#define HUD_TILES", "#include \"acts.h\"\n#define OBJECT_DATA_BANK act.object_bank\n#define HUD_TILES", 1), newline="\n")
+    args.out.mkdir(parents=True, exist_ok=True)
+    data, offsets = tables(rom_bytes(), RECORDS)
+    banks = [data]                              # the collision's tables, all the acts'
+    with ThreadPoolExecutor(16) as pool:
+        packed = list(pool.map(pack_level.packed, args.acts))
+    firsts = []
+    for level, level_banks in packed:
+        firsts.append(args.first_bank + len(banks))
+        banks += [None, *level_banks]
+    frames = args.first_bank + len(banks)
+    done = subprocess.run([sys.executable, HERE / "convert_objects.py", *args.acts, "--out", args.out, "--first-bank", str(frames)],
+                          capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"convert_objects.py: {done.stderr[-600:]}{done.stdout[-300:]}")
+    print(done.stdout.strip())
+    sprites = json.loads((args.out / "objects.json").read_text())
+
+    texts = Tally()
+    for folder, dump, (level, _), first in zip(args.acts, args.dumps, packed, firsts):
+        wide, high, cells, objects = objects_of(level["act"])
+        count, own = len(objects) // 10, first + 1
+        palettes = [(args.out / folder.name / who / "object_palette.bin").read_bytes() for who in ("", "tails")]
+        at = sprites["places"][folder.name]
+        header = bytes((level["width"], level["height"], own + level["tiles_bank"], own + level["blocks_bank"],
+                        own + level["map_bank"], level["map_rows"])) + words([level["ring_frames"]])
+        header += bytes((level["ring_tiles_count"], *(own + bank for bank in level["cells_bank"]), wide, high, count,
+                         SONGS[level["act"]], at[0])) + words([at[1]]) + bytes((at[2],)) + words([at[3]]) + bytes((ZONES.index(zone_of(folder.name)),))
+        data = {"ring_columns": words(level["ring_columns"]), "ring_places": bytes(level["ring_places"]),
+                "wall_bits": bytes(level["wall_bits"]), "slot_first": words(level["slot_first"]),
+                "palette": with_own(folder.name, level["palette"]) + palettes[0], "ring_tiles": level["ring_tiles"], "act": header,
+                "start": start_of(dump), "object_cells": cells, "act_objects": objects, "ring_under": level["ring_under"],
+                "paths": paths_of(level["act"]), "palette_tails": palettes[1], "tally": texts.act(folder, palettes)}
+        bank = bytearray(max(at + len(data[name]) for name, (at, _) in PLACES.items()))
+        for name, (at, room) in PLACES.items():
+            if len(data[name]) > room:
+                sys.exit(f"{folder.name}: {name} has {len(data[name])} bytes, its place {room}")
+            bank[at:at + len(data[name])] = data[name]
+        banks[first - args.first_bank] = bytes(bank)
+    for n, data in enumerate(banks, args.first_bank):
+        (args.out / f"level_bank{n}.bin").write_bytes(data)
+    text_bank = sprites["last_bank"] + 1
+    (args.out / f"tally_bank{text_bank}.bin").write_bytes(texts.glyphs())
+    (args.out / "tally_data.h").write_text(texts.header(text_bank, PLACES["tally"][0]), newline="\n")
     (args.out / "level_data.h").write_text(
         "/* tools/pack_acts.py: the act in RAM (src/acts.h) under the names of tools/pack.py */\n"
         "#ifndef LEVEL_DATA_H\n#define LEVEL_DATA_H\n#include \"acts.h\"\n"
         "#define LEVEL_WIDTH act.width\n#define LEVEL_HEIGHT act.height\n#endif\n", newline="\n")
     (args.out / "collision_data.h").write_text(
-        "/* tools/pack_acts.py: the act in RAM (src/acts.h) under the names of tools/pack_collision.py */\n"
+        "/* tools/pack_acts.py: the collision's tables, all the acts', and the act in RAM (src/acts.h) */\n"
         "#ifndef COLLISION_DATA_H\n#define COLLISION_DATA_H\n#include \"acts.h\"\n"
-        + "".join(f"#define {name} {coll[name]}\n" for name in ("COLL_TABLES_BANK", "COLL_MAPS", "COLL_SINE", "COLL_ATAN"))
-        + "#define COLL_PLANE1_BANK act.plane1_bank\n#define COLL_PLANE2_BANK act.plane2_bank\n"
-        "#define COLL_CELLS_BANK act.cells_bank\n#define COLL_ROWS_PER_BANK act.coll_rows\n#define COLL_WIDTH act.width\n"
-        "#define COLL_HEIGHT act.height\n#define COLL_MAX_HEIGHT ACT_MAX_HEIGHT\n#define COLL_SIZE_Y (act.height * 32)\n"
-        "#endif\n", newline="\n")
+        f"#define COLL_TABLES_BANK {args.first_bank}\n" + "".join(f"#define {name} {value}\n" for name, value in offsets.items())
+        + "#define COLL_SIZE_Y (act.height * 32)\n#endif\n", newline="\n")
     (args.out / "acts_data.c").write_text(
         "/* tools/pack_acts.py */\n#include \"acts.h\"\n"
-        f"const uint8_t act_banks[{len(first)}] = {{ {', '.join(map(str, first))} }};\n"
-        f"const uint8_t acts_count = {len(first)};\n", newline="\n")
+        f"const uint8_t act_banks[{len(firsts)}] = {{ {', '.join(map(str, firsts))} }};\n"
+        f"const uint8_t acts_count = {len(firsts)};\n", newline="\n")
+    print(f"{len(firsts)} acts: banks {args.first_bank} to {frames - 1}, their frames to {text_bank - 1}, the tally's text {text_bank}")
 
 
 if __name__ == "__main__":

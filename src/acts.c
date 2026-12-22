@@ -21,7 +21,10 @@ void act_load(uint8_t number)
 	SMS_mapROMBank(act_bank);
 	memcpy(&act, (const void *)ACT_AT, sizeof act);
 	if (cur_player_chr)
+	{
 		act.object_bank = act.object_bank_tails;
+		act.object_at = act.object_at_tails;
+	}
 	memcpy(slot_first, (const void *)SLOT_FIRST_AT, sizeof slot_first);
 }
 

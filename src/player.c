@@ -29,7 +29,6 @@
 
 #define ST_DEATH 0x39A9BFUL
 #define ST_DEATH_FALL 0x39A9EAUL
-#define ST_DEATH_WAIT 0x39AA11UL
 
 #define ST_HURT 0x39AA54UL
 #define ST_SPRING_JUMP 0x39A98AUL
@@ -53,17 +52,6 @@ uint8_t player_timer;               /* GlobalTimerLo */
 static int16_t ground_sns_ofs;      /* GroundSnsOfs, CollSensorOfs */
 
 int16_t water_level;
-
-/* what camera.c asks */
-uint8_t cam_player_facing_left(void)
-{
-	return player.spr_flags & 0x80;
-}
-
-uint8_t cam_player_rolled(void)
-{
-	return player.flags & 4;
-}
 
 #ifndef SPA                             /* (--spa: spa's own C moves him) */
 /* ---- moving ---- */
@@ -1561,10 +1549,10 @@ static uint8_t path_next(void)
 	return path_aim();
 }
 
-/* PathMove_Walk, PathMove_Roll: 0 at the path's end */
+/* PathMove_Walk, PathMove_Roll, PathMove_Fixed (param's 2: its speed is its start's): 0 at the path's end */
 static uint8_t path_go(void)
 {
-	const uint8_t rolls = player.param & 1;
+	const uint8_t rolls = player.param & 3;
 	uint16_t near = 0xFFFF, reach = (uint16_t)(((uint32_t)(uint16_t)player.gnd_speed * (uint16_t)player.gnd_speed) >> 16);
 	int16_t push;
 
@@ -1584,7 +1572,7 @@ static uint8_t path_go(void)
 		if (player.gnd_speed > 0xE00)
 			player.gnd_speed = 0xE00;
 	}
-	else
+	else if (rolls == 1)
 	{
 		for (;;)
 		{
@@ -1622,11 +1610,17 @@ static void path_moving(void)           /* Plr_PathMoving */
 		player.ani_speed = 0x100;
 		if (!(player.param & 1))
 			player.angle = 0;
+		if ((player.param & 3) == 2)    /* thrown up out of it */
+		{
+			PLAYER_SOUND(0x97);
+			player.gnd_speed = player.speed_y = 0xA00;
+			player.speed_x = 0;
+		}
 	}
 	main_action();
 	if (goes)
 		return;
-	if (player.param & 1)
+	if (player.param & 3)
 		hbox_roll();
 	else
 		hbox_unroll();
@@ -1634,14 +1628,20 @@ static void path_moving(void)           /* Plr_PathMoving */
 	player.state = ST_LEAVE_GROUND;
 }
 
-static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, PathMove_InitRl */
+static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, PathMove_InitRl, PathMove_InitFx */
 {
 	path_aim();
-	if (player.param & 1)
+	if (player.param & 3)
 	{
 		player.gnd_speed = magnitude(player.speed_x);
 		if (magnitude(player.speed_y) > player.gnd_speed)
 			player.gnd_speed = magnitude(player.speed_y);
+		if (player.param & 2)
+		{
+			player.x += path_x;
+			player.y += path_y;
+			player.gnd_speed = 0xE00;
+		}
 		PLAYER_SOUND(0xA3);
 		set_ani_script(ANI_JUMP);       /* (spa's PlrAni_PipeRoll, the same frames, is out of the converted scripts) */
 	}
@@ -1656,13 +1656,13 @@ static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, Pat
 	path_moving();
 }
 
-/* o14_MoveChk (flags 1: a pipe), o14_MoveChkRun: he has to go that way (0 right, 1 up, 2 left, 3 down: CompareMoveDir), and
+/* o14_MoveChk (flags 1: a pipe, 2: one at a speed of its own), o14_MoveChkRun: he has to go that way (0 right, 1 up, 2 left, 3 down: CompareMoveDir), and
    for a ramp to run on the ground */
 uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked
 {
 	if (death_mode || way != (way & 1 ? (player.speed_y < 0 ? 3 : 1) : (player.speed_x < 0 ? 2 : 0)))
 		return 0;
-	if (!(flags & 1) && ((player.flags & 2) || (uint16_t)magnitude(player.gnd_speed) < 0x500))
+	if (!(flags & 3) && ((player.flags & 2) || (uint16_t)magnitude(player.gnd_speed) < 0x500))
 		return 0;
 	player.state = ST_PATH;
 	player.param = flags;
@@ -1809,6 +1809,14 @@ void player_step(void) __banked
 		cscrew_loop(1);
 		break;
 #if defined(__SDCC) && !defined(SPA)
+	case (uint16_t)ST_FAN_FLOAT:
+		is_on_ground();
+		main_action();
+		break;
+	case (uint16_t)ST_HELD:
+		add_speed_xy();
+		setup_obj_ani();
+		break;
 	case (uint16_t)ST_PATH:
 		path_start();
 		break;

@@ -4,14 +4,13 @@
    global object's RefreshCameras makes it once a step, in its limits. */
 #include <string.h>
 #include "camera.h"
+#include "player.h"
 
 PlaneCam cam;
 uint8_t cam_limit_enable;
 int16_t plr_scr_x, plr_scr_y, plr_screen_x1, plr_screen_y1, plr_plane2_x, plr_plane2_y;
 uint8_t cam_two_way_x, cam_two_way_y, cur_level, death_mode;
 
-extern uint8_t cam_player_facing_left(void);
-extern uint8_t cam_player_rolled(void);
 
 /* CamFollowPlrY: the camera's Y move that brings the player to plr_scr_y (screen_y top-down; a rolled player sits
    3 pixels lower), kept in the limits; one way only, a move up is dropped while the player is not above its place */
@@ -19,7 +18,7 @@ static int16_t follow_y(int16_t screen_y)
 {
 	int16_t move, at;
 
-	if (cam_player_rolled())
+	if (player.flags & 4)
 		screen_y -= 3;
 	move = (int16_t)(plr_scr_y - screen_y);
 	at = (int16_t)(move + cam.pos_y);
@@ -47,13 +46,13 @@ void cam_follow(int16_t *screen_x, int16_t *screen_y) __banked
 		*screen_y += move_y;
 		plr_plane2_x = (int16_t)(cam.pos_x + 1);
 		plr_plane2_y = (int16_t)(cam.pos_y + move_y);
-		cam.speed_x = 0x100;
+		cam.speed_x = cam.pos_x == cam.max_x ? 0 : 0x100;     /* (still at the end, for tally.c) */
 		cam.speed_y = (int16_t)((uint16_t)move_y << 8);
 		return;
 	}
 	target = plr_screen_x1;
 	if (!target)
-		target = cam_player_facing_left() ? 0x70 : 0x30;
+		target = player.spr_flags & 0x80 ? 0x70 : 0x30;
 	if (target != plr_scr_x)                /* the place eases 2 pixels a step */
 	{
 		step = (int16_t)(target - plr_scr_x);

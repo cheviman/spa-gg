@@ -243,7 +243,7 @@ def main():
     parser.add_argument("--first-bank", type=int, required=True)
     parser.add_argument("--rom", type=Path, help="spa's cartridge, for the SEGA voice")
     args = parser.parse_args()
-    out, args.out = args.out, args.captures / "converted"       # (--out is emptied by each build)
+    out, args.out = args.out, args.captures / f"converted_{args.first_bank}"       # (--out is emptied by each build)
     args.out.mkdir(exist_ok=True)
     kept, stamp = args.out / "sound.stamp", f"{args.first_bank} {Path(__file__).stat().st_mtime_ns} {newest(args.captures)}"
     if not kept.exists() or kept.read_text() != stamp:

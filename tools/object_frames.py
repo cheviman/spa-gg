@@ -1,6 +1,9 @@
 """The frames tools/convert_objects.py converts: spa's layouts (the name of the frame in spa-decomp's assets/sprites, or
 the low word of the address CopySprites gets) and their palettes of PalCollection (the ObjDef's, or the one the
 object's code asks for)."""
+import importlib.util
+import re
+from pathlib import Path
 
 
 def series(name, count, palette, first=0):
@@ -31,16 +34,6 @@ FRAMES = [
     *[(f"{spring}{colour}_f{k}", [(f"{spring}_f{k}", palette)]) for spring, count in
       (("SpringU", 3), ("SpringL", 3), ("SpringLU", 6)) for colour, palette in (("Y", 0x45), ("R", 0x85))
       for k in range(count)],                   # the yellow ones, the red ones
-    *series("Obj20_Loop", 2, 0x85),
-    *series("Coconuts", 3, 0x85),
-    ("Coconuts_nut", [("Coconuts_f3", 0x84)]),
-    *series("Obj21_FlyLp", 2, 0x84),
-    *series("Obj21_TurnLp", 2, 0x84),
-    ("Buzzer_aim", [("Buzzer_f0", 0x84)]),
-    ("Buzzer_shot", [("Buzzer_f1", 0x84)]),
-    ("SIPlfrm", [("SIPlfrm_f2", 0x81), ("SIPlfrm_f3", 0x80)]),
-    ("SIPlfrmWide", [("SIPlfrm_f0", 0x81), ("SIPlfrm_f1", 0x80)]),
-    ("Debris", [(0x2A34, 0x81)]),
     ("LampPost", [("LampPost_f0", 0x45)]),
     ("LampTop_0", [(0x2A1C, 0x45)]),
     ("LampTop_1", [(0x2A1C, 0x85)]),
@@ -50,20 +43,16 @@ FRAMES = [
     ("SignSpin_2", [("Obj0F_SpinLp_f3", 5), ("Obj0F_SpinLp_f4", 4)]),
     ("SignSpin_3", [("Obj0F_SpinLp_f5", 5), ("Obj0F_SpinLp_f6", 4)]),
     *[(f"Puzzle_{k}", [(f"Obj0D_Loop_f{n}", 0x45), ("Obj0D_Loop_f1", 0x89)]) for k, n in enumerate((0, 2, 3, 4))],
+    ("GameOver", [(0x4602, 0x00)]),             # Game_GetOverTxt's, each word a line here (convert_objects.py's stacked)
+    ("TimeOver", [(0x465C, 0x00)]),
     *[(f"TailsTails_{k}", [(layout, 0x1B9)]) for k, layout in enumerate(     # TailsTailsSpr's 3 lists: up or down, across, slanted
         (0xC300, 0xC312, 0xC324, 0xC336, 0xC34C, 0xC362, 0xC374, 0xC38A, 0xC3A0, 0xC3B6, 0xC3CC, 0xC3E2))],
 ]
 
-# Neo South Island's boss (src/boss.c; its body is tools/convert_boss.py's): only act 2's banks have these frames
-BOSS_COLOURS = {8: 0xBDF, 9: 0x000}             # what src/boss.c puts in line 1 for the fight: Eggman's skin, and the body's own
-                                                # black, which turns white when it is hit (only the body's tiles have it)
-BOSS_ACT = "neo_south_island_act2"
-BOSS_FRAMES = [
-    *[(f"BossHammer_{k}", [(f"Boss0_f{n}", 0x12F), (f"Boss0_f{n + 1}", 0x12D)]) for k, n in enumerate((13, 15, 17))],
-    *[(f"BossFace_{k}", [(f"Boss0_f{n}", 0x157), (f"Boss0_f{n + 1}", 0x156)]) for k, n in enumerate((3, 5, 7, 9))],
-                                                # laughing (2), hurt, beaten
-    ("BossEscape", [("Boss0_f1", 0x157), ("Boss0_f2", 0x156), ("Boss0_f0", 0x12F)]),
-    ("BossWreck", [("Boss0_f11", 0x12F)]),
+# the ones of the acts with a boss (its explosions) and with a capsule (src/goal.c): empty in the others
+BOSS_ACTS = ("neo_south_island_act2", "secret_plant_act2", "cosmic_casino_act2", "aquatic_relix_act2", "aerobase",
+             "gigantic_angel_act2", "last_utopia")
+BOSS_COMMON = [
     *[(f"BossBoom_{k}", [(f"BossExplodeLd_f{k}", 0x15C + (k > 1))]) for k in range(4)],
     # the capsule's (src/goal.c): its lock, its middle, left and right doors, the two animals
     ("CapsuleLock", [("Capsule_f0", 0x15F), ("Capsule_f1", 0x163)]),
@@ -72,3 +61,24 @@ BOSS_FRAMES = [
     ("CapsuleDoor_2", [("Capsule_f7", 0x163), ("Capsule_f8", 0x15F)]),
     *[(f"Animal_{k}", [(layout, 0x180 + (k > 1))]) for k, layout in enumerate((0x4802, 0x480C, 0x482A, 0x4820))],
 ]
+
+# the turns the game shows (convert_objects.py): two (mirrored or not), but these, only as they are, and these, all four
+AS_IT_IS = ("RingSparkle", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp", "Sign", "Puzzle_", "GameOver", "TimeOver",
+            "Capsule", "BossBoom")
+ALL_TURNS = ("SpringU", "TailsTails")
+
+# Each zone's own are in tools/frames/ZONE.py: FRAMES, the ones of its enemies and things (src/zone_ZONE.c); BOSS_FRAMES, its
+# boss's, which only BOSS_ACT has; BOSS_COLOURS, what the fight puts in entries of line 1; AS_IT_IS, ALL_TURNS as above
+ZONES = ("neo_south_island", "secret_plant", "cosmic_casino", "aquatic_relix", "sky_chase", "aerobase", "gigantic_angel", "last_utopia")
+
+
+def zone_of(act):
+    return re.sub(r"_act\d$", "", act)
+
+
+def zone_frames(name):
+    """tools/frames/NAME.py"""
+    spec = importlib.util.spec_from_file_location(f"frames_{name}", Path(__file__).resolve().parent / "frames" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

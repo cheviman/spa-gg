@@ -26,9 +26,10 @@ GG_RAM = 8192
 NGP_CHARACTERS = 512                        # 8x8 tiles of 2 bits a pixel, planes and sprites together
 NGP_GAME_RAM = (0x4000, 0x6C00)             # the work RAM below the BIOS's area (6C00 on)
 
+# in the order of spa's CurLevel
 LEVELS = ["neo_south_island/act1", "neo_south_island/act2", "secret_plant/act1", "secret_plant/act2",
-          "cosmic_casino/act1", "cosmic_casino/act2", "gigantic_angel/act1", "gigantic_angel/act2",
-          "aquatic_relix/act1", "aquatic_relix/act2", "aerobase", "last_utopia", "sky_chase"]
+          "cosmic_casino/act1", "cosmic_casino/act2", "aquatic_relix/act1", "aquatic_relix/act2", "sky_chase", "aerobase",
+          "gigantic_angel/act1", "gigantic_angel/act2", "last_utopia"]
 
 
 def read_words(path):

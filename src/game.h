@@ -5,11 +5,13 @@
 #include <stdint.h>
 
 extern uint16_t ring_count;         /* spa's RingCounter: 0 to 999 */
-extern uint8_t life_count;          /* LifeCounter */
+extern uint8_t life_count;          /* LifeCounter and one more: 1 is the last */
+extern uint8_t continue_count;      /* ContinueCount */
 extern uint16_t level_time;         /* LevelTime, in steps */
 
 void game_start(void);              /* a new game's act: option_lives lives */
-void game_restart(void);            /* the act again after a death: the life less, no rings, the time from 0 */
+void game_restart(void);            /* the act again after a death: the life less, no rings, the lamppost's time */
+void game_continue(void);           /* the act from its start with a continue: option_lives lives */
 void game_step(void);
 void game_add_rings(int16_t rings);
 void game_add_life(void);

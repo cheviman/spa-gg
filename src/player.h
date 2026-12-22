@@ -74,6 +74,9 @@ void player_step(void) __banked;
 /* (tails_draw's) */
 #define ST_PATH_MOVING 0x39A8B6UL
 #define BOX_ROLL 0x3993A4UL
+#define ST_FAN_FLOAT 0x39A39EUL         /* only his speeds move him, with the collisions: an object gives him them (Plr_FanFloat, Plr_WindBlown) */
+#define ST_DEATH_WAIT 0x39AA11UL        /* (and player_hold's) he is only drawn */
+#define ST_HELD 0x39A302UL              /* an object holds him, rolled up, and moves him or gives him his speeds (Plr_FlipperHeld) */
 void player_die(void);              /* (player.c's bank) */
 
 /* what the objects do to him (objects.c), after his step */
@@ -84,6 +87,11 @@ uint8_t player_spring(uint8_t dir, uint8_t red) __banked;
 uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked;    /* o14_MoveChk: 1 when he goes in */
 extern const int16_t *stand_at;     /* whose X and Y he stands on, with player.stand_obj */           /* DoSpring: 1 when the spring threw him */
 void player_corkscrew(int16_t x, int16_t y) __banked;               /* Plr_CScrewStart: round it, from the point */
+void player_boost(uint8_t to_left) __banked;                         /* PlrSpeedBoost: off along the ground at full speed */
+void player_launch(int16_t speed_x, int16_t speed_y, uint8_t again) __banked;     /* into the air, turning (again: for good) */
+void player_let_go(uint8_t rolled) __banked;                        /* from ST_HELD: into the air, rolled to the right at 8 pixels a step, or still */
 void player_corkscrew_end(void) __banked;                           /* on the ground again */
+void player_hold(uint32_t script) __banked;                         /* an object has him, in a script (0: the one he is in): PLAYER_HELD */
+#define PLAYER_HELD ((uint16_t)player.state == 0xAA11)
 
 #endif

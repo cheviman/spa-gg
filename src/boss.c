@@ -17,7 +17,7 @@
 #include "game.h"
 #include "goal.h"
 #include "level.h"
-#include "object_sprites.h"
+#include "frames_neo_south_island.h"
 #include "objects.h"
 #include "player.h"
 #include "sprites.h"
