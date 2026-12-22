@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from convert_player import TAILS_PLACES, CARTRIDGE_BASE, ORIENTATIONS, BANK_SIZE, pieces_of, tile_pixels  # noqa: E402
 from object_frames import ALL_TURNS, AS_IT_IS, BOSS_ACTS, BOSS_COMMON, FRAMES, HUD, HUD_LETTERS, HUD_RED, PAUSE_GREY, POWER_UP, ZONES, zone_frames, zone_of  # noqa: E402
 
@@ -59,7 +60,7 @@ def map_picture(rom, name, tiles, palettes, left, top, first=0x17C):
     """A boss's body, which spa draws on a scroll plane: the map NAME of assets/maps/bosses.txt (or FILE/NAME), its tiles' address (TILES of
     assets/tables/bosses.txt), {PalLst's line - 16: palette}, and what the body's point is from its corner (X and Y there)"""
     file, name = name.split("/") if "/" in name else ("bosses", name)
-    maps = Path(f"D:/vs-cheviman/spa-decomp/assets/maps/{file}.txt").read_text(encoding="utf-8")
+    maps = (SPA_DECOMP / f"assets/maps/{file}.txt").read_text(encoding="utf-8")
     image, at = {}, tiles - CARTRIDGE_BASE + 2
     for row, line in enumerate(maps.split(f"[{name}]")[1].split("[")[0].splitlines()[2:]):
         for column, entry in enumerate(int(word, 16) for word in line.split()):
@@ -232,7 +233,7 @@ def act_frames(rom, folder, pictures, hud, tails):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("acts", nargs="+", type=Path)
-    parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+    parser.add_argument("--rom", default=str(SPA_DECOMP / "rom/sonic.ngc"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-bank", type=int, required=True)
     parser.add_argument("--holes", default="{}", help="JSON: a bank before these and the bytes it has already")

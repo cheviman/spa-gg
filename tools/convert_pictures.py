@@ -25,6 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 import gg_format  # noqa: E402
 from convert import pack  # noqa: E402
 from convert_objects import named_layouts, palette_of, picture  # noqa: E402
@@ -33,7 +34,7 @@ from grab_pictures import FADE_FRAMES, RING_FRAMES  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 PICTURES = HERE / "build" / "pictures"
-FONT = Path("D:/vs-cheviman/spa-decomp/assets/tiles/fonts/Font_Tiles.png")     # the options' letters, a tile each, by their ASCII codes
+FONT = SPA_DECOMP / "assets/tiles/fonts/Font_Tiles.png"     # the options' letters, a tile each, by their ASCII codes
 SPLASH = HERE / "assets" / "chevimanports.png"     # 160x144, tools/make_splash.py's
 TOP, TITLE_TOP, WIDTH, HEIGHT = 4, 7, 160, 144     # (the title from 3 lines lower: its last text is on the last lines)
 PRESS_ROWS = range(126 - TITLE_TOP, 140 - TITLE_TOP)     # the lines PRESS "A" BUTTON is in
@@ -319,7 +320,7 @@ def sound_test():
     parts = [base, *titles, *(part_of(pose, pose_place) for pose in poses)]
     for button in buttons:
         parts += [button, turned(button, SOUND_HOT), turned(button, SOUND_PRESSED)]
-    rom = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc").read_bytes()
+    rom = (SPA_DECOMP / "rom/sonic.ngc").read_bytes()
     hand = {at: SOUND_NEAR.get(c, c) for at, c in pose_picture(rom, SOUND_HAND).items()}
     his = tuple((sorted(set(hand.values())) * 64)[:64])
     made = Set("sound test", [cell for part in parts for cell in part] + [his], SOUND_GREEN)
@@ -350,7 +351,7 @@ CARD_IMAGES = ((("title_cards_f0", 0x4E, 0, 0),), (("TitleCard_f0", 0x4E, 0, 0),
 
 
 def card_images():
-    rom, named = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc").read_bytes(), named_layouts("D:/vs-cheviman/spa-decomp/assets/sprites")
+    rom, named = (SPA_DECOMP / "rom/sonic.ngc").read_bytes(), named_layouts(str(SPA_DECOMP / "assets/sprites"))
     out = []
     for layers in CARD_IMAGES:
         image = {}
@@ -535,10 +536,22 @@ def options():
             for row in shown[15 + n][top:top + 16]:
                 row[4:156] = [bar] * 152
         write(shown[15 + n], ("SOUND TEST", "LEVEL SELECT")[n >> 1], 8, top + 4)
+    # EXIT comes with its strip, as the last rows' others; without the cheat LEVEL SELECT is not there, and it goes in its place
+    back = backdrop()[1]
+    back = back[:68] + back[84:]
+    back = (back[:1] * 4 + back)[120:136]
+    bare = [list(row) for row in shown[0]]
+    bare[120:136] = [list(row) for row in back]
+    for n in range(2):
+        shown[19 + n] = [list(row) for row in bare]
+        if n:
+            for row in shown[19 + n][104:120]:
+                row[4:156] = [bar] * 152
+        write(shown[19 + n], "EXIT", 8, 108)
     # (row, picture): NORMAL, EASY; ON, OFF; 1, 3, 5; SONIC, TAILS; EXIT, first without the cursor
     strips = [(0, 1), (0, 3), (0, 0), (0, 2), (1, 0), (1, 5), (1, 1), (1, 4), (2, 9), (2, 0), (2, 7), (2, 8), (2, 5), (2, 6),
-              (3, 11), (3, 12), (3, 13), (3, 14), (6, 0), (6, 10), (4, 15), (4, 16), (5, 17), (5, 18)]
-    parts = [cells_of(shown[0])] + [cells_of(shown[n], OPTION_ROWS[row], 2) for row, n in strips]
+              (3, 11), (3, 12), (3, 13), (3, 14), (6, 0), (6, 10), (4, 15), (4, 16), (5, 17), (5, 18), (5, 19), (5, 20)]
+    parts = [cells_of(bare)] + [cells_of(shown[n], OPTION_ROWS[row], 2) for row, n in strips]
     made = Set("options", [cell for part in parts for cell in part])
     return [made.bank(b"".join(made.entries(part) for part in parts))], {}
 
@@ -719,7 +732,7 @@ def continue_screen():
     """CONTINUE ?: the picture with OK and no Sonic, then strips: the time's 9 to 0, the continues left (0 to 9), Sonic lying down
     when the time is out (he is too wide for the 8 sprites of a line). His other poses are sprites, in line 1's colours, in
     two banks after: for each pose its address (0: in the second bank), how many tiles, its tiles, its pieces (x and y each)"""
-    rom = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc").read_bytes()
+    rom = (SPA_DECOMP / "rom/sonic.ngc").read_bytes()
     seen = lambda name: [[CONTINUE_NEAR.get(c, c) for c in row] for row in colours_of(PICTURES / f"continue_{name}.bmp")]
     left = [seen(f"left_{n}") for n in range(9)]
     times = [seen(f"time_{n}") for n in range(9, -1, -1)]

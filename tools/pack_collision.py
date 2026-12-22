@@ -24,9 +24,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from measure import in_zone, read_words  # noqa: E402
 
-SPA = Path("D:/vs-cheviman/spa-decomp")
+SPA = SPA_DECOMP
 ROM_BASE = 0x200000
 COLLISION_DATA = 0x3983AA      # symbols.txt: CollisionData
 MAPS = 0x396EAA                # the first map the records point to; 82 of 64 bytes, to 0x3983AA

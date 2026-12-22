@@ -1,6 +1,6 @@
 """Converts spa's acts (spa-decomp's assets/levels) to the Game Gear's formats, and checks them by drawing.
 
-Usage: py -u tools/convert.py [--decomp D:/vs-cheviman/spa-decomp] [--threads 13] [--out build/levels] [act ...]
+Usage: py -u tools/convert.py [--decomp ../spa-decomp] [--threads 13] [--out build/levels] [act ...]
 
 An act's two planes become one: a cell where plane 1 shows is drawn from plane 1 over plane 2's pixels (plane 1 is
 drawn over Sonic, plane 2 under him: ScrollPlane2 clears PF's bit 7), and that cell gets the priority bit when
@@ -43,6 +43,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 import slots as slots_of_tiles  # noqa: E402
 import gg_format  # noqa: E402
 from convert_objects import ZONE, frames_of, named_layouts, palette_of, picture  # noqa: E402
@@ -699,7 +700,7 @@ def convert(decomp, collection, level, out, shared=SPRITE_COLOURS):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--decomp", default="D:/vs-cheviman/spa-decomp")
+    parser.add_argument("--decomp", default=str(SPA_DECOMP))
     parser.add_argument("--threads", type=int, default=13)
     parser.add_argument("--out", default=str(HERE / "build" / "levels"))
     parser.add_argument("acts", nargs="*", default=LEVELS)

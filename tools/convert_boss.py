@@ -20,13 +20,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from convert_objects import distance, named_layouts, palette_of, picture  # noqa: E402
 from object_frames import zone_frames  # noqa: E402
 from convert_player import CARTRIDGE_BASE, c_array  # noqa: E402
 import gg_format  # noqa: E402
 
 BOSS_COLOURS = zone_frames("neo_south_island").BOSS_COLOURS
-MAPS = Path("D:/vs-cheviman/spa-decomp/assets/maps/bosses.txt")
+MAPS = SPA_DECOMP / "assets/maps/bosses.txt"
 TILE_DATA = 0x26FC4C                            # Boss0_Def_TData: a word, then the tiles from 17Ch on
 FIRST_TILE = 0x17C
 BODY_PALETTES = {15: 0x12F, 14: 0x12E, 13: 0x128}       # Boss0_PalLst
@@ -58,7 +59,7 @@ def body(rom):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("act", type=Path)
-    parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+    parser.add_argument("--rom", default=str(SPA_DECOMP / "rom/sonic.ngc"))
     parser.add_argument("--palettes", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--bank", type=int, required=True)

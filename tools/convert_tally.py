@@ -13,13 +13,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 import gg_format  # noqa: E402
 from convert_objects import distance, named_layouts, picture  # noqa: E402
 from convert_player import CARTRIDGE_BASE  # noqa: E402
 from measure import LEVELS  # noqa: E402
 
-SPA_ROM = "D:/vs-cheviman/spa-decomp/rom/sonic.ngc"
-SPA_LEVELS = Path("D:/vs-cheviman/spa-decomp/assets/levels")
+SPA_ROM = str(SPA_DECOMP / "rom/sonic.ngc")
+SPA_LEVELS = SPA_DECOMP / "assets/levels"
 WHITE, BLACK, YELLOW, ORANGE, BLUE, CYAN = 0xFFF, 0x000, 0x0FF, 0x08F, 0xD00, 0xFF0
 NAME, TITLE, LABEL = (WHITE, ORANGE, BLUE), (WHITE, 0x00E, BLACK), (WHITE, YELLOW, BLACK)     # plane 1's palettes 15, 14, 13
 # (the address of the tiles, how many across and down, the cell, the palette)

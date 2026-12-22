@@ -27,12 +27,13 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from convert_objects import letter, named_layouts, palette_of, picture  # noqa: E402
 from convert_player import CARTRIDGE_BASE, ORIENTATIONS, PLAYER_SPR_LIST, build_composite  # noqa: E402
 from gg_format import encode_tile  # noqa: E402
 from object_frames import HUD_LETTERS  # noqa: E402
 
-DECOMP = Path("D:/vs-cheviman/spa-decomp")
+DECOMP = SPA_DECOMP
 PICTURES = Path(__file__).resolve().parents[1] / "build" / "pictures"
 TABLES = DECOMP / "assets/tables/special_stage.txt"
 SCRIPTS = DECOMP / "assets/scripts/special_stage.txt"

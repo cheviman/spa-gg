@@ -1,0 +1,90 @@
+# The generator's packages, what a player downloads: Windows, Linux, and macOS for Apple silicon and Intel (tools/make_package.py).
+# There is no dump of the game here, so what is checked is that each package is whole (generator --check); the ROM's own check is in
+# the program, which compares what it makes with the ROM that was tested. On a tag v*, the release, with docs/releases/<tag>.md.
+name: generator
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: windows-x64, os: windows-2022}
+          - {name: linux-x64, os: ubuntu-22.04}
+          - {name: macos-arm64, os: macos-15}
+          - {name: macos-x64, os: macos-15-intel}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'          # (the libraries for macOS 11 on, not only the runner's)
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: spa-gg
+      # its lists of names and places, not its assets: the commit that the ROM was made with
+      - uses: actions/checkout@v5
+        with:
+          repository: cheviman/spa-decomp
+          ref: 8289176bafb910e014a204e7d7b3859fc63b4073
+          path: spa-decomp
+          submodules: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      # one Python for all of them, with its own window library, that runs on old systems too
+      - name: Python and the libraries
+        run: |
+          python -m pip install uv==0.9.24
+          uv python install 3.12.11
+          uv venv --managed-python --python 3.12.11 venv
+          uv pip install --python venv -r spa-gg/generator/requirements.txt
+      - name: Package
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then python=venv/Scripts/python.exe; else python=venv/bin/python; fi
+          $python spa-gg/tools/make_package.py --out dist --name spa-gg-generator-${{ matrix.name }}
+      - name: Whole, out of the package as it is downloaded
+        run: |
+          mkdir clean && cd clean
+          name="Sonic Pocket Adventure GG Generator"
+          case "$RUNNER_OS" in
+            Windows) 7z x ../dist/*.zip > /dev/null; program="$(ls -d */)$name.exe" ;;
+            Linux) tar xzf ../dist/*.tar.gz; program="$(ls -d */)$name" ;;
+            macOS) ditto -x -k ../dist/*.zip .; program="$(ls -d */)$name.app/Contents/MacOS/$name" ;;
+          esac
+          "$program" --check | tee check.txt
+          grep -q "The package is whole" check.txt
+          head -c 2097152 /dev/zero > wrong.ngc
+          if "$program" wrong.ngc --out rom.gg 2> said.txt; then exit 1; fi
+          grep "is not the game" said.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --title "Sonic Pocket Adventure for the Game Gear ${GITHUB_REF_NAME}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
+        env:
+          GH_TOKEN: ${{ github.token }}

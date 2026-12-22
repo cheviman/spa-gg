@@ -17,13 +17,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from places import SPA_DECOMP  # noqa: E402
 import pack_level  # noqa: E402
 from convert_tally import Tally  # noqa: E402
 from object_frames import ZONES, zone_frames, zone_of  # noqa: E402
 from pack_collision import rom_bytes, tables  # noqa: E402
 
 RECORDS = pack_level.RECORDS
-SPA_LEVELS = Path("D:/vs-cheviman/spa-decomp/assets/levels")
+SPA_LEVELS = SPA_DECOMP / "assets/levels"
 # PlayLevelBGM's sounds
 SONGS = {"neo_south_island/act1": 0x32, "neo_south_island/act2": 0x33, "secret_plant/act1": 0x34, "secret_plant/act2": 0x35,
          "cosmic_casino/act1": 0x36, "cosmic_casino/act2": 0x37, "aquatic_relix/act1": 0x38, "aquatic_relix/act2": 0x39,

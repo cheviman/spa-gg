@@ -38,6 +38,12 @@ volatile unsigned char picture_shown;
 
 __sfr __at 0x00 start_port;                     /* bit 7: START, 0 when it is held */
 static unsigned char last_keys, pressed;
+
+/* Sonic 3's cheat, from the port's splash (the pad is not read while SEGA sounds) until PRESS 1: up, up, down, down, up, up, up, up. Until the console is off OPTIONS has LEVEL SELECT, and
+   START with button 2 held the acts' cards (pictures_select) */
+#define CHEAT_KEYS 8
+unsigned char cheat_on;
+static unsigned char cheat_at;                  /* how many of them are in, from 1; 0: nobody looks */
 static const unsigned char *set_at;
 static const struct { unsigned char bank; unsigned int at; unsigned char number; } card_places[] = { CARD_PLACES };
 static unsigned char dark[64];                  /* the 2 lines of colours, darker */
@@ -147,6 +153,26 @@ static void put_picture_at(unsigned char set, unsigned int at, const unsigned ch
 #define put_picture(set, lines, scroll) put_picture_at(set, 0x8000, lines, scroll)
 #define FIRST_LINES ((const unsigned char *)0x8004)     /* put_picture's lines: the set is not set yet */
 
+static void cheat_step(void)
+{
+	const unsigned char key = pressed & (PORT_A_KEY_UP | PORT_A_KEY_DOWN | PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT);
+	if (!cheat_at || !key)
+		return;
+	if (key == (cheat_at == 3 || cheat_at == 4 ? PORT_A_KEY_DOWN : PORT_A_KEY_UP))
+	{
+		if (++cheat_at > CHEAT_KEYS)
+		{
+			cheat_at = 0;
+			cheat_on = 1;
+			OBJECT_SOUND(0x9A);
+		}
+	}
+	else if (key != PORT_A_KEY_UP)
+		cheat_at = 1;
+	else if (cheat_at != 3)                     /* (a third up: the last two count) */
+		cheat_at = 2;
+}
+
 /* a VBLANK more; not 0 when a button has just been pressed (pressed has the pad's directions too) */
 static unsigned char wait_frame(void)
 {
@@ -157,6 +183,7 @@ static unsigned char wait_frame(void)
 		keys |= START;
 	pressed = keys & ~last_keys;
 	last_keys = keys;
+	cheat_step();
 	if (song_late && !--song_late)
 		sound_song = 0x31;
 	return pressed & FIRE;
@@ -254,6 +281,7 @@ static unsigned char title_wait(void)          /* a frame of the title, its hand
 }
 
 #define OPTION_COUNT 7
+#define PLAY_AS 3
 #define SOUND_TEST 4
 #define LEVEL_SELECT 5
 #define EXIT 6
@@ -457,8 +485,8 @@ static void sound_test(void)
 	}
 }
 
-/* GAME OPTION: up and down, left, right or 1 to change one; 2, or 1 on EXIT, to leave. Its strips: each option's values without the
-   cursor, then with it */
+/* GAME OPTION: up and down, left, right or 1 to change one (PLAY AS, not with 1); 2, or 1 on EXIT, to leave. Its strips: each option's values without the
+   cursor, then with it. Without the cheat there is no LEVEL SELECT, and EXIT is in its rows */
 static void show_option(unsigned char option, unsigned char on)
 {
 	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 11, 13, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 20, 22, 18 },
@@ -474,7 +502,13 @@ static void show_option(unsigned char option, unsigned char on)
 		strip += option_lives >> 1;
 	else if (option == 3)
 		strip += option_tails;
-	put_rows(MAPS + PICTURE_CELLS + strip * 40, rows[option], 2);
+	option = rows[option];
+	if (option == 15 && !cheat_on)
+	{
+		strip += 24 - 18;
+		option = 13;
+	}
+	put_rows(MAPS + PICTURE_CELLS + strip * 40, option, 2);
 }
 
 static unsigned char options(void)              /* 1: a level was picked */
@@ -485,7 +519,8 @@ again:
 	for (i = 0; i < OPTION_COUNT; i++)
 	{
 		wait_frame();
-		show_option(i, i == at);
+		if (cheat_on || i != LEVEL_SELECT)
+			show_option(i, i == at);
 	}
 	for (;;)
 	{
@@ -513,6 +548,11 @@ again:
 				return 1;
 			goto again;
 		}
+		if (at == PLAY_AS && pressed & FIRE)    /* (it takes who is there: changing him, as spa's options do, gave the other one to who confirmed) */
+		{
+			OBJECT_SOUND(0x80);
+			continue;
+		}
 		if (pressed & PORT_A_KEY_UP)
 			at = at ? at - 1 : EXIT;
 		else if (pressed & PORT_A_KEY_DOWN)
@@ -523,7 +563,7 @@ again:
 				option_easy ^= 1;
 			else if (at == 1)
 				option_no_time_out ^= 1;
-			else if (at == 3)
+			else if (at == PLAY_AS)
 				option_tails ^= 1;
 			else if (at == 2)
 			{
@@ -535,6 +575,8 @@ again:
 		}
 		else
 			continue;
+		if (at == LEVEL_SELECT && !cheat_on)
+			at = pressed & PORT_A_KEY_UP ? SOUND_TEST : EXIT;
 		OBJECT_SOUND(0x82);
 		if (was != at)
 			show_option(was, 0);
@@ -751,6 +793,7 @@ unsigned char pictures_opening(unsigned char title) __banked
 	const unsigned char lines = save_next == 0xFF ? 2 : 3;
 	picked = 0;
 	last_keys = 0xFF;
+	cheat_at = !cheat_on;
 	sound_stop();
 	if (!title)
 	{
@@ -789,6 +832,7 @@ unsigned char pictures_opening(unsigned char title) __banked
 		if (!title_still)
 			goto demo;
 	}
+	cheat_at = 0;
 	OBJECT_SOUND(0x80);
 	at = lines - 2;                             /* (CONTINUE, when there is) */
 	for (;;)
@@ -1133,7 +1177,7 @@ unsigned char pictures_select(void) __banked
 
 	if (picked)
 		return picked & PICKED_SPECIAL ? picked : picked - 1;
-	if (!(SMS_getKeysStatus() & PORT_A_KEY_2))
+	if (!cheat_on || !(SMS_getKeysStatus() & PORT_A_KEY_2))
 		return 0;
 	for (;;)
 	{

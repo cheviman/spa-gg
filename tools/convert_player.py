@@ -23,6 +23,8 @@ import os
 import struct
 from pathlib import Path
 
+from places import SPA_DECOMP
+
 CARTRIDGE_BASE = 0x200000
 TAILS_PLACES = (0, 3, 2, 4, 1, 5)  # his six colours' places among line 1's last ones: the acts use Sonic's red (the fifth) and yellow
                                 # (the fourth) too, and with Tails they are his red and his orange, the nearest he has
@@ -117,7 +119,7 @@ BANK_SIZE = 0x4000
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+    parser.add_argument("--rom", default=str(SPA_DECOMP / "rom/sonic.ngc"))
     parser.add_argument("--out", required=True)
     parser.add_argument("--first-bank", type=int, required=True)
     parser.add_argument("--map", default="10,11,12,13,14,15", help="line 1's entry of composite colours 1 to 6")

@@ -101,10 +101,10 @@ and before Chaotic Space, the bad and the good ending with the credits, the save
 - The crushing (22-12-2026; player.c's check_crushed): CheckBGDeath's, against floors, ceilings and walls, for all that pushes him.
 - The dust of a skid (22-12-2026; src/objects.c's skid_dust), and of the one that opens Gigantic Angel 2.
 - The ring counter blinks in red while there are none.
-- LEVEL SELECT (22-12-2026, Sebas; src/pictures.c's levels(), tools/convert_pictures.py's levels()): in OPTIONS, open for now (a cheat will hide it), in the letters of spa's
+- LEVEL SELECT (22-12-2026, Sebas; src/pictures.c's levels(), tools/convert_pictures.py's levels()): in OPTIONS once Sonic 3's cheat is in (up, up, down, down, up, up, up, up from the port's splash until PRESS 1: a ring sounds; until the console is off), in the letters of spa's
   font: the 14 acts, and with left or right the six special stages. Button 1 or START goes in, with the act's card; 2 goes back. A special stage's emerald
   counts, and then comes the title. local/levels.py goes into each one by the pad.
-- The acts' choice from the title: START with button 2 held shows the cards; left and right change it, button 1 starts.
+- The acts' choice from the title: START with button 2 held, with the cheat, shows the cards; left and right change it, button 1 starts.
 - An act's screen comes on with its third step (main.c's display_due): the first ones had half a picture.
 - `--direct` builds it without those screens, for the key scripts of the checks.
 - Checked in every act (22-12-2026): random keys from its start and from random objects' places (local/fuzzall.py), 4 runs of 1,500 frames an act with each player:
@@ -668,6 +668,16 @@ The bad and good endings, the credits, the all clear screen; the ROM on the Ever
 one emulator not read).
 
 - Check: true_ending as the reference; it plays on the flash cart.
+
+## 11. The generator (22-12-2026)
+
+What the players download: a program for Windows, macOS and Linux that makes the ROM out of their own dump. `generator/` has it and
+the README says what each part does. The ROM it makes is the tested one (sha256 in `generator/layout.json`, checked at the end).
+
+- Checked on Windows, from the package in a clean folder: byte-identical in about a minute, with a dump that has saves in it too; wrong
+  files are refused. The pictures (1,713 files) and the sounds (126) made without the emulator are the emulator's, byte by byte.
+- The same ROM with the last bit of every sine, logarithm and power changed at random: no other system's C library should change it.
+- To do: the macOS and Linux packages (`.github/workflows/generator.yml`), run with a dump on both.
 
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 

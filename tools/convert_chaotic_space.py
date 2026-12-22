@@ -16,12 +16,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 import gg_format  # noqa: E402
 from convert_objects import palette_of  # noqa: E402
 from convert_player import CARTRIDGE_BASE  # noqa: E402
 
-ROM = "D:/vs-cheviman/spa-decomp/rom/sonic.ngc"
-MAPS = Path("D:/vs-cheviman/spa-decomp/assets/maps")
+ROM = str(SPA_DECOMP / "rom/sonic.ngc")
+MAPS = SPA_DECOMP / "assets/maps"
 TILES, FIRST_TILE = 0x242B54 + 2, 0x10          # LvlCS_TileData: the picture's, then the body's
 BODY = (("CSBoss_TMap1", 0), ("CSBoss_TMap2", 2))       # the maps and their column (b7_Appear)
 BODY_PALETTES = {0: 0xD0, 1: 0xD1, 2: 0xD2, 3: 0xD3}    # Boss7_PalLst

@@ -23,6 +23,16 @@ As of 2026-12-22, in a 4 MB cartridge on the standard Sega mapper (flash carts a
 - [x] 30 steps a second, as on the Pocket (29.5 to 30.0 measured in every act).
 - [ ] Tried on a real console.
 
+## Playing it: the generator
+
+You need your own dump of *Sonic the Hedgehog Pocket Adventure (World)*. The generator, a program for Windows, macOS and Linux with
+nothing else to install, makes the Game Gear ROM out of it: choose the file, press the button, and the `.gg` appears beside it. The
+program holds none of the game's graphics, levels or music, and it checks that the ROM is the one that was tested, byte by byte.
+
+`generator/` is that program: `make_rom.py` runs this repository's converters, `captures.py` draws the screens and `sound_driver.py`
+plays the sounds out of the dump (no emulator, no BIOS), and `assemble.py` puts the ROM together with no compiler.
+`tools/make_package.py` packs it. After a build that changes the ROM: `py tools/make_layout.py NAME`, `py tools/make_skeleton.py NAME`.
+
 ## What changes from the Pocket
 
 The Game Gear has a smaller screen (160x144 against 160x152), one background plane, 8 KB of RAM and a PSG. What

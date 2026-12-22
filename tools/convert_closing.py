@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 import gg_format  # noqa: E402
 from convert_chaotic_space import PICTURE_PALETTES, ROM, map_rows, pixels  # noqa: E402
 from convert_objects import named_layouts, palette_of, picture  # noqa: E402
@@ -53,7 +54,7 @@ def scenery():
 
 def frames():
     """Super Sonic's two, Sonic's, the plane's without its propeller, and its propeller's: {(x, y): colour} from their points"""
-    rom, named = Path(ROM).read_bytes(), named_layouts("D:/vs-cheviman/spa-decomp/assets/sprites")
+    rom, named = Path(ROM).read_bytes(), named_layouts(str(SPA_DECOMP / "assets/sprites"))
     plane = lambda *a: sky_chase.plane(*a)[0][0](rom, named)
     return ([picture(rom, [(f"Plr_f{n}", SUPER[0]), (f"Plr_f{n + 1}", SUPER[1])], named) for n in (1, 3)],
             [picture(rom, [(f"Player_f{n + k}", SONIC_PALETTES[k]) for k in (1, 0)], named) for n in SONIC],

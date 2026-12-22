@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from convert_objects import distance, palette_of  # noqa: E402
 from convert_player import CARTRIDGE_BASE  # noqa: E402
 from object_frames import zone_frames  # noqa: E402
@@ -41,7 +42,7 @@ UNDER_WIDE, UNDER_HIGH = 19, 18                 # the act's from MAP_X, MAP_Y th
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("act", type=Path)
-    parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+    parser.add_argument("--rom", default=str(SPA_DECOMP / "rom/sonic.ngc"))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     rom = Path(args.rom).read_bytes()

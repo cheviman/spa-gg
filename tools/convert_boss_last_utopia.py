@@ -31,10 +31,12 @@ import argparse
 import json
 import sys
 from collections import Counter
+from math import isqrt
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from places import SPA_DECOMP  # noqa: E402
 from convert_objects import distance, palette_of  # noqa: E402
 from convert_player import CARTRIDGE_BASE, c_array  # noqa: E402
 from object_frames import zone_frames  # noqa: E402
@@ -55,7 +57,7 @@ UNDER_X, UNDER_WIDE, UNDER_Y, UNDER_HIGH = 51, 35, 14, 11       # the act's cell
 USED_X, USED_WIDE = 48, 40                      # and the ones the window can have meanwhile (UNDER_X's in the spin)
 HOLE, NO_HOLE = 16, 255
 BEHIND_X, BEHIND_WIDE, BEHIND_Y, BEHIND_HIGH = 36, 64, 14, 16   # the act's cells it can be over, on the screen or not
-SEE_THROUGH = 8                                 # merge: a transparent pixel against one that is not, at least
+SEE_THROUGH = 8 << 12                            # merge: a transparent pixel against one that is not, at least
 
 
 def body(rom, frame):
@@ -86,9 +88,10 @@ def filled(tile, back):
 def merge(cells, fixed, room, line):
     """Makes the most alike tiles one, until ROOM are left besides the FIXED ones, which stay. cells: {tile: how many cells
     have it}. Returns {tile: (the one that shows instead, h, v)}"""
-    apart = [[distance(a, b) ** 0.5 for b in line] + [0] for a in line] + [[0] * 17]
+    # (whole numbers, 1/4096 of a level: what a sum of others rounds to is each Python's own)
+    apart = [[isqrt(distance(a, b) << 24) for b in line] + [0] for a in line] + [[0] * 17]
     for entry in range(16):                     # (a hole against a colour: the mean of what it can show)
-        apart[HOLE][entry] = apart[entry][HOLE] = max((apart[0][entry] + apart[SKY[0]][entry]) / 2, SEE_THROUGH)
+        apart[HOLE][entry] = apart[entry][HOLE] = max((apart[0][entry] + apart[SKY[0]][entry]) // 2, SEE_THROUGH)
     for entry in range(1, 16):
         apart[0][entry] = apart[entry][0] = max(apart[0][entry], SEE_THROUGH)
     onto = list(dict.fromkeys([*fixed, *cells]))
@@ -123,7 +126,7 @@ def merge(cells, fixed, room, line):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("act", type=Path)
-    parser.add_argument("--rom", default="D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
+    parser.add_argument("--rom", default=str(SPA_DECOMP / "rom/sonic.ngc"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--bank", type=int, required=True)
     args = parser.parse_args()
@@ -237,7 +240,7 @@ def main():
     for name, across in (("DOWN", 0), ("HALF_DOWN", 4)):
         cells = picture(bodies[SIDE], across, 4, ROWS + 1)
         count = Counter(found[0] for found in cells if found)
-        instead = merge(count, set(slot_of), len(always) - used, line)
+        instead = merge(count, dict.fromkeys(slot_of), len(always) - used, line)
         kept = [tile for tile in dict.fromkeys(instead[tile][0] for tile in count) if tile not in slot_of]
         places = slot_of | {tile: slot_list[used + n] for n, tile in enumerate(kept)}
         pose(ROWS + 1, show(cells, instead, places))
@@ -249,7 +252,7 @@ def main():
     turning = {frame: settled(picture(bodies[frame]), stay) for frame in FIRST_LAP}
     count = Counter(found[0] for frame in FIRST_LAP[1:] for found in turning[frame] if found and HOLE not in found[0])
     own_tiles = Counter(found[0] for found in turning[TURNING] if found and HOLE not in found[0])
-    solid = {tile for tile in stay if HOLE not in tile}
+    solid = dict.fromkeys(tile for tile in stay if HOLE not in tile)      # (in their order: a set's is each Python's own)
     instead = merge(count + Counter({tile: n for tile, n in own_tiles.items() if tile in count}), solid, len(slot_list) - side_count, line)
     frames_of = {}                              # {a tile that stays: the frames that show it}
     for frame in FIRST_LAP[1:]:
@@ -258,7 +261,7 @@ def main():
                 frames_of.setdefault(instead[found[0]][0], set()).add(frame)
     last = sorted((tile for tile in frames_of if tile not in stay and frames_of[tile] <= {2, 1}), key=lambda tile: 2 in frames_of[tile])
     only = Counter({tile: n for tile, n in own_tiles.items() if tile not in count})
-    more = merge(only, solid | set(frames_of), len(last), line)
+    more = merge(only, solid | dict.fromkeys(frames_of), len(last), line)
     turning_own = [tile for tile in dict.fromkeys(more[tile][0] for tile in only) if tile not in stay and tile not in frames_of]
     lent = last[:len(turning_own)]              # their slots are the first and last picture's, then these ones'
     order = lambda tile: min(FIRST_LAP.index(frame) for frame in frames_of[tile])
