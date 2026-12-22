@@ -27,9 +27,10 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from convert_objects import named_layouts, palette_of, picture  # noqa: E402
+from convert_objects import letter, named_layouts, palette_of, picture  # noqa: E402
 from convert_player import CARTRIDGE_BASE, ORIENTATIONS  # noqa: E402
 from gg_format import encode_tile  # noqa: E402
+from object_frames import HUD_LETTERS  # noqa: E402
 
 DECOMP = Path("D:/vs-cheviman/spa-decomp")
 PICTURES = Path(__file__).resolve().parents[1] / "build" / "pictures"
@@ -258,6 +259,14 @@ def cells_of(image, grid=None):
     return {at: tuple(best[at]) for at in sorted(best, key=lambda at: (at[1], at[0]))}
 
 
+def grid(image):
+    """{(column, row): 64 colours}: a picture by the screen's cells"""
+    out = {}
+    for (x, y), colour in image.items():
+        out.setdefault((x // 8, y // 8), [None] * 64)[y % 8 * 8 + x % 8] = colour
+    return out
+
+
 def moved(image, dx, dy):
     return {(x + dx, y + dy): c for (x, y), c in image.items()}
 
@@ -307,42 +316,42 @@ class Sprites:
         letter = lambda i: pic((f"SSMsg_f{i}", 0x90))
         for i, n in enumerate("STAR"):
             t["big" + n] = letter(i)
-        t["flag"], t["flag_back"] = turn(letter(4), 2), letter(4)
+        flag = self.narrow(letter(4), [-40, 40], 16)     # (2 sprites wide, not 3: with the T and the R a line has 8)
+        t["flag"], t["flag_back"] = turn(flag, 2), flag
         for i, n in enumerate("GETRINS"):
             t["small" + n] = letter(5 + i)
         t["bang"] = letter(12)
         for i in range(10):
             t[f"number{i}"] = letter(13 + i)
-        clear = pic(("SSClrMsg1_f0", 0x90))      # CLEAR!: more than a line's 8 sprites, so its letters go up and down
-        edges = [-80, -31, -15, 1, 17, 38, 80]
-        t["clear"] = [moved(part(clear, edges[i], edges[i + 1]), 0, 8 if i & 1 else -8) for i in range(6)]
-        got = pic(("SSClrMsg2_f0", 0x90))
-        words = self.split(got)                  # GOT A / CHAOS / EMERALD!
-        lines = [words[0] | words[1], words[2], words[3]]
-        t["got"] = [moved(line, self.centre(line), i * 17 - 17) for i, line in enumerate(lines)]
-        few = pic(("special_stage_f1", 0x7D))
-        lines = [*self.split({at: c for at, c in few.items() if at[1] < 0}), {at: c for at, c in few.items() if at[1] >= 0}]
-        few = [moved(line, self.centre(line), (24, 34, 28)[i]) for i, line in enumerate(lines)]
+        t["clear"] = self.narrow(pic(("SSClrMsg1_f0", 0x90)), [-80, -31, -15, 1, 17, 38, 80], 64)    # CLEAR!, in a line's 8 sprites
+        self.got = moved(pic(("SSClrMsg2_f0", 0x90)), 81, 8)     # GOT A CHAOS EMERALD!: in the name table, over the still tube
+        few = moved(pic(("special_stage_f1", 0x7D)), 0, 30)      # NOT ENOUGH, 9 sprites wide, in 8, and RINGS... (under the hand)
+        few = [self.narrow({at: c for at, c in few.items() if at[1] < 34}, [-39, -31, -23, -8, 1, 9, 17, 25, 33, 42], 64, {2: 4}),
+               {at: c for at, c in few.items() if at[1] >= 34}]
         hand = pic(("special_stage_f2", 0x7D))
         t["cool"] = [hand, moved(pic(("special_stage_f0", 0x7D)), 0, 24)]
-        t["few"] = [turn(hand, 1), *few]
+        hand = turn(hand, 1)                     # (its thumb in a cell of its own: 24 tiles in all)
+        t["few"] = [{at: c for at, c in hand.items() if at[1] < 15}, {at: c for at, c in hand.items() if at[1] >= 15}, *few]
         self.build()
 
     @staticmethod
-    def centre(image):
-        xs = [x for x, _ in image]
-        return -(min(xs) + max(xs) + 1) // 2
-
-    @staticmethod
-    def split(image):
-        """a line's words: apart by 4 empty columns"""
-        out, last = [], None
-        for x in sorted({x for x, _ in image}):
-            if last is None or x - last > 4:
-                out.append({})
-            out[-1] |= {(a, y): c for (a, y), c in image.items() if a == x}
-            last = x
-        return out
+    def narrow(image, edges, width, gaps={}):
+        """the picture with its letters, cut at the edges, made as many columns less wide as it takes: each time, from the widest one,
+        the column most like the next; gaps: the empty columns after a letter"""
+        letters = []
+        for low, high in zip(edges, edges[1:]):
+            letter = part(image, low, high)
+            ys = range(min(y for _, y in image), max(y for _, y in image) + 1)
+            xs = range(min(x for x, _ in letter), max(x for x, _ in letter) + 1)
+            letters.append([tuple(letter.get((x, y)) for y in ys) for x in xs])
+        while sum(map(len, letters)) + sum(gaps.values()) > width:
+            letter = max(letters, key=len)
+            n = min(range(1, len(letter) - 2), key=lambda n: (sum(a != b for a, b in zip(letter[n], letter[n + 1])), abs(n - len(letter) / 2)))
+            del letter[n]
+        for n, wide in gaps.items():
+            letters[n] += [(None,) * len(ys)] * wide
+        return {(x - width // 2, ys[n]): c for x, column in enumerate(column for letter in letters for column in letter)
+                for n, c in enumerate(column) if c is not None}
 
     def build(self):
         self.entry = {c: n for n, c in enumerate(SPRITE_LINE, 1)} | {None: 0, EMERALD: EMERALD, EMERALD + 1: EMERALD + 1, 0x080: SHOES}
@@ -708,6 +717,23 @@ def main():
         stem = name.rstrip("0123456789")
         if stem + "0" == name or not name[-1].isdigit():
             define("SSS_" + stem.upper(), n)
+    # GOT A CHAOS EMERALD!, by cells of two rows: the cell, then by lines where it has something and where it is white; its two colours go in
+    # entries that the straight tube's views leave free
+    straight = {entries[c] for (name, _), (view, _) in tube.nodes.items() if "Straight" in name for c in looks[view]}
+    assert max(straight) < 10, straight         # (special_stage.c has them: 10 white, 11 black)
+    text = bytearray()
+    for (x, y), cell in sorted(grid(sprites.got).items()):
+        bits = lambda test: bytes(sum(test(cell[row * 8 + b]) << 7 - b for b in range(8)) for row in range(8))
+        text += bytes((x + y * 20,)) + bits(lambda c: c is not None) + bits(lambda c: c == WHITE)
+    define("SS_GOT_COUNT", len(text) // 17)
+    data.put("ss_got_cells", text)
+
+    # the pause's band: PAUSE over 6 cells, half a cell in, and one without anything (the sprites' line: 0 is the band's grey)
+    word = {(x + 4 + 8 * n, y): c for n, at in enumerate(HUD_LETTERS) for (x, y), c in letter(rom, at).items()}
+    low, left = min(y for _, y in word), min(x for x, _ in word) - 4
+    index = {None: 0, WHITE: 1, BLACK: 3}
+    word = {(x - left, y - low): index[c] for (x, y), c in word.items()}
+    data.put("ss_pause_tiles", b"".join(encode_tile([word.get((n * 8 + x, y), 0) for y in range(8) for x in range(8)]) for n in range(7)))
     define("SS_STATIC_FIRST", first["static"])
     define("SS_STATIC_RUNS", ", ".join(f"{{ {low}, {count} }}" for low, count in runs))
     define("SS_SLOT_COUNT", slot_count)
@@ -735,7 +761,7 @@ def main():
         return text
     data.put("ss_start_message", letters([
         ("flag", 32, 72, 1, 0x80), ("bigS", 48, 56, 1, 0x6B), ("bigT", 64, 72, 1, 0x55), ("bigA", 80, 56, 1, 0x40),
-        ("bigR", 96, 72, 1, 0x2A), ("bigT", 112, 56, 1, 0x15), ("flag_back", 128, 72, 1, 0x00)]))
+        ("bigR", 96, 72, 1, 0x2A), ("bigT", 112, 56, 1, 0x15), ("flag_back", 132, 72, 1, 0x00)]))
     get = [("smallG", 56, 56, 0, 0x80), ("smallE", 64, 56, 0, 0x77), ("smallT", 72, 56, 0, 0x6E)]
     rings = [("smallR", 60, 74, 0, 0xD3), ("smallI", 68, 74, 0, 0xDC), ("smallN", 76, 74, 0, 0xE5), ("smallG", 84, 74, 0, 0xEE),
              ("smallS", 92, 74, 0, 0xF7), ("bang", 100, 74, 0, 0x00)]

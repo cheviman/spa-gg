@@ -110,6 +110,7 @@ def main():
     parser.add_argument("--dumps", nargs="+", required=True, help="spa's RAM as each act starts")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--first-bank", type=int, required=True)
+    parser.add_argument("--room-after", help="an act a bank is left free after, for its boss's tiles (its number: tiles_banks.json's room)")
     args = parser.parse_args()
     assert len(args.acts) == len(args.dumps)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -117,10 +118,13 @@ def main():
     banks = [data]                              # the collision's tables, all the acts'
     with ThreadPoolExecutor(16) as pool:
         packed = list(pool.map(pack_level.packed, args.acts))
-    firsts = []
-    for level, level_banks in packed:
+    firsts, boss_room = [], None
+    for folder, (level, level_banks) in zip(args.acts, packed):
         firsts.append(args.first_bank + len(banks))
         banks += [None, *level_banks]
+        if folder.name == args.room_after:
+            boss_room = args.first_bank + len(banks)
+            banks.append(None)
     frames = args.first_bank + len(banks)
     holes = {n: len(data) for n, data in enumerate(banks, args.first_bank) if data is not None}      # (the acts' own banks go to their end)
     done = subprocess.run([sys.executable, HERE / "convert_objects.py", *args.acts, "--out", args.out, "--first-bank", str(frames),
@@ -156,7 +160,10 @@ def main():
             bank[at:at + len(data[name])] = data[name]
         banks[first - args.first_bank] = bytes(bank)
     for n, data in enumerate(banks, args.first_bank):
-        (args.out / f"level_bank{n}.bin").write_bytes(data)
+        if n != boss_room:
+            (args.out / f"level_bank{n}.bin").write_bytes(data)
+    (args.out / "tiles_banks.json").write_text(json.dumps({"room": boss_room} | {
+        folder.name: first + 1 + level["tiles_bank"] for folder, (level, _), first in zip(args.acts, packed, firsts)}), newline="\n")
     text_bank = sprites["last_bank"] + 1
     (args.out / f"tally_bank{text_bank}.bin").write_bytes(texts.glyphs())
     (args.out / "tally_data.h").write_text(texts.header(text_bank, PLACES["tally"][0]), newline="\n")

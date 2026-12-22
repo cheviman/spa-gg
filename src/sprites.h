@@ -19,6 +19,7 @@
 #define HUD_NO_RINGS_TILE (HUD_FIRST_TILE + 21)  /* the red 0 */
 extern unsigned char hud_xn[];
 extern unsigned char sat_count;     /* the step's sprites so far: 64, the SAT is full */
+extern unsigned char *place_xn, *place_ys;      /* where the next one goes in its SAT, for who puts its own (zone_chaotic_space.c's stars) */
 #define HUD_TILE(n) hud_xn[(n) * 2 + 1]
 
 void sprites_pause(void);           /* the word PAUSE over the step shown: the next sprites_flush has it */

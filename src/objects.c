@@ -15,6 +15,7 @@
 
 /* the act's list, in its bank (acts.h): the first object of each 192x192 cell, by rows; an object's 10 bytes, spa's: the
    type, the parameter, X, Y (bottom-up), its 4 arguments */
+extern uint8_t player_timer, player_skids;
 #define object_cells ((const uint8_t *)OBJECT_CELLS_AT)
 #define act_objects ((const uint8_t *)ACT_OBJECTS_AT)
 
@@ -662,6 +663,43 @@ static void sparkle(Object *o)
 	}
 }
 
+/* DoSkidDust, SkidDust_Anim; state: the steps DoSkidDust2 waits before (Gigantic Angel 2's opening), to come at the player's feet */
+static void dust(Object *o)
+{
+	if (o->state)
+	{
+		if (--o->state)
+			return;
+		o->x = player.x + 8;
+		o->y = player.y - 11;
+	}
+	if (o->ani == 8)
+		remove(o);
+	else
+	{
+		show(o, FRAME_SkidDust_f0 + (o->ani >> 1));
+		o->ani++;
+	}
+}
+
+/* Plr_AddSkidDust: clouds in two of each four steps of the skid, on the ground below him, while there is room for more than 6 objects */
+static void skid_dust(void)
+{
+	const Object *o;
+	uint8_t n, free = 0;
+
+	if (!(player_timer & 2))
+		return;
+	for (o = objects, n = OBJECTS; n; n--, o++)
+		if (!o->type)
+			free++;
+	if (free <= 6)
+		return;
+	coll_chk4(player.x, player.y - 19, player.coll_plane, 0x10);
+	if (coll_push)
+		make(DUST, player.x, player.y - 17 + coll_push);
+}
+
 static void boom(Object *o)                     /* Badnik_BoomAni: two steps, then three a frame */
 {
 	static const uint8_t frames[14] = { 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4 };
@@ -747,7 +785,7 @@ static void (*const handlers[])(Object *) = {
 	0, spikes, spikes, path_swap, spring, spring, spring, spring, spring, spring, spring, spring, item, puzzle, lamp_post, signpost,
 	capsule, big_ring, 0, 0, path_entry, path_entry, path_entry, path_entry
 };
-static void (*const made_handlers[])(Object *) = { sparkle, lost_ring, boom, flicky, icon, shell };
+static void (*const made_handlers[])(Object *) = { sparkle, lost_ring, boom, flicky, icon, shell, dust };
 
 static void step_one(Object *o)
 {
@@ -795,6 +833,11 @@ static void step_all(void) __naked
 
 void objects_step(void) __banked
 {
+	if (player_skids)                           /* (before the solid ones' boxes go) */
+	{
+		player_skids = 0;
+		skid_dust();
+	}
 	push_count = 0;
 	bring();
 	player_boxes();

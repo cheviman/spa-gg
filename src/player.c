@@ -2,8 +2,8 @@
    the comments are spa's). The record keeps spa's layout and spa's addresses in it (the state, the hit boxes), so
    that tools/host_test.py runs spa's routine and this one on the same state and compares them byte for byte.
 
-   Not ported yet: water (IsPlayerInWater says dry), palettes, dust
-   and the debug free movement. The animation is anim.c's. */
+   Elsewhere: the water's splash, air and colours (zone_aquatic_relix.c), the skid's dust (objects.c). Not ported: the debug free
+   movement. The animation is anim.c's. */
 #include "player.h"
 #include "sound.h"
 #include "collision.h"
@@ -173,14 +173,20 @@ void slope_speed(int16_t factor)
 		player.gnd_speed = -0xF00;
 }
 
-/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid and its animation (its dust is
-   not ported) */
+#ifndef SPA
+uint8_t player_skids;               /* he braked in this step: objects.c's dust */
+#endif
+
+/* Plr_ChkSkid: a turn against a fast speed on nearly flat ground starts the skid and its animation */
 uint8_t chk_skid(int16_t speed)
 {
 	if ((player.flags & 4) || (speed < 0x400 && speed > -0x300))
 		return 0;
 	if ((uint8_t)(player.angle + 0x20) > 0x40)
 		return 0;
+#ifndef SPA
+	player_skids = 1;
+#endif
 	PLAYER_SOUND(0xA1);
 	set_ani_script(ANI_SKID);
 	hbox_unroll();

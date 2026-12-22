@@ -8,7 +8,8 @@
    flies away, to Chaotic Space (super_step); without them the bad ending comes (ending.c).
 
    The body is in the name table (tools/convert_boss_last_utopia.py) by 4 pixels, through level.c's patch, as boss.c's;
-   the rest are sprites. What spa's has and this one does not: its bob as it waits, 4 of the 8 turns of its spin. */
+   the rest are sprites. As it waits it bobs by 4 lines (spa's goes 4 up and 4 down by 1); its spin has spa's 8 turns, at
+   spa's speeds. What spa's has and this one does not: its shake of a line before it shoots its fist. */
 #include "object_code.h"
 #define TARGET_GG
 #include "SMSlib.h"
@@ -36,7 +37,7 @@ enum { INTRO_NEW, INTRO_EGGMAN, INTRO_RUN, INTRO_SLOW, INTRO_DONE };
 enum { OFF, LOCK, APPEAR, RISE, PART_ON, GEM_COMES, DROP, RISE_MORE, START, PICK,
        DASH_PREP, DASH, DASH_BACK,
        SHAKE, RECOIL, RETURN,
-       SPIN_UP, SPIN, SPIN_MOVE, SPIN_DOWN,
+       SPIN_UP, SPIN, SPIN_MOVE, SPIN_DOWN, SPIN_END,
        GRAB_PREP, GRAB_WAIT, GRAB_LUNGE, GRAB_TRY, GRAB_MISS, GRAB_HOLD, GRAB_THROW, GRAB_DASH, GRAB_BACK,
        BEATEN, BEATEN_WAIT, BEATEN_STILL,
        EGGMAN_UP, EGGMAN_FLY, EGGMAN_LEAD, EGGMAN_WAIT, EGGMAN_HIT, OVER };
@@ -44,7 +45,12 @@ enum { FACE_STILL, FACE_LAUGH, FACE_HURT, FACE_BEATEN, FACE_DASH, FACE_GEM, FACE
 enum { FIST_HELD, FIST_FLIES, FIST_WAITS, FIST_BACK };
 enum { GEM_NONE, GEM_WAIT, GEM_UP, GEM_RIGHT, GEM_DOWN, GEM_SET, GEM_HELD, GEM_LOOSE };
 enum { FREE, HELD, THROWN };                    /* the player */
-enum { SIDE, SIDE_HALF, SPIN_SIDE, SPIN_FRONT, SPIN_BACK, NO_BODY };    /* the body's pictures */
+/* the body's pictures: its side at 0 and at 4 pixels of a cell, the two a row lower (over the clouds), the two 4 lines lower,
+   the spin's (spa's 1 to 6: SPUN + 1 is the front) */
+enum { SIDE, SIDE_HALF, SIDE_LOW, HALF_LOW, SIDE_DOWN, HALF_DOWN, SPUN = 5, NO_BODY = 12 };
+/* the lists of its tiles (tools/convert_boss_last_utopia.py): the side's as it comes in; the ones of them that change as it falls,
+   and in the fight; the side's at 4 pixels, after a spin; the bob's; the spin's; its last picture's */
+enum { LIST_COMING, LIST_FALLING, LIST_FIGHT, LIST_HALF, LIST_DOWN, LIST_HALF_DOWN, LIST_SPIN, LIST_TURNING };
 
 typedef struct { int16_t x, y; uint8_t step, held; } Boom;
 #define BOOMS 3
@@ -55,7 +61,7 @@ typedef struct
 	int16_t x, y;                               /* spa's PosX, PosY; Eggman's before and after the fight */
 	uint8_t x_frac, y_frac;
 	int16_t speed_x, speed_y;
-	int16_t show_x, show_y;                     /* where the body is drawn: by 4 pixels across, 8 down */
+	int16_t show_x, show_y;                     /* where the body is drawn: by 4 pixels, down by 8 but for its bob */
 	uint8_t flip;                               /* 80h facing right */
 	uint8_t hits, invulnerable, harmful;
 	uint8_t face, face_step, ani;
@@ -65,15 +71,20 @@ typedef struct
 	uint8_t fist_state, fist_harmful, fist_timer;
 	int16_t fist_x, fist_y, fist_from;
 	uint8_t grab, player;                       /* how he is held, his frame */
-	uint8_t turn, turn_step;                    /* the spin's */
-	uint8_t aligned;                            /* 1: only the tiles at 0 pixels are in VRAM, 2: the others are coming */
-	uint8_t sent, send_end, send_wait;
-	int16_t piece_speed;                        /* the arm falls off */
-	uint8_t gem, gem_timer, gem_hits, gem_invulnerable, gem_ani, gem_lost;
+	uint8_t turn;                               /* the spin's: spin_turns' one, from 1 */
+	uint8_t angle;                              /* the bob's */
+	uint8_t flash;                              /* BossPalFlash's */
+	uint8_t list, sent, there, send_wait;       /* the tiles that go to VRAM; how many are in it */
+	union
+	{
+		int16_t piece_speed;                    /* the arm falls off */
+		struct { uint8_t turn_timer, turn_speed; };     /* spa's AniTimer, AniSpeed: a turn each 256 */
+	};
+	uint8_t gem, gem_timer, gem_hits, gem_invulnerable, gem_lost;
 	int16_t gem_x, gem_y, gem_speed_x, gem_speed_y;
 	uint8_t gem_x_frac, gem_y_frac;
 	uint8_t held_arm, held_fist, held_face, held_gem, held_fire;
-	uint8_t super, super_phase;
+	uint8_t super;
 	Boom booms[BOOMS];
 	uint8_t shown_column, shown_row, shown_pose, shown_flip, shown_window_x, shown_window_y;     /* the body on the screen */
 } LastUtopia;
@@ -110,7 +121,9 @@ static const uint8_t attack_table[4][8] = { { 1, 3, 1, 2, 1, 4, 3, 4 }, { 2, 1, 
 
 typedef struct { int16_t x; int8_t y; uint8_t w, h; } WideBox;
 static const WideBox body_box = { -18, 8, 36, 12 }, attack_box = { -31, -19, 62, 32 }, grab_box = { -64, -26, 52, 48 },
-	front_box = { -70, -14, 141, 26 }, side_box = { -30, -14, 56, 26 }, gem_box = { -8, -10, 16, 15 }, eggman_box = { -23, -17, 40, 27 };
+	gem_box = { -8, -10, 16, 15 }, eggman_box = { -23, -17, 40, 27 };
+/* the spin's (Boss6s_Box1 to 5; the first is 8 pixels shorter each side, as its picture) */
+static const WideBox spin_boxes[5] = { { -70, -14, 141, 26 }, { -45, -14, 103, 26 }, { -30, -14, 56, 26 }, { -28, -14, 56, 26 }, { -57, -14, 103, 26 } };
 static const WideBox fist_boxes[5] = { { 0, 0, 25, 27 }, { -7, 5, 17, 30 }, { -25, 0, 25, 27 }, { -32, -8, 30, 17 }, { -25, -27, 25, 27 } };
 
 /* 1 when the box of the point (x, y) is over the player's lines low to high */
@@ -225,7 +238,7 @@ static void run_back(const uint8_t *map, uint16_t *to) __naked
 	__endasm;
 }
 
-static const uint8_t pose_first[] = { BOSS6_FIRST }, pose_wide[] = { BOSS6_WIDE };
+static const uint8_t pose_first[] = { BOSS6_FIRST }, pose_wide[] = { BOSS6_WIDE }, pose_high[] = { BOSS6_HIGH };
 static const uint16_t pose_map[] = { BOSS6_MAP };
 
 /* The step's cells: the body's in the pose, turned, at show_x, show_y, and the act's own where the last step's was */
@@ -233,14 +246,15 @@ static void draw_body(uint8_t pose, uint8_t turned)
 {
 	uint16_t *to = level_patch_cells;
 	const uint16_t *map, *under;
-	uint8_t column = 0, row = 0, wide = 0, from, end, top, bottom, k, first, n, across;
-	const uint8_t was_wide = lu.shown_pose < NO_BODY ? pose_wide[lu.shown_pose] : 0;
+	uint8_t column = 0, row = 0, wide = 0, tall = 0, from, end, top, bottom, k, first, n, across;
+	const uint8_t was_wide = lu.shown_pose < NO_BODY ? pose_wide[lu.shown_pose] : 0, was_tall = was_wide ? pose_high[lu.shown_pose] : 0;
 
 	level_patch_rows = 0;
 	if (pose < NO_BODY)
 	{
 		wide = pose_wide[pose];
-		n = pose == SIDE_HALF ? 4 : 0;
+		tall = pose_high[pose];
+		n = pose <= HALF_DOWN && pose & 1 ? 4 : 0;
 		column = turned ? (uint8_t)((uint16_t)(lu.show_x + 76 + n) >> 3) - pose_first[pose] - wide
 		                : (uint8_t)((uint16_t)(lu.show_x - 76 - n) >> 3) + pose_first[pose];
 		row = (uint8_t)((uint16_t)(415 - lu.show_y) >> 3);
@@ -253,20 +267,20 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	from = column;
 	end = column + wide;
 	top = row;
-	bottom = row + BOSS6_ROWS;
+	bottom = row + tall;
 	if (!wide)
 	{
 		from = lu.shown_column;
 		end = from + was_wide;
 		top = lu.shown_row;
-		bottom = top + BOSS6_ROWS;
+		bottom = top + was_tall;
 	}
 	else if (was_wide)
 	{
 		if (lu.shown_column < from) from = lu.shown_column;
 		if (lu.shown_column + was_wide > end) end = lu.shown_column + was_wide;
 		if (lu.shown_row < top) top = lu.shown_row;
-		if (lu.shown_row + BOSS6_ROWS > bottom) bottom = lu.shown_row + BOSS6_ROWS;
+		if (lu.shown_row + was_tall > bottom) bottom = lu.shown_row + was_tall;
 	}
 	lu.shown_pose = pose;
 	lu.shown_column = column;
@@ -285,10 +299,9 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	if (from >= end || top >= bottom)
 		return;
 	across = end - from;
-	if (bottom - top > BOSS6_ROWS && across > PATCH_CELLS / (BOSS6_ROWS + 1))
-		across = PATCH_CELLS / (BOSS6_ROWS + 1);
-	else if (across > PATCH_CELLS / BOSS6_ROWS)
-		across = PATCH_CELLS / BOSS6_ROWS;
+	n = PATCH_CELLS / (uint8_t)(bottom - top);
+	if (across > n)
+		across = n;
 	end = from + across;
 	level_patch_x = from;
 	level_patch_y = top;
@@ -319,7 +332,7 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	for (; top < bottom; top++, under += BOSS6_UNDER_WIDE, to += across)
 	{
 		memcpy(to, under, across * 2);
-		if (run_cells && top >= row && top < row + BOSS6_ROWS)
+		if (run_cells && top >= row && top < row + tall)
 		{
 			if (turned)
 				run_back((const uint8_t *)map + 1, to + first);
@@ -330,33 +343,44 @@ static void draw_body(uint8_t pose, uint8_t turned)
 	}
 }
 
-/* its tiles go to VRAM, some a step */
-static void send_from(uint8_t first, uint8_t count, uint8_t wait)
+/* a list of its tiles goes to VRAM, some a step: their numbers, then their slots */
+typedef struct { uint16_t at; uint8_t count; } List;
+static const List lists[] = { BOSS6_COMING, BOSS6_FALLING, BOSS6_FIGHT, BOSS6_HALF, BOSS6_DOWN, BOSS6_HALF_DOWN, BOSS6_SPIN, BOSS6_TURNING };
+
+static void send(uint8_t list)
 {
-	lu.sent = first;
-	lu.send_end = first + count;
-	lu.send_wait = wait;
+	lu.list = list;
+	lu.sent = lu.there = 0;
+	lu.send_wait = 1;
 }
 
 static void send_tiles(void)
 {
-	uint8_t n;
+	const List *const list = &lists[lu.list];
+	const uint16_t *tile;
+	const uint8_t *slot;
+	uint8_t n, end = list->count;
 	if (lu.send_wait)                           /* (the screen shows the old ones until the step before is on it) */
 	{
 		lu.send_wait--;
 		return;
 	}
-	if (lu.sent == lu.send_end)
+	if (tile_queue_head == tile_queue_end)
+		lu.there = lu.sent;
+	if (lu.list == LIST_SPIN && lu.turn < 2)    /* the rest go over the first picture's own */
+		end = BOSS6_SPIN_FIRST;
+	if (lu.sent == end)
 		return;
 	SMS_mapROMBank(BOSS6_BANK);
-	for (n = 6; n && lu.sent != lu.send_end; n--, lu.sent++)
-		level_queue_tile(((unsigned int)(BOSS6_BANK - act.tiles_bank) << 9) + lu.sent + (lu.phase < RISE_MORE || lu.phase >= BEATEN ? BOSS6_COMING : 0),
-		                 ((const uint8_t *)BOSS6_SLOTS_AT)[lu.sent]);
+	tile = (const uint16_t *)list->at + lu.sent;
+	slot = (const uint8_t *)((const uint16_t *)list->at + list->count) + lu.sent;
+	for (n = 8; n && lu.sent != end && (uint16_t)(tile_queue_end - tile_queue_head) < 24 * 4; n--, lu.sent++)
+		level_queue_tile(((unsigned int)(BOSS6_BANK - act.tiles_bank) << 9) + *tile++, *slot++);
 }
 
 static uint8_t all_sent(void)
 {
-	return !lu.send_wait && lu.sent == lu.send_end && tile_queue_head == tile_queue_end;
+	return lu.there == lists[lu.list].count;
 }
 
 /* ---- the arm ---- */
@@ -555,6 +579,7 @@ static uint8_t gem_waits(uint8_t next, int16_t speed_x, int16_t speed_y, uint8_t
 
 static void step_gem(uint8_t pose, uint8_t turned)
 {
+	static const int8_t gem_places[7] = { 35, 0, 27, 35, 27, -1, 27 };      /* Boss6_EmrOfs, by the body's picture; all 20 up */
 	int16_t speed;
 	uint8_t frame = 0;
 
@@ -588,14 +613,15 @@ static void step_gem(uint8_t pose, uint8_t turned)
 			return;
 		}
 		lu.gem_y = lu.show_y + 20;
-		lu.gem_x = lu.show_x + (pose >= SPIN_FRONT ? 0 : turned ? -35 : 35);
+		speed = gem_places[pose > SPUN ? pose - SPUN : 0];
+		lu.gem_x = lu.show_x + (turned ? -speed : speed);
 		frame = lu.ani >> 2 & 3;
 		if (lu.gem_invulnerable)
 		{
 			lu.gem_invulnerable--;
 			frame = lu.gem_invulnerable & 1;
 		}
-		else if (lu.phase >= PICK && pose < SPIN_SIDE && !lu.player && ATTACKS(lu.gem_x, lu.gem_y, &gem_box, 0))
+		else if (lu.phase >= PICK && (lu.phase < SPIN_UP || lu.phase > SPIN_END) && !lu.player && ATTACKS(lu.gem_x, lu.gem_y, &gem_box, 0))
 		{
 			lu.gem_invulnerable = 0x1E;
 			OBJECT_SOUND(0x94);
@@ -608,7 +634,7 @@ static void step_gem(uint8_t pose, uint8_t turned)
 				lu.gem_speed_x = lu.flip ? -0x100 : 0x100;
 				lu.gem_speed_y = 0x540;
 				lu.hits = 1;
-				lu.invulnerable = 0x1E;
+				lu.invulnerable = lu.flash = 0x1E;
 				OBJECT_SOUND(0xB7);
 			}
 		}
@@ -651,12 +677,15 @@ static void step_gem(uint8_t pose, uint8_t turned)
 
 static void draw_face(uint8_t pose, uint8_t turned)
 {
+	/* the spin's (Boss6_SpinScr), by the body's picture: 1 to 6, the 5th is its back */
+	static const uint8_t spin_faces[6] = { FRAME_LUFront, FRAME_LUTurn_0, FRAME_LUFace_0, FRAME_LUTurn_1, 0, FRAME_LUTurn_1 };
 	uint8_t frame = FRAME_LUFace_0;
-	if (pose == SPIN_BACK || lu.show_y < BASE_Y)
+	if (lu.show_y < BASE_Y)
 		return;
-	if (pose == SPIN_FRONT)
+	if (pose > SPUN)
 	{
-		draw(FRAME_LUFront, 0, lu.show_x, lu.show_y, &lu.held_face);
+		if (pose != SPUN + 5)
+			draw(spin_faces[pose - SPUN - 1], turned, lu.show_x, lu.show_y, &lu.held_face);
 		return;
 	}
 	switch (lu.face)
@@ -730,13 +759,14 @@ static void pause(void)                         /* Boss6_Pause */
 /* the player's hits, and its own (Boss6_ChkHits) */
 static void check_hits(void)
 {
+	static const uint8_t turn_boxes[11] = { 1, 0, 1, 3, 4, 0, 1, 2, 4, 0, 1 };
 	const WideBox *box = &attack_box;
 	if (lu.invulnerable)
 		lu.invulnerable--;
 	else if (!lu.player && ATTACKS(lu.x, lu.y, &body_box, lu.flip))
 	{
 		knock_away();
-		lu.invulnerable = 0x1E;
+		lu.invulnerable = lu.flash = 0x1E;
 		lu.face_step = 0;
 		if (lu.face < FACE_DASH)
 			lu.face = FACE_HURT;
@@ -760,12 +790,12 @@ static void check_hits(void)
 			lu.speed_y = 0x200;
 			lu.timer = 0x5A;
 			lu.phase = BEATEN;
-			send_from(0, BOSS6_SIDE + BOSS6_HALF, 0);
+			send(LIST_FALLING);
 			return;
 		}
 	}
 	if (lu.turn)
-		box = lu.turn & 1 ? &front_box : &side_box;
+		box = &spin_boxes[turn_boxes[lu.turn - 1]];
 	if (lu.harmful && !lu.player && TOUCHES(lu.x, lu.y, box, lu.flip))
 		hurt();
 }
@@ -797,10 +827,12 @@ static void attack(void)                        /* Boss6_PickAtk's choice */
 		lu.timer = 0x14;
 		lu.phase = SHAKE;
 		break;
-	case 3:                                     /* Boss6_SpinPrep: its tiles come over the ones of the 4 pixels */
-		lu.aligned = 1;
+	case 3:                                     /* Boss6_SpinPrep: its tiles come over all but the side's at 0 pixels */
 		lu.x = lu.x & ~7 | 4;
-		send_from(BOSS6_SIDE + BOSS6_HALF, BOSS6_SPIN, 3);
+		lu.y = BASE_Y + 0x24;
+		send(LIST_SPIN);
+		lu.timer = 0x1E;
+		lu.turn_timer = lu.turn_speed = 0;
 		lu.phase = SPIN_UP;
 		break;
 	case 4:                                     /* Boss6_GrabPrep */
@@ -819,15 +851,55 @@ static void turn_round(void)
 	forward(0x200);
 }
 
-static void step_turn(uint8_t steps)            /* the spin: front, side, back, side */
+/* Boss6sScript: the body's picture, 80h mirrored; the 2nd to the 9th go round, the last two are its end */
+static const uint8_t spin_turns[11] = { 6, 5, 0x84, 0x83, 0x82, 1, 2, 3, 4, 5, 0x86 };
+
+/* DoBoss6sScript, the speed faster (4) or slower (-4); 1 as it ends. A picture waits for its tiles the first time, and the
+   last one */
+static uint8_t step_turn(int8_t faster)
 {
-	if (++lu.turn_step < steps)
-		return;
-	lu.turn_step = 0;
-	if (++lu.turn == 5)
-		lu.turn = 1;
-	if (lu.turn == 1)
+	static const uint8_t needs[6] = { BOSS6_SPIN_NEEDS };
+	uint8_t next = lu.turn + 1;
+	const uint8_t timer = lu.turn_timer + lu.turn_speed;
+
+	if (faster > 0 && lu.turn_speed < 0x80 || faster < 0 && lu.turn_speed > 0x10)
+		lu.turn_speed += faster;
+	if (timer >= lu.turn_timer)
+	{
+		lu.turn_timer = timer;
+		return 0;
+	}
+	if (lu.list == LIST_SPIN ? next <= 6 && lu.there < needs[next - 1] : next == 11 && !all_sent())
+		return 0;
+	lu.turn_timer = timer;
+	if (next == 10)
+	{
+		if (lu.phase == SPIN_END)
+			send(LIST_TURNING);
+		else
+			next = 2;
+	}
+	if (next == 12)
+	{
+		lu.turn = 0;
+		return 1;
+	}
+	lu.turn = next;
+	if (next == 2)
 		OBJECT_SOUND(0xD3);
+	return 0;
+}
+
+/* its bob as it waits (Boss6_PickAtk): 4 up, 4 down */
+static void bob(void)
+{
+	int16_t cosine, sine;
+	const uint8_t list = LIST_DOWN + (lu.x >> 2 & 1 ^ 1);
+	lu.angle += 6;
+	coll_sine(lu.angle, 4, &cosine, &sine);
+	lu.y = BASE_Y + 0x24 + sine;
+	if (lu.list != list && all_sent())          /* its middle's tiles, at 0 or at 4 pixels */
+		send(list);
 }
 
 static void hold_camera(int16_t left, int16_t right)
@@ -845,12 +917,14 @@ static void fight(void)
 	switch (lu.phase)
 	{
 	case PICK:
-		if (lu.aligned == 2 && all_sent())
-			lu.aligned = 0;
 		if (lu.timer > 1)
 			lu.timer--;
-		else if (!lu.aligned && !lu.player && !death_mode)
+		else if ((lu.list != LIST_HALF || all_sent()) && !lu.player && !death_mode)
+		{
 			attack();
+			break;
+		}
+		bob();
 		break;
 	case DASH_PREP:
 		go_x();
@@ -887,7 +961,8 @@ static void fight(void)
 		if (!outside(lu.x, 0x30))
 			pause();
 		break;
-	case SHAKE:                                 /* (its shake up and down is less than a row) */
+	case SHAKE:                                 /* (its shake up and down is of a line) */
+		lu.y = BASE_Y + 0x22 + (lu.timer & 1);
 		if (waited())
 		{
 			lu.fist_state = FIST_FLIES;
@@ -913,13 +988,11 @@ static void fight(void)
 		}
 		break;
 	case SPIN_UP:
-		if (all_sent())
+		step_turn(4);
+		if (lu.turn)
 		{
 			lu.arm = NO_ARM;
 			lu.script_timer = 0;
-			lu.turn = 4;
-			lu.turn_step = 0;
-			lu.timer = 0x1E;
 			lu.phase = SPIN;
 		}
 		break;
@@ -932,7 +1005,7 @@ static void fight(void)
 		}
 		break;
 	case SPIN_MOVE:
-		step_turn(4);
+		step_turn(0);
 		go_x();
 		if (lu.speed_x < 0 ? lu.x < LEFT_LIMIT + 0x30 : lu.x > RIGHT_LIMIT + 0x6F)
 		{
@@ -941,17 +1014,19 @@ static void fight(void)
 		}
 		break;
 	case SPIN_DOWN:
-		step_turn(lu.timer > 12 ? 4 : 6);
+		step_turn(-4);
 		if (waited())
+			lu.phase = SPIN_END;
+		break;
+	case SPIN_END:
+		if (step_turn(0))
 		{
-			lu.turn = 0;
 			lu.x = lu.x & ~7 | 4;
 			lu.flip ^= 0x80;
 			load_script(script_rest);
 			lu.arm = 6;
 			lu.fist = 3;
-			lu.aligned = 2;
-			send_from(BOSS6_SIDE, BOSS6_HALF, 3);
+			send(LIST_HALF);
 			pause();
 		}
 		break;
@@ -1051,7 +1126,7 @@ static void begin(void)                         /* Boss6_Load, Boss6_Init */
 	lu.held_arm = lu.held_fist = lu.held_face = lu.held_gem = lu.held_fire = SPRITE_NONE;
 	for (n = 0; n < BOOMS; n++)
 		lu.booms[n].step = 0;
-	send_from(0, BOSS6_SIDE + BOSS6_HALF, 0);
+	send(LIST_COMING);
 	level_patch_colours[0] = 0;
 	level_patch_colours[1] = 0x080;
 	level_patch_rows = 0;
@@ -1060,15 +1135,59 @@ static void begin(void)                         /* Boss6_Load, Boss6_Init */
 	lu.phase = LOCK;
 }
 
+/* where it is drawn, and its picture. In the fight it is at one of three heights, 4 lines from one to the next: the middle one
+   has tiles of its own, which are in VRAM only as it bobs, so as it moves it keeps the one of the other two it had */
+static void place_body(uint8_t *pose, uint8_t *turned)
+{
+	uint8_t shown = SIDE;
+	*turned = lu.flip;
+	lu.show_y = 415 - ((415 - lu.y) & ~7);
+	if (lu.turn)
+	{
+		shown = spin_turns[lu.turn - 1];
+		*turned ^= shown & 0x80;
+		*pose = SPUN + (shown & 7);
+		lu.show_x = lu.x & ~7 | 4;
+		return;
+	}
+	lu.show_x = lu.x & ~3;
+	if (lu.phase >= PICK && lu.phase < BEATEN)
+	{
+		lu.show_y = BASE_Y + 0x27;
+		if ((lu.list != LIST_HALF || all_sent()) && lu.phase != SPIN_UP)
+		{
+			if (lu.y < BASE_Y + 0x22)
+				shown = SIDE_LOW;
+			else if (lu.y < BASE_Y + 0x27)
+			{
+				if (lu.phase == PICK && lu.list >= LIST_DOWN && all_sent())
+					shown = SIDE_DOWN;
+				else if (lu.shown_pose == SIDE_LOW || lu.shown_pose == HALF_LOW)
+					shown = SIDE_LOW;
+			}
+		}
+	}
+	else if (lu.phase >= RISE_MORE && lu.phase < BEATEN && lu.show_y == BASE_Y + 0x1F && lu.list == LIST_FIGHT && all_sent())
+		shown = SIDE_LOW;
+	if (shown == SIDE_LOW)
+		lu.show_y = BASE_Y + 0x1F;
+	else if (shown == SIDE_DOWN)
+		lu.show_y = BASE_Y + 0x23;
+	if (!(lu.show_x & 4))
+		shown++;
+	*pose = shown;
+}
+
 static void step_boss(void)
 {
-	static const uint8_t poses[5] = { SIDE, SPIN_FRONT, SPIN_SIDE, SPIN_BACK, SPIN_SIDE };
 	static const int8_t shake[8] = { 1, 0, 2, 0, 3, 0, 2, 0 };
 	uint8_t pose, turned;
 
 	lu.ani++;
 	level_shake = 0;
-	level_patch_colours[0] = lu.invulnerable & 1 && lu.phase > START ? 0xFFF : 0;
+	level_patch_colours[0] = lu.flash & 1 ? 0xFFF : 0;      /* BossPalFlash: its black is white every other step */
+	if (lu.flash)
+		lu.flash--;
 	send_tiles();
 	switch (lu.phase)
 	{
@@ -1124,12 +1243,13 @@ static void step_boss(void)
 	case DROP:
 		if (waited())
 		{
-			send_from(0, BOSS6_SIDE + BOSS6_HALF, 0);
 			lu.phase = RISE_MORE;
 		}
 		break;
 	case RISE_MORE:
-		if (++lu.y >= BASE_Y + 0x24)
+		if (++lu.y == BASE_Y + 0x18)            /* (it is a row under its place) */
+			send(LIST_FIGHT);
+		if (lu.y >= BASE_Y + 0x24)
 		{
 			lu.timer = 0xF;
 			lu.phase = START;
@@ -1139,6 +1259,7 @@ static void step_boss(void)
 		if (waited())
 		{
 			lu.harmful = lu.fist_harmful = 1;
+			lu.angle = 0xC0;
 			pause();
 		}
 		break;
@@ -1180,12 +1301,7 @@ static void step_boss(void)
 			explode();
 	}
 	step_script();
-	lu.show_x = lu.aligned ? lu.x & ~7 | 4 : lu.x & ~3;
-	lu.show_y = 415 - ((415 - lu.y) & ~7);
-	pose = poses[lu.turn];
-	turned = lu.turn == 1 || lu.turn == 3 ? 0 : lu.turn == 2 ? lu.flip ^ 0x80 : lu.flip;
-	if (pose == SIDE && !(lu.show_x & 4))
-		pose = SIDE_HALF;
+	place_body(&pose, &turned);
 	if (lu.phase == EGGMAN_UP)
 	{
 		draw_body(NO_BODY, 0);
@@ -1216,8 +1332,8 @@ static void step_eggman(void)
 	frame = FRAME_LULook_0 + look[lu.ani / 6];
 	if (lu.phase > EGGMAN_UP && lu.phase < EGGMAN_HIT)
 	{
-		lu.turn_step = lu.turn_step + 8;        /* Boss6_EggBob */
-		coll_sine(lu.turn_step, 5, &cosine, &sine);
+		lu.angle += 8;                          /* Boss6_EggBob */
+		coll_sine(lu.angle, 5, &cosine, &sine);
 	}
 	if (lu.phase == EGGMAN_LEAD || lu.phase == EGGMAN_WAIT)     /* the camera goes after him, no faster than its columns come */
 		cam.max_x = cam.pos_x + 12 < LAST_LIMIT ? cam.pos_x + 12 : LAST_LIMIT;
@@ -1227,7 +1343,7 @@ static void step_eggman(void)
 		lu.y += 2;
 		if (lu.y >= 0x140)
 		{
-			lu.turn_step = 0;
+			lu.angle = 0;
 			lu.phase = EGGMAN_FLY;
 		}
 		break;
@@ -1334,6 +1450,7 @@ static void intro(void)
 	if (player.x >= STOP_X + 8 || lu.speed_x < 0x100 || death_mode || (player.flags & 2))
 	{
 		lu.intro = INTRO_DONE;
+		player.signal = 1;                      /* from here the screen's sides stop him */
 		return;
 	}
 	player.gnd_speed = lu.speed_x;
@@ -1389,8 +1506,8 @@ static void super_colours(uint8_t which)
 static void super_bob(void)
 {
 	int16_t cosine, sine;
-	lu.super_phase += 8;
-	coll_sine(lu.super_phase, 8, &cosine, &sine);
+	lu.angle += 8;
+	coll_sine(lu.angle, 8, &cosine, &sine);
 	lu.y = lu.speed_x + sine;
 }
 
@@ -1422,6 +1539,7 @@ static void super_step(void)
 		lu.x = player.x;
 		lu.y = player.y;
 		lu.x_frac = lu.y_frac = 0;
+		player.signal = 0;
 		player.x = cam.pos_x - 200;             /* Plr_SetFixedSpr: he is not seen */
 		lu.speed_x = 0;
 		lu.speed_y = 0x800;
@@ -1441,7 +1559,7 @@ static void super_step(void)
 		which = bits[lu.timer >> 2] >> ((lu.timer & 3) << 1) & 3;
 		if (which == 3)
 		{
-			lu.super_phase = 0;
+			lu.angle = 0;
 			lu.speed_x = lu.y;
 			lu.timer = 0x2D;
 			lu.super = SUPER_HOVER;

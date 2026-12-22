@@ -25,6 +25,7 @@ ITEM_PALETTES = (0x8B, 0x8B, 0x8B, 0x00, 0x8C)  # Obj0C_IconPals: the shield, te
 FRAMES = [
     *series("RingSparkle", 6, 0x1B),            # RingSparkleInit
     *series("LostRing", 4, 0x1B),
+    *series("SkidDust", 4, 0x00),               # SkidDust_Show
     *[(f"Item_{k}", [(f"Item_f{k}", palette), ("Item_f6", 0x89)]) for k, palette in enumerate(ITEM_PALETTES)],
     ("Item_static", [("Item_f5", 0x89), ("Item_f6", 0x89)]),
     *[(f"Icon_{k}", [(f"Item_f{k}", palette), ("Item_f7", 0x89)]) for k, palette in enumerate(ITEM_PALETTES)],
@@ -65,7 +66,7 @@ BOSS_COMMON = [
 ]
 
 # the turns the game shows (convert_objects.py): two (mirrored or not), but these, only as they are, and these, all four
-AS_IT_IS = ("RingSparkle", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp", "Sign", "Puzzle_", "GameOver", "TimeOver",
+AS_IT_IS = ("RingSparkle", "SkidDust", "LostRing", "Item_", "Icon_", "BadnikDestroy", "Lamp", "Sign", "Puzzle_", "GameOver", "TimeOver",
             "Capsule", "BossBoom")
 ALL_TURNS = ("SpringU", "TailsTails")
 

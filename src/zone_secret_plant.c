@@ -989,7 +989,7 @@ booms:
 static void show_boss(void)
 {
 	Object *o = fight.at;
-	const uint8_t body_first = zone.steps & 1;
+	const uint8_t body_first = zone.steps >> (keep->invulnerable != 0) & 1;    /* (in twos while it flashes, every other step) */
 	uint8_t n, frame = FRAME_SPBoss_0;
 
 	if (o->state >= HOLD)
@@ -1018,14 +1018,13 @@ static void show_boss(void)
 		frame = FRAME_SPBoss_4;
 		break;
 	}
-	if (!boss_shown())
-		sprites_keep(frame * 4);                /* (its new face comes to VRAM meanwhile) */
-	else if (body_first)
+	frame = boss_flash(frame, fight.face == HURT ? FRAME_SPBossHit_1 : FRAME_SPBossHit_0, 0);
+	if (body_first)
 		show(o, frame);
 	for (n = 0; n < 2; n++)
 		if (fight.plate[n ^ body_first])
 			show(fight.plate[n ^ body_first], FRAME_SPBossPlate_0 + (n ^ body_first));
-	if (!body_first && boss_shown())
+	if (!body_first)
 		show(o, frame);
 }
 

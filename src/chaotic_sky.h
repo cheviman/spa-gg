@@ -22,7 +22,7 @@ typedef struct
 	uint16_t colours[SKY_COLOURS];
 	uint16_t lines[SKY_LINES];
 	uint16_t glow;                              /* the sprites' entry SKY_GLOW */
-	uint8_t held[6];                            /* sprites_draw's, of each picture of stars and waves */
+	Object *there[OBJECTS + 1];                 /* zone_chaotic_space.c's: the step's objects, 0 after the last */
 } Sky;
 #define sky (*(Sky *)gone)
 #define SKY_GLOW 3

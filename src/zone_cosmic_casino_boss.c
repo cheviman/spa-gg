@@ -36,7 +36,6 @@ typedef struct
 	uint8_t face, face_step;
 	uint8_t band, band_step, band_speed;    /* the burning band's frame; it goes on as band_step gets to 6 */
 	uint8_t held[3];                /* sprites_draw's, a frame each */
-	uint16_t shown;                 /* the top's last one shown */
 } BossRam;
 #define fight (*(BossRam *)(zone_ram + CC_ZONE_RAM))
 typedef char fits[CC_ZONE_RAM + sizeof(BossRam) + sizeof(BossKeep) <= ZONE_RAM ? 1 : -1];
@@ -68,7 +67,6 @@ static void begin(Object *o)
 	fight.band = fight.band_step = 0;
 	fight.band_speed = 2;
 	fight.held[0] = fight.held[1] = fight.held[2] = SPRITE_NONE;
-	fight.shown = FRAME_CCBossTop;
 	face(NO_FACE);
 	o->timer = 0x3C;
 	o->state = WAIT;
@@ -385,18 +383,10 @@ void cosmic_casino_boss_show(void) __banked
 			else if (++fight.band == 3)
 				fight.band = 0;
 		}
-		if (!boss_shown())
-		{
-			sprites_keep(top * 4);              /* its new face comes to VRAM meanwhile, and the last one stays, */
-			sprites_keep(fight.shown * 4);      /* to be shown until it has */
-		}
-		else
-		{
-			fight.shown = top;
-			show_at(o, top, 0, &fight.held[0]);
-			show_at(o, FRAME_CCBossBand_0 + fight.band, 0, &fight.held[1]);
-			show_at(o, lit ? FRAME_CCBossBottom_lit : FRAME_CCBossBottom, 0, &fight.held[2]);
-		}
+		top = boss_flash(top, fight.face == HURT_LEFT ? FRAME_CCBossHitHurt_0 : fight.face == HURT_RIGHT ? FRAME_CCBossHitHurt_1 : FRAME_CCBossHitTop, 0);
+		show_at(o, top, 0, &fight.held[0]);
+		show_at(o, FRAME_CCBossBand_0 + fight.band, 0, &fight.held[1]);
+		show_at(o, boss_flash(lit ? FRAME_CCBossBottom_lit : FRAME_CCBossBottom, FRAME_CCBossHitBottom, 0), 0, &fight.held[2]);
 	}
 	boss_rings();
 }

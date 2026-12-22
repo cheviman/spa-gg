@@ -15,6 +15,7 @@ printed in order. --test-spa LAST builds the test ROM build/spa-test.gg instead 
 import concurrent.futures
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -502,15 +503,24 @@ def main():
         if "chaotic_space" in acts:             # (made by a tool of its own, at once: spa has no level there)
             run([sys.executable, HERE / "tools" / "convert_chaotic_space.py"])
         run([sys.executable, HERE / "tools" / "pack_acts.py", *[HERE / "build" / "levels" / act for act in acts],
-             "--dumps", *dumps, "--out", generated, "--first-bank", "2"])
-        coll_last = 1 + max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.bin"))
+             "--dumps", *dumps, "--out", generated, "--first-bank", "2", "--room-after", BOSS_ACT])
+        tiles_banks = json.loads((generated / "tiles_banks.json").read_text())
+        coll_last = max(int(re.search(r"_bank(\d+)$", path.stem).group(1)) for path in generated.rglob("*_bank*.bin"))
+        boss_banks = {BOSS_ACT: tiles_banks["room"]}
+        if not boss_banks[BOSS_ACT]:            # (a ROM without the act)
+            coll_last += 1
+            boss_banks[BOSS_ACT] = coll_last
         palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
         run([sys.executable, HERE / "tools" / "convert_boss.py", HERE / "build" / "levels" / BOSS_ACT, "--palettes",
-             palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(coll_last)])
+             palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(boss_banks[BOSS_ACT])])
         if "last_utopia" in acts:
             coll_last += 1
+            boss_banks["last_utopia"] = coll_last
             run([sys.executable, HERE / "tools" / "convert_boss_last_utopia.py", HERE / "build" / "levels" / "last_utopia",
                  "--out", generated, "--bank", str(coll_last)])
+        for act, bank in boss_banks.items():    # level_queue_tile's number has 7 bits for the bank, from the act's first one of tiles
+            if act in tiles_banks and not 0 <= bank - tiles_banks[act] < 128:
+                sys.exit(f"{act}: its boss's tiles are in bank {bank}, too far from the act's ({tiles_banks[act]})")
     else:
         run([sys.executable, HERE / "tools" / "pack.py", HERE / "build" / "levels" / args.act, "--out", generated,])
         last = int(re.search(r"#define LEVEL_LAST_BANK (\d+)", (generated / "level_data.h").read_text()).group(1))

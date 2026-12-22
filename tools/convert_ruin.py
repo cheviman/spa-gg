@@ -223,30 +223,44 @@ def ruin(out):
     small = min((sprites for k in ks for sprites in [[s] for s in groups(k, {11: ROCK}, palettes).get(ROCK, ())]
                  if not any((s[2] == t[2]).all() for s in sprites for t in groups(dump("ruin", 3840), {11: ROCK}, palettes)[ROCK])), key=lambda s: 0)
     small = image_of(small)[0]
-    # the ruin, with Eggman and the emerald on it while he is on the ground
+    # the ruin
     still = dump("ruin", 3300)
     bare = over(np.full((256, 256), still.back), still.plane(2), still.plane(1))[TOP:TOP + HEIGHT + SHAKE * 8, :WIDTH]
     eggman, emerald = actors[EGGMAN], actors[EMERALD]
-    ground = max(y for _, _, y in eggman.at.values())
     shake = [k.scroll(2)[1] - still.scroll(2)[1] for k in ks]
     lands = min(n for n, (_, _, y) in eggman.at.items() if y + shake[n] == eggman.at[step_of(3700)][2])
     leaves = min(n for n in eggman.at if n > step_of(3700) and eggman.at[n][2] != eggman.at[step_of(3700)][2])
-    rows, behind, blocks = [], [0] * len(ks), []
-    x, y = eggman.at[step_of(3700)][1:]
-    ex, ey = emerald.at[step_of(3700)][1:]
-    first_row, last_row = (y - TOP) // 8, (y - TOP + max(i.shape[0] for i in eggman.images) + 7) // 8
+    knuckles = actors[KNUCKLES]
+    # what is on the background, so that a line has 8 sprites at most: who, in which steps, as long as they are where the first step has them
+    # on the picture: Knuckles as he waits for the emerald, Eggman on the ground with it, and Knuckles again as he leaves
+    ground = {}                                 # {step: ((who, his frame, x, y), ...)}
+    quake = min(n for n in knuckles.at if knuckles.at[n][2] < 97)
+    ex, ey = eggman.at[step_of(3700)][1:], emerald.at[step_of(3700)][1:]
     for n in range(lands, leaves):
-        number = eggman.at[n][0]
-        if number not in blocks:
-            blocks.append(number)
-            view = np.full((256, 256), -1)
-            view[:len(bare)] = np.pad(bare, ((0, 0), (0, 96)), constant_values=-1)
-            for image, left, top in ((eggman.images[number], x, y - TOP), (emerald.images[emerald.at[n][0]], ex, ey - TOP)):
-                there = view[top:top + image.shape[0], left:left + image.shape[1]]
+        ground[n] = (EGGMAN, eggman.at[n][0], *ex), (EMERALD, emerald.at[n][0], *ey)
+    for n in range(quake):
+        if not shake[n]:
+            ground[n] = ((KNUCKLES, *knuckles.at[n]),)
+    for n in range(leaves, leaves + 8):
+        number, x, y = knuckles.at[n]           # (Sonic's colours do not fit beside the ruin's)
+        ground[n] = ((KNUCKLES, number, x, y + shake[n]),)
+    everyone = [one for some in ground.values() for one in some]
+    first_row = min(y - TOP for _, _, _, y in everyone) // 8
+    last_row = max(y - TOP + actors[who].images[number].shape[0] + 7 for who, number, _, y in everyone) // 8
+    rows, behind, blocks = [], [0] * len(ks), []
+    for n, some in sorted(ground.items()):
+        if some not in blocks:
+            blocks.append(some)
+            view = np.full((256, 256 + 48), -1)  # (from -48 on)
+            view[:len(bare), 48:48 + WIDTH] = bare
+            for who, number, left, top in some:
+                image = actors[who].images[number]
+                there = view[top - TOP:top - TOP + image.shape[0], left + 48:left + 48 + image.shape[1]]
                 there[:] = np.where(image >= 0, image, there)
-            rows.append(view[first_row * 8:last_row * 8, :WIDTH])
-        behind[n] = 1 + blocks.index(number)
-        del eggman.at[n], emerald.at[n]
+            rows.append(view[first_row * 8:last_row * 8, 48:48 + WIDTH])
+        behind[n] = 1 + blocks.index(some)
+        for who, *_ in some:
+            del actors[who].at[n]
     images = [image for actor in actors for image in actor.images] + [big, small]
     start = [sum(len(actor.images) for actor in actors[:who]) for who in range(4)]
     used = {int(c) for image in images for c in image.ravel()} - {-1}
@@ -260,8 +274,7 @@ def ruin(out):
     poses.place(steps)
     out.streams["RUIN_TILES"], sent = poses.stream(steps, {n for n in range(1, len(ks)) if behind[n] != behind[n - 1]})
     # spa's sounds: when what they go with is seen
-    quake = min(n for n in actors[KNUCKLES].at if actors[KNUCKLES].at[n][2] < 97)
-    laughs = min(n for n in range(lands, leaves) if behind[n] > 1)
+    laughs = min(n for n in range(lands, leaves) if behind[n] != behind[lands])
     rocks = min(n for n, one in enumerate(seen) if ROCK in one)
     punch = min(n for n in actors[HERO].at if n > step_of(4200) and actors[HERO].at[n][2] < 95) - 1
     sounds = {0: 0x27, quake - 1: 0xFF, quake: 0x8A, laughs: 0x28, leaves: 0xAD, rocks + 30: 0xB6, punch: 0xB5}

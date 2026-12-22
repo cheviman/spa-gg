@@ -11,6 +11,7 @@ extern unsigned int camera_x, camera_y, shown_x, shown_y;
 extern unsigned int level_jumps;
 
 void level_black(void);
+void level_border(void);             /* level_black's colour, the act's again: in the VBLANK the screen comes on in */
 void level_start(int x, int y);
 void level_move(int x, int y);
 void level_scroll(int dx, int dy);

@@ -7,7 +7,7 @@ The screens are ngpref's of the Pocket's game (build/pictures, 160x152: tools/gr
 144 lines shown, as the act's. A set's pictures share two lines of colours (convert.py's pack) and their tiles, each kept once with
 its flips. The title's PRESS "A" BUTTON is PRESS 1 here, from its own letters, and its menu's GO TO ROOM is OPTIONS
 (assets/gg_edits.txt), which opens GAME OPTION: the rooms are not in the port, nor the console's AUTO POWER OFF; PLAY AS
-is the port's.
+and LEVEL SELECT, with its screen, are the port's.
 
 A set's bank: its tiles' count and where they are (2 bytes each), the 2 lines (64 bytes), its first picture's 20x18 name table entries
 (720 bytes), its strips (parts of other pictures, whole rows), what the set adds, the tiles. pictures_data.h says where each is.
@@ -32,6 +32,7 @@ from grab_pictures import FADE_FRAMES, RING_FRAMES  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 PICTURES = HERE / "build" / "pictures"
+FONT = Path("D:/vs-cheviman/spa-decomp/assets/tiles/fonts/Font_Tiles.png")     # the options' letters, a tile each, by their ASCII codes
 SPLASH = HERE / "assets" / "chevimanports.png"     # 160x144, tools/make_splash.py's
 TOP, TITLE_TOP, WIDTH, HEIGHT = 4, 7, 160, 144     # (the title from 3 lines lower: its last text is on the last lines)
 PRESS_ROWS = range(126 - TITLE_TOP, 140 - TITLE_TOP)     # the lines PRESS "A" BUTTON is in
@@ -42,7 +43,7 @@ MENU_ROWS = range(120 - TITLE_TOP, 142 - TITLE_TOP)      # the menu's lines; und
 SAVED_ROWS, SAVED_DOWN = range(115 - TITLE_TOP, 145 - TITLE_TOP), 4     # with CONTINUE; so many lines lower, all in TEXT_ROWS
 UNSIGNED = 9                                    # the last of FADE_FRAMES with no copyright
 HAND_ROWS, TEXT_ROWS = (1, 7), (14, 4)          # the strips' first row and rows (src/pictures.c)
-OPTION_ROWS = (3, 5, 7, 9, 15)
+OPTION_ROWS = (3, 5, 7, 9, 11, 15)
 VRAM_TILES = 448
 CELLS_AT = 0x3800                               # the name table; the picture is at column 6, row 3
 VBLANK_BYTES = 560                              # what a step of the ring sends in a VBLANK at most (otir, 21 cycles a byte, and
@@ -373,12 +374,81 @@ def options():
         return shown[0][:72] + rows + shown[0][88:]
     for n, (name, wide, on) in enumerate((("SONIC", 36, 0), ("TAILS", 36, 0), ("SONIC", 36, 1), ("TAILS", 36, 1))):
         shown[11 + n] = play_as(name, wide, on)
+    # LEVEL SELECT, the port's too
+    for n in range(2):
+        shown[15 + n] = [list(row) for row in shown[0]]
+        if n:
+            for row in shown[16][88:104]:
+                row[4:156] = [bar] * 152
+        write(shown[15 + n], "LEVEL SELECT", 8, 92)
     # (row, picture): NORMAL, EASY; ON, OFF; 1, 3, 5; SONIC, TAILS; EXIT, first without the cursor
     strips = [(0, 1), (0, 3), (0, 0), (0, 2), (1, 0), (1, 5), (1, 1), (1, 4), (2, 9), (2, 0), (2, 7), (2, 8), (2, 5), (2, 6),
-              (3, 11), (3, 12), (3, 13), (3, 14), (4, 0), (4, 10)]
+              (3, 11), (3, 12), (3, 13), (3, 14), (5, 0), (5, 10), (4, 15), (4, 16)]
     parts = [cells_of(shown[0])] + [cells_of(shown[n], OPTION_ROWS[row], 2) for row, n in strips]
     made = Set("options", [cell for part in parts for cell in part])
     return [made.bank(b"".join(made.entries(part) for part in parts))], {}
+
+
+TEXT_COLOURS = (0xFFF, 0xFF8), (0x8FF, 0x0DF)    # a name's and a value's, the light and the dark
+LEVEL_NAMES = [("NEO SOUTH ISLAND", 1), ("NEO SOUTH ISLAND", 2), ("SECRET PLANT", 1), ("SECRET PLANT", 2), ("COSMIC CASINO", 1),
+               ("COSMIC CASINO", 2), ("AQUATIC RELIX", 1), ("AQUATIC RELIX", 2), ("SKY CHASE", 0), ("AEROBASE", 0), ("GIGANTIC ANGEL", 1),
+               ("GIGANTIC ANGEL", 2), ("LAST UTOPIA", 0), ("CHAOTIC SPACE", 0)] + [("SPECIAL STAGE", n) for n in range(1, 7)]
+LEVEL_ACTS = 14                                 # the first page's; the special stages are the second's, every other row
+
+
+def write(rows, text, x, y, colours=TEXT_COLOURS[0], high=1):
+    """text over rows in the options' letters (the space, half a letter), each line of them high times"""
+    font = Image.open(FONT).convert("L")
+    for letter in text:
+        if letter == " ":
+            x += 4
+            continue
+        left, top = ord(letter) % 16 * 8, ord(letter) // 16 * 8
+        for j in range(8 * high):
+            for i in range(8):
+                line = j // high
+                ink = font.getpixel((left + i, top + line))
+                if ink != 255:                  # white: nothing; black: the shadow; grey: the letter, light and then dark
+                    light = line < 3 or line == 3 and i & 1 or line == 4 and not i & 1
+                    rows[y + j][x + i] = 0 if not ink else colours[not light]
+        x += 8
+
+
+def backdrop():
+    """GAME OPTION's, without its texts: what they cover, from another picture or its mirrored side"""
+    shown = [lines_of(PICTURES / f"option_{n}.bmp") for n in range(11)]
+    texts, high = {0xF80, *TEXT_COLOURS[0], *TEXT_COLOURS[1]}, len(shown[0])
+
+    def clear(s, x, y):
+        return not any(s[b][a] in texts for b in range(max(y - 1, 0), min(y + 2, high)) for a in range(max(x - 1, 0), min(x + 2, WIDTH)))
+    seen = {(x, y): s[y][x] for y in range(16, high) for x in range(WIDTH) for s in shown[:1] + shown[1:] if clear(s, x, y)}
+    return shown[0], [[seen.get((x, y), seen.get((WIDTH - 1 - x, y), seen.get((x, 151 - y), seen.get((WIDTH - 1 - x, 151 - y), 0))))
+                       for x in range(WIDTH)] for y in range(high)]
+
+
+def levels():
+    """LEVEL SELECT, the port's, as GAME OPTION: its two pages, then each level's row with the cursor on it"""
+    head, back = backdrop()
+    red = Counter(head[2]).most_common(1)[0][0]
+    clean = ([[red] * WIDTH for _ in range(20)] + back[16:])[:HEIGHT]
+    bar = 0xF80
+    write(clean, "LEVEL SELECT", 34, 2, (0x0FF, 0x0FF), 2)
+
+    def named(rows, n, y):
+        name, number = LEVEL_NAMES[n]
+        write(rows, name, 8, y)
+        if number:
+            write(rows, str(number), 144, y, TEXT_COLOURS[1])
+    places = [(0, 3 + n) if n < LEVEL_ACTS else (1, 3 + (n - LEVEL_ACTS) * 2) for n in range(len(LEVEL_NAMES))]
+    pages, lit = [[list(row) for row in clean] for _ in range(2)], []
+    for n, (page, row) in enumerate(places):
+        named(pages[page], n, row * 8)
+        rows = [line[:4] + [bar] * 152 + line[156:] for line in clean[row * 8:row * 8 + 8]]
+        named(rows, n, 0)
+        lit.append(rows)
+    parts = [cells_of(page) for page in pages] + [cells_of(rows, 0, 1) for rows in lit]
+    made = Set("levels", [cell for part in parts for cell in part])
+    return [made.bank(b"".join(made.entries(part) for part in parts))], {"LEVEL_ACTS": LEVEL_ACTS, "LEVEL_COUNT": len(LEVEL_NAMES)}
 
 
 def ring():
@@ -557,9 +627,9 @@ def main():
     parser.add_argument("--first-bank", type=int, required=True)
     args = parser.parse_args()
     jobs = [lambda: one_picture("sega", PICTURES / "sega.bmp", TOP), lambda: one_picture("chevimanports", SPLASH, 0), title, ring,
-            options, continue_screen, lambda: cards(args.acts)]
+            options, continue_screen, levels, lambda: cards(args.acts)]
     # what was converted stays when nothing it comes from has changed
-    sources = [*sorted(PICTURES.glob("*.bmp")), SPLASH, HERE / "assets" / "gg_edits.txt",
+    sources = [*sorted(PICTURES.glob("*.bmp")), SPLASH, FONT, HERE / "assets" / "gg_edits.txt",
                *(Path(__file__).with_name(name) for name in ("convert_pictures.py", "convert.py", "gg_format.py", "convert_objects.py", "convert_player.py"))]
     stamp = repr((args.acts, args.first_bank, [(path.name, path.stat().st_mtime_ns) for path in sources]))
     out, args.out = args.out, PICTURES / f"converted_{args.first_bank}"        # (--out is emptied by each build)

@@ -27,7 +27,8 @@ BOSS_FRAMES = [
     pair("LUPart_0", "Boss6_f20", "Boss6_f21", EGGMAN),     # in his dash
     pair("LUPart_1", "Boss6_f22", "Boss6_f23", EGGMAN),     # with the emerald (2)
     pair("LUPart_2", "Boss6_f24", "Boss6_f25", EGGMAN),
-    pair("LUFront", "Boss6_f16", "Boss6_f17", EGGMAN),
+    pair("LUFront", "Boss6_f16", "Boss6_f17", EGGMAN),      # in its spin: from the front, and half turned (2)
+    *[pair(f"LUTurn_{k}", f"Boss6_f{n}", f"Boss6_f{n + 1}", EGGMAN) for k, n in enumerate((14, 18))],
     *[(f"LUExhaust_{k}", [(f"Boss6_f{12 + k}", 0x1EF)]) for k in range(2)],
     *[(f"LUFire_{k}", [(f"Boss6_f{40 + k}", 0x1EF)]) for k in range(2)],
     *[pair(f"LUArm_{k}", f"Boss6_f{26 + k}", f"Boss6_f{29 + k}", METAL) for k in range(3)],

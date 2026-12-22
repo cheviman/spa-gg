@@ -24,7 +24,8 @@ volatile unsigned char picture_shown;
 #define RING 3                                  /* and its steps' bank */
 #define OPTIONS 5
 #define CONTINUE 6                              /* and its poses' two banks */
-#define CARDS 9
+#define LEVELS 9
+#define CARDS 10
 #define LINES (set_at + 4)                      /* the set's, in the mapped bank */
 #define MAPS ((const unsigned int *)(set_at + 0x44))
 #define PICTURE_CELLS (20 * 18)
@@ -214,15 +215,70 @@ static unsigned char title_wait(void)          /* a frame of the title, its hand
 	return fire;
 }
 
-#define OPTION_COUNT 5
-#define EXIT 4
+#define OPTION_COUNT 6
+#define LEVEL_SELECT 4
+#define EXIT 5
+
+static unsigned char picked;                   /* LEVEL SELECT's: the act from 1, or PICKED_SPECIAL and the special stage from 0; 0: none */
+static unsigned char level_at;                  /* its cursor */
+
+/* a level's row, with the cursor or as its page has it */
+static void show_level(unsigned char on)
+{
+	const unsigned char second = level_at >= LEVEL_ACTS, row = 3 + (second ? (level_at - LEVEL_ACTS) * 2 : level_at);
+	put_rows(on ? MAPS + 2 * PICTURE_CELLS + level_at * 20 : (second ? MAPS + PICTURE_CELLS : MAPS) + row * 20, row, 1);
+}
+
+/* LEVEL SELECT: up and down, left and right from the acts to the special stages; 1 or START goes in (1), 2 goes back (0) */
+static unsigned char levels(void)
+{
+	unsigned char to, page = 0;
+	put_hidden(LEVELS, 0x8000, 0);
+	show_picture(LINES);
+	for (;;)
+	{
+		if ((level_at >= LEVEL_ACTS) != page)
+		{
+			page ^= 1;
+			wait_frame();
+			put_rows(MAPS + (page ? PICTURE_CELLS : 0) + 9 * 20, 9, 9);
+			SMS_waitForVBlank();
+			put_rows(MAPS + (page ? PICTURE_CELLS : 0) + 2 * 20, 2, 7);
+		}
+		wait_frame();
+		show_level(1);
+		do
+			wait_frame();
+		while (!pressed);
+		if (pressed & PORT_A_KEY_2)
+		{
+			OBJECT_SOUND(0x81);
+			return 0;
+		}
+		if (pressed & FIRE)
+		{
+			OBJECT_SOUND(0x80);
+			picked = level_at < LEVEL_ACTS ? level_at + 1 : PICKED_SPECIAL | level_at - LEVEL_ACTS;
+			return 1;
+		}
+		if (pressed & PORT_A_KEY_UP)
+			to = level_at ? level_at - 1 : LEVEL_COUNT - 1;
+		else if (pressed & PORT_A_KEY_DOWN)
+			to = level_at == LEVEL_COUNT - 1 ? 0 : level_at + 1;
+		else
+			to = page ? 0 : LEVEL_ACTS;
+		OBJECT_SOUND(0x82);
+		show_level(0);
+		level_at = to;
+	}
+}
 
 /* GAME OPTION: up and down, left, right or 1 to change one; 2, or 1 on EXIT, to leave. Its strips: each option's values without the
    cursor, then with it */
 static void show_option(unsigned char option, unsigned char on)
 {
-	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 18 },
-		values[OPTION_COUNT] = { 2, 2, 3, 2, 1 };
+	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 11, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 20, 18 },
+		values[OPTION_COUNT] = { 2, 2, 3, 2, 1, 1 };
 	unsigned char strip = first[option];
 	if (on)
 		strip += values[option];
@@ -237,9 +293,10 @@ static void show_option(unsigned char option, unsigned char on)
 	put_rows(MAPS + PICTURE_CELLS + strip * 40, rows[option], 2);
 }
 
-static void options(void)
+static unsigned char options(void)              /* 1: a level was picked */
 {
 	unsigned char at = 0, was, i;
+again:
 	put_picture(OPTIONS, FIRST_LINES, 0);
 	for (i = 0; i < OPTION_COUNT; i++)
 	{
@@ -253,7 +310,14 @@ static void options(void)
 		if (pressed & PORT_A_KEY_2 || at == EXIT && pressed & FIRE)
 		{
 			OBJECT_SOUND(0x81);
-			return;
+			return 0;
+		}
+		if (at == LEVEL_SELECT && pressed & FIRE)
+		{
+			OBJECT_SOUND(0x80);
+			if (levels())
+				return 1;
+			goto again;
 		}
 		if (pressed & PORT_A_KEY_UP)
 			at = at ? at - 1 : EXIT;
@@ -327,6 +391,7 @@ unsigned char pictures_opening(unsigned char title) __banked
 {
 	unsigned char i, at;
 	const unsigned char lines = save_next == 0xFF ? 2 : 3;
+	picked = 0;
 	last_keys = 0xFF;
 	sound_stop();
 	if (!title)
@@ -397,8 +462,13 @@ unsigned char pictures_opening(unsigned char title) __banked
 				break;
 			}
 			sound_song = 0x31;
-			options();
+			i = options();
 			save_write();
+			if (i)
+			{
+				sound_song = SOUND_NO_SONG;
+				break;
+			}
 			sound_song = 0x21;
 			put_picture(TITLE, FIRST_LINES, 0);
 			title_hand = 1;                     /* (the picture's) */
@@ -699,6 +769,8 @@ unsigned char pictures_select(void) __banked
 {
 	unsigned char act = 0, was = 0xFF, now, last = acts_count - 1;
 
+	if (picked)
+		return picked & PICKED_SPECIAL ? picked : picked - 1;
 	if (chosen)                                 /* CONTINUE: the acts it has been to (spa has a screen of its own for it: ContSel) */
 	{
 		last = save_cleared < last ? save_cleared : last;

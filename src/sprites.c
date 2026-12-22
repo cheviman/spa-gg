@@ -56,7 +56,7 @@ static volatile unsigned char turning;          /* the SAT turns to the other bu
 /* a SAT: its Ys, SAT_END after the last; its X and tile pairs */
 typedef struct { unsigned char y[SPRITES + 1], xn[SPRITES * 2]; } Sat;
 unsigned char sat_count;
-static unsigned char *place_xn, *place_ys;      /* where the step's next sprite goes in its SAT */
+unsigned char *place_xn, *place_ys;             /* where the step's next sprite goes in its SAT */
 #ifndef SPA
 static Sat sats[2];                             /* the step's and the next flush's, which change places (sprites_commit) */
 static Sat *step_sat = sats, *flush_sat = sats + 1;

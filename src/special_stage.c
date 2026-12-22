@@ -90,7 +90,8 @@ typedef struct
 	Letter letters[LETTERS];
 	uint8_t letter_count, loading;          /* loading: their tiles are in the queue */
 	uint8_t sign, sign_timer;               /* COOL! or NOT ENOUGH RINGS: its stream */
-	uint8_t clear_on, clear_timer, clear_x, got_on; /* CLEAR! and GOT A CHAOS EMERALD! */
+	uint8_t clear_on, clear_timer, clear_x; /* CLEAR! */
+	uint8_t got, got_colours;               /* GOT A CHAOS EMERALD!: its cells made so far; its colours are in the line */
 	Lost lost[LOST];
 	uint8_t shades[48], shade_count;        /* (x, y, frame) of the shadows, drawn after everything */
 	/* Sonic */
@@ -714,6 +715,12 @@ static void put_colours(void)
 	ROM_BANK = SS_DATA_BANK;
 	memcpy(to, from, 32);
 	memcpy(to + 32, BYTES(SS_SPRITE_LINES) + s.stage * 32, 32);
+	if (s.got_colours)                          /* (got_cell) */
+	{
+		to[20] = 0xFF;
+		to[21] = 0x0F;
+		to[22] = to[23] = 0;
+	}
 	if (s.white)
 	{
 		for (i = 0; i < 16; i++)
@@ -1434,6 +1441,152 @@ static void goal_message(void)                  /* GET 30 / RINGS! */
 	} while (number);
 }
 
+/* ---- what is written over a tube that stands still */
+
+#define SHOWN_TABLE (s.table == 0xFF ? 0x3800 : 0x3000)
+#define ROW(n) ((3 + (n)) * 64 + 12)            /* a row's first cell on the screen */
+
+static void read_vram(uint16_t at, uint8_t *to, uint8_t count)
+{
+	__asm__("di");
+	ss_control = (uint8_t)at;
+	ss_control = at >> 8;
+	do
+		*to++ = ss_data;
+	while (--count);
+	__asm__("ei");
+}
+
+/* rows of cells to the shown table, by the queue */
+static void load_rows(const uint16_t *cells, uint8_t row, uint8_t rows)
+{
+	Run *run = room(1);
+	run->vram = SHOWN_TABLE + ROW(row) | 0x4000;
+	run->bank = SS_DATA_BANK;                   /* (they are in RAM) */
+	run->from = (uint16_t)cells;
+	run->count = 0;
+	s.rows = rows;
+	s.head++;
+}
+
+static void load_from(const uint8_t *from, uint16_t tile)
+{
+	Run *run = room(1);
+	run->vram = tile * 32 | 0x4000;
+	run->bank = SS_DATA_BANK;
+	run->from = (uint16_t)from;
+	run->count = 1;
+	s.head++;
+}
+
+static uint8_t mirrored(uint8_t bits)
+{
+	uint8_t i, out = 0;
+	for (i = 8; i; i--)
+	{
+		out = out << 1 | bits & 1;
+		bits >>= 1;
+	}
+	return out;
+}
+
+#define GOT_ROW 6                               /* its two rows */
+#define got_under big.list                      /* their cells without it */
+#define got_cells big.map                       /* and with it; then the tiles on their way to VRAM, 8 by turns */
+#define got_tiles ((uint8_t *)(big.map + 40))
+
+/* GOT A CHAOS EMERALD!: a cell more of it, over the tile that is there, in a place of its own. Its white is the entry 10, its black 11 */
+static void got_cell(void)
+{
+	const uint8_t *text = BYTES(SS_GOT_CELLS) + s.got * 17;
+	const uint8_t cell = *text++;
+	const uint16_t word = got_under[cell];
+	uint8_t under[32], *to = got_tiles + (s.got & 7) * 32, row, plane, b;
+	const uint8_t *from;
+
+	read_vram((word & 0x1FF) * 32, under, 32);
+	for (row = 0; row < 8; row++, text++)
+	{
+		from = under + (word & 0x400 ? 7 - row : row) * 4;
+		for (plane = 0; plane < 4; plane++)
+		{
+			b = *from++;
+			if (word & 0x200)
+				b = mirrored(b);
+			b &= ~text[0];
+			if (plane & 1)
+				b |= text[0];
+			if (!plane)
+				b |= text[0] & ~text[8];
+			*to++ = b;
+		}
+	}
+	got_cells[cell] = SS_BIG_TILE + s.got;
+	load_from(to - 32, SS_BIG_TILE + s.got);
+	s.got++;
+}
+
+static void wait_sent(void)
+{
+	while (s.ready || s.tail != s.head)
+		__asm__("halt");
+}
+
+static void read_pad(void);
+
+/* START: the grey band with PAUSE, over the tube, until START again. Its 7 tiles go where the shown view has none; what was there (the
+   next view's) comes back after */
+static void pause(void)
+{
+	uint8_t *const used = (uint8_t *)big.list, *const kept = (uint8_t *)(big.map + 120);
+	uint16_t *const under = big.map, *const band = big.map + 60, *const line = big.map + 240;
+	uint16_t places[7];
+	uint8_t row, i, n;
+
+	wait_sent();
+	memset(used, 0, SS_SLOT_COUNT);
+	for (row = 0; row < 18; row++)
+	{
+		read_vram(SHOWN_TABLE + ROW(row), (uint8_t *)line, 40);
+		if (row >= 8 && row < 11)
+			memcpy(under + (row - 8) * 20, line, 40);
+		for (i = 0; i < 20; i++)
+			if ((line[i] & 0x1FF) < SS_SLOT_COUNT)
+				used[line[i] & 0x1FF] = 1;
+	}
+	{
+		uint16_t place = 0;
+		for (n = 0; n < 7; place++)
+			if (!used[place])
+				places[n++] = place;
+	}
+	for (i = 0; i < 7; i++)
+	{
+		read_vram(places[i] * 32, kept + i * 32, 32);
+		load_from(BYTES(SS_PAUSE_TILES) + i * 32, places[i]);
+	}
+	for (i = 0; i < 60; i++)
+		band[i] = places[6] | 0x800;
+	for (i = 0; i < 6; i++)
+		band[27 + i] = places[i] | 0x800;
+	load_rows(band, 8, 3);
+	s.shown[32] = 0xAA;                         /* the sprites' entry 0, which only the band shows */
+	s.shown[33] = 0x0A;
+	s.colours = 1;
+	s.ready = 1;
+	do
+	{
+		SMS_waitForVBlank();
+		read_pad();
+	} while (!(s.pressed & PAD_START));
+	wait_sent();
+	load_rows(under, 8, 3);
+	for (i = 0; i < 7; i++)
+		load_from(kept + i * 32, places[i]);
+	wait_sent();
+	s.new_colours = 1;
+}
+
 static void show_sign(uint8_t stream)
 {
 	s.sign = stream;
@@ -1557,6 +1710,8 @@ static void load_static(void)
 
 static void stage_step(void)
 {
+	uint8_t i;
+
 	switch (s.state)
 	{
 	case WAIT_IN:
@@ -1704,21 +1859,35 @@ static void stage_step(void)
 		s.tube_wait = 0xFF;
 		s.flags2 |= 4;
 		sound_song = 0x2D;
-		s.loading = 1;
-		load_stream(SSS_GOT, SS_BIG_TILE);
+		s.got = 0;
 		go(GOT_WAIT, 20);
 		return;
 	case GOT_WAIT:
-		if (!--s.timer)
+		if (s.got == SS_GOT_COUNT)
 		{
-			s.got_on = 1;
+			if (--s.timer)
+				return;
+			load_rows(got_cells, GOT_ROW, 2);
 			go(GOT_MESSAGE, 60);
+			return;
 		}
+		if (s.timer == 1 || s.tail != s.head)   /* (the last view's tiles) */
+			return;
+		if (!s.got)
+		{
+			read_vram(SHOWN_TABLE + ROW(GOT_ROW), (uint8_t *)got_under, 40);
+			read_vram(SHOWN_TABLE + ROW(GOT_ROW + 1), (uint8_t *)(got_under + 20), 40);
+			memcpy(got_cells, got_under, 80);
+			s.got_colours = s.new_colours = 1;
+		}
+		for (i = 3; i && s.got < SS_GOT_COUNT; i--)
+			got_cell();
+		s.timer--;
 		return;
 	case GOT_MESSAGE:
 		if (--s.timer)
 			return;
-		s.got_on = 0;
+		load_rows(got_under, GOT_ROW, 2);
 	out:
 		sound_song = SOUND_NO_SONG;
 		go(FADE_OUT, 3);
@@ -1767,8 +1936,6 @@ static void draw(void)
 		else
 			s.clear_on = 0;
 	}
-	if (s.got_on)
-		put_stream(SSS_GOT, SPRITE(SS_BIG_TILE), XY(80, 56));
 	if (s.counter_on)
 		put_counter();
 	effects();
@@ -1840,11 +2007,7 @@ uint8_t special_stage(uint8_t stage) __banked
 		if (s.pressed & PAD_START && s.state >= SHOW_GOAL && s.state <= RING_WAIT)
 		{
 			OBJECT_SOUND(0x88);
-			do
-			{
-				SMS_waitForVBlank();
-				read_pad();
-			} while (!(s.pressed & PAD_START));
+			pause();
 		}
 		s.ticks_all++;
 		if (!--s.phase_timer)

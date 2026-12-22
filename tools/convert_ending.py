@@ -12,6 +12,7 @@ What comes out is pieces, as many as fit in each bank (ending_bankN.bin), and en
 - sprites: each frame's pieces (how many, then each one's x, y and tile).
 """
 import argparse
+import random
 import sys
 from collections import Counter
 from pathlib import Path
@@ -28,7 +29,6 @@ TOP, HEIGHT, WIDTH = 4, 144, 160
 VRAM_TILES, SPRITES_FROM = 448, 256             # the sprites' tiles are from 256 on
 CELLS_AT = 0x3800                               # the name table; the picture is at column 6, row 3
 VBLANK_BYTES, CHUNK_BYTES = 528, 22             # what a VBLANK of a stream sends at most; a chunk's start, as these many bytes
-TEXT_BYTES = 360                                # and one of the credits' text, whose plane has 53 sprites
 STREAM_END, STREAM_NEXT = 0xFF, 0xFE
 BANK = 16384
 
@@ -52,9 +52,9 @@ def cells_of(screen):
 
 class Lines:
     """The two lines of 16 colours: back in both lines' entry 0, the cells' packed, the sprites' in the second; keys, colours
-    that go in the same entry of both: [(line 0's, line 1's)]; near: a colour more than they hold becomes another one"""
+    that go in the same entry of both, from pairs_at on: [(line 0's, line 1's)]; near: a colour more than they hold becomes another one"""
 
-    def __init__(self, name, cells, back, sprites=(), pairs=(), near=False):
+    def __init__(self, name, cells, back, sprites=(), pairs=(), near=False, pairs_at=1):
         self.name, self.back, self.merged = name, back, {}
         count = Counter(c for cell in cells for c in cell) if near else ()
         while True:
@@ -75,7 +75,7 @@ class Lines:
         for n, (a, b) in enumerate(pairs):
             for line, c in zip(lines, (a, b)):
                 line.remove(c)
-                line.insert(n, c)
+                line.insert(n + pairs_at - 1, c)
         self.index = [{c: i + 1 for i, c in enumerate(line)} | {back: 0} for line in lines]
         self.keys = [([back] + line + [back] * 15)[:16] for line in lines]
         self.sprite = {c: i + 1 for i, c in enumerate(lines[1])}
@@ -220,16 +220,17 @@ def packed(data, window=1024, longest=65):
 
 
 def set_bytes(name, lines, cells, tiles, colour=lambda c: c):
-    """a set's: tiles is a dict, tile to place, filled here"""
+    """a set's: tiles is a dict, tile to place, filled here (the places no tile has are 0)"""
     entries = []
     for cell in cells:
         key, bits = lines.turned(cell)
         entries.append(tiles.setdefault(key, len(tiles)) | bits)
     eight = all(max(key) < 8 for key in tiles)
-    data = b"".join(tile_bytes(key) for key in tiles)
+    key_at, count = {at: key for key, at in tiles.items()}, max(tiles.values()) + 1
+    data = b"".join(tile_bytes(key_at[n]) if n in key_at else bytes(32) for n in range(count))
     if eight:
         data = bytes(b for i, b in enumerate(data) if i & 3 != 3)
-    return words([len(tiles) | eight << 15]) + lines.bytes(colour) + words(entries) + packed(data)
+    return words([count | eight << 15]) + lines.bytes(colour) + words(entries) + packed(data)
 
 
 def cut(image, left, top, wide, high):
@@ -311,9 +312,10 @@ class Out:
         for name, data in sorted(self.pieces.items(), key=lambda item: -len(item[1])):
             if len(data) > BANK:
                 sys.exit(f"ending: {name} is {len(data)} bytes")
-            n = next((n for n, bank in enumerate(banks) if len(bank) + len(data) <= BANK), len(banks))
+            n = next((n for n, bank in enumerate(banks) if (len(bank) + 7 & ~7) + len(data) <= BANK), len(banks))
             if n == len(banks):
                 banks.append(bytearray())
+            banks[n] += bytes(-len(banks[n]) % 8)       # (src/ending.c's text_tile)
             places[name] = n, len(banks[n])
             banks[n] += data
         for n, bank in enumerate(banks):
@@ -399,10 +401,13 @@ def blast(out):
     out.said.append(f"the blast: {len(tiles)} tiles, the plane's {len(sprites.tiles)}")
 
 
-PANEL = 10                                      # the credits' text is in the columns from this one on, a column of black first
 TEXT_COLUMNS = 9
-SKY_FLOWN, SKY_END = 48, 72                     # how far the sky has gone right when the panel comes, and when the word does
-ROLL_STEP = 2                                   # pixels
+# the credits' times in frames, spa's: the panel comes from the right, a pixel a frame; the text goes up, 11/32 of a pixel a frame; the panel
+# goes back. The sky goes right 3/16 of a pixel a frame all along, to SKY_END, where the word comes over it
+PANEL_IN, PANEL_FRAMES, ROLL_FRAMES, SKY_END = 96, 84, 4620, 920
+STRIP_ROWS = 20                                 # of letters, in src/ending.c's strips
+REST_FRAMES = 4560                              # of the roll: the text is all gone, and the sky's other tiles come back
+SKY_COLUMNS = 11                                # beside the text: the 10 of the picture and the next to come
 WORD_FRAMES = 5                                 # the word comes up a cell in these
 
 
@@ -430,13 +435,39 @@ def centred(image):
     return np.pad(image, ((top, 20 - high - top), (left, 20 - wide - left)), constant_values=-1)
 
 
+def slots_of(columns):
+    """{tile: its place} for the tiles of the sky's 32 columns (sets) as it goes round: no two that are in the same SKY_COLUMNS in a row have
+    the same one"""
+    when = {key: {(n - i) % 32 for n in range(32) if key in columns[n] for i in range(SKY_COLUMNS)} for key in dict.fromkeys(k for c in columns for k in c)}
+    chance, best = random.Random(1), None
+    for turn in range(600):
+        slots, at = [], {}
+        for key in sorted(when, key=lambda key: -len(when[key]) + chance.random() * (turn % 7) * 1.5):
+            free = [n for n, others in enumerate(slots) if not others & when[key]]
+            n = max(free, key=lambda n: len(slots[n])) if free else len(slots)
+            slots[n:n + 1] = [(slots[n] if free else set()) | when[key]]
+            at[key] = n
+        if best is None or len(slots) < len(set(best.values())):
+            best = at
+    return best
+
+
+def shown_columns(gone):
+    """the sky's columns beside the text when it has gone right so many pixels: the next one to come first"""
+    first = (48 - gone) % 256 // 8 - 6
+    return [(first - 1 + n) % 32 for n in range(SKY_COLUMNS)]
+
+
 def credits(out):
+    """The sky goes on, by the scroll, while the text goes up beside it: the text's tiles are made again for each picture, moved as many
+    pixels left as the scroll has gone right, from its 32 letters' 8 places in a cell (GLYPHS). Each four letters that are in a cell
+    as the text goes by have a slot, and a slot two places in VRAM, by turns. So there is only room for the sky's tiles beside the
+    text: each has its place, and comes there with the first of its columns (SKY_ROLL)"""
     sky_of = dump("bad", SKY)
     turned = lambda gone: over(np.full((256, 256), sky_of.back), sky_of.plane(2, (-gone % 256, 0)))[TOP:TOP + HEIGHT]
     text = roll_text()
     # the plane with Sonic on it, the plane alone in the same box, and him in a ball
     riding = alone([boxed(dump("bad", frame).sprites(), dump_left(frame), 46, 63, 58) for frame in PLANE])[0]
-    low = lambda x, y: y >= 96
     alone_ = alone([np.pad(boxed(dump("bad", frame).sprites(), 12, 103, 63, 41), ((17, 0), (0, 0)), constant_values=-1) for frame in JUMP])[0]
     balls = []
     for frame in JUMP:
@@ -445,87 +476,133 @@ def credits(out):
         balls.append(centred(layer[ys.min():ys.max() + 1, xs.min():xs.max() + 1]))
     balls = alone(balls)[0][:4]
     used = {int(c) for p in (*riding, *alone_, *balls) for c in p.ravel()} - {-1}
-    flown, end = turned(SKY_FLOWN), turned(SKY_END)[:, :WIDTH]
-    left = cells_of(flown[:, :PANEL * 8])
     word_layer = dump("bad", JUMP[-1]).plane(1)[TOP:TOP + HEIGHT, :WIDTH]
     ys = np.nonzero((word_layer >= 0).any(1))[0]
     top_row, rows = int(ys.min()) // 8, int(ys.max()) // 8 - int(ys.min()) // 8 + 1
     word = np.full((HEIGHT + rows * 8, WIDTH), -1)
     word[HEIGHT:] = word_layer[top_row * 8:(top_row + rows) * 8]
-    screens = [over(end, np.roll(word, -8 * n, 0)[:HEIGHT]) for n in range(18 - top_row + 1)]
-    whole_sky = cells_of(turned(0))              # its 32 columns
-    phases = [cells_of(np.pad(text, ((8, 8), (0, 0)))[p:p + len(text) + 8]) for p in range(0, 8, ROLL_STEP)]
+    screens = [over(turned(SKY_END)[:, :WIDTH], np.roll(word, -8 * n, 0)[:HEIGHT]) for n in range(18 - top_row + 1)]
+    whole_sky = cells_of(turned(0))             # its 32 columns
     black = (0,) * 64
-    every = {*whole_sky, *(cell for screen in screens for cell in cells_of(screen)), *(cell for phase in phases for cell in phase)}
-    lines = Lines("credits", every, sky_of.back, used, [(0xFFF, 0x08F), (0, 0)])
+    every = {*whole_sky, *(cell for screen in screens for cell in cells_of(screen)), black}
+    lines = Lines("credits", every, sky_of.back, used, [(0, 0), (0xFFF, 0x08F)], pairs_at=2)     # (src/ending.c's text_tile: 2 and 3)
     out.said.append(f"the credits: {len(text)} lines, {len(riding)}, {len(alone_)} and {len(balls)} frames; the word from row {top_row}, {rows} rows")
     key_of = lambda cell: lines.turned(cell)[0]
-    # the sky: what the text leaves of it first
-    tiles = {}
-    for cell in left:
-        tiles.setdefault(key_of(cell), len(tiles))
-    tiles.setdefault(key_of(black), len(tiles))
-    stay = len(tiles)
-    first_view = [whole_sky[y * 32 + x] for y in range(18) for x in range(20)]
-    for cell in whole_sky:
-        tiles.setdefault(key_of(cell), len(tiles))
-    sky_tiles = dict(tiles)
-    entry = lambda cell: tiles[lines.turned(cell)[0]] | lines.turned(cell)[1]
-    out.pieces["SKY"] = set_bytes("credits", lines, first_view, tiles)
-    out.pieces["SKY_CELLS"] = words(entry(cell) for cell in whole_sky)
-    out.defines["BLACK_CELL"] = entry(black)
     sprites = Sprites(lines)
-    for image in (*riding, *alone_, *balls):
+    for image in riding:
         sprites.frame(pieces_of(image))
+    after_ride = SPRITES_FROM + len(sprites.tiles)
+    for image in (*alone_, *balls):
+        sprites.frame(pieces_of(image))
+    after = SPRITES_FROM + len(sprites.tiles)
     out.pieces["RIDE"] = sprites.bytes()
     out.streams["RIDE_TILES"] = stream(by_vblank(sprites.chunks(), 10000))
     out.defines |= {"RIDE_ALONE": len(riding), "RIDE_BALLS": len(riding) + len(alone_), "RIDE_BALL_COUNT": len(balls)}
-    # the text over the rest
-    after = SPRITES_FROM + len(sprites.tiles)
-    room = [*range(stay, SPRITES_FROM), *range(after, VRAM_TILES)]
-    # a row at a time, before it comes in at the bottom: its tiles in each of its places, over the ones no row on the screen has
-    count = len(phases[0]) // TEXT_COLUMNS
-    row_cells = [[phase[row * TEXT_COLUMNS + x] for phase in phases for x in range(TEXT_COLUMNS)] for row in range(count)]
-    vram = Vram(room)
-    for key, at in tiles.items():
-        if at < stay:
-            vram.put(key, at)
-    parts, entries, most, sent = [], [], 0, 0
-    for row, cells in enumerate(row_cells):
-        near = {key_of(cell) for other in row_cells[max(row - 18, 0):row] for cell in other}
-        new = vram.need(map(key_of, cells), near)
-        most, sent = max(most, len(near)), sent + len(new)
-        parts += step(tile_chunks(new), len(phases) * 2, "the credits' text", most=TEXT_BYTES)
-        entries += [vram.at[key_of(cell)] | lines.turned(cell)[1] for cell in cells]
-    out.streams["TEXT_TILES"] = stream(parts)
-    out.pieces["TEXT"] = words(entries)
-    text_said = f"{sent}, {most} at a time at most, in {len(room)}"
-    out.defines |= {"TEXT_ROWS": count, "TEXT_COLUMNS": TEXT_COLUMNS, "TEXT_PLACES": len(phases), "PANEL": PANEL, "SKY_FLOWN": SKY_FLOWN,
+
+    # the sky's tiles: beside the text; and whole, before and after it, the ones beside the text then in their places
+    columns = [list(dict.fromkeys(key_of(whole_sky[y * 32 + x]) for y in range(18))) for x in range(32)]
+    slot = slots_of(columns)
+    edge = max(slot.values()) + 1               # the panel's edge: a tile a row; then the black
+    room = [*range(edge + 19, SPRITES_FROM), *range(after, VRAM_TILES)]
+
+    def whole(gone):
+        beside = {key for n in shown_columns(gone) for key in columns[n]}
+        others = [key for key in slot if key not in beside]
+        return {key: slot[key] for key in beside} | dict(zip(others, room))
+    ends = (PANEL_IN + PANEL_FRAMES) * 3 >> 4, (PANEL_IN + PANEL_FRAMES + REST_FRAMES) * 3 >> 4
+    before, behind = whole(ends[0]), whole(ends[1])
+    before[key_of(black)] = edge + 18
+    entries = lambda at: words(at[key_of(cell)] | lines.turned(cell)[1] for cell in whole_sky)
+    out.pieces["SKY"] = set_bytes("credits", lines, [whole_sky[y * 32 + x] for y in range(18) for x in range(20)], before)
+    # the sky as src/ending.c goes over it: its cells before, beside and after the text (a row is 64 bytes), its tiles in the order of their
+    # numbers, each cell's number, and for each column the tiles that come with it: how many, then each one's place and number
+    numbers = {key: n for n, key in enumerate(slot)}
+    comes = [[key for key in columns[n] if not any(key in columns[(n + i) % 32] for i in range(1, SKY_COLUMNS))] for n in range(32)]
+    lists = [bytes((len(keys),)) + b"".join(bytes((slot[key], numbers[key])) for key in keys) for keys in comes]
+    parts = {"BEFORE": entries(before), "BESIDE": entries(slot), "AFTER": entries(behind),
+             "NUMBERS": bytes(numbers[key_of(cell)] for cell in whole_sky), "TILES": b"".join(map(tile_bytes, slot)),
+             "COMES": words(64 + sum(map(len, lists[:n])) for n in range(32)) + b"".join(lists)}
+    out.pieces["SKY_ROLL"] = b"".join(parts.values())
+    for n, name in enumerate(parts):
+        out.defines[f"SKY_{name}"] = f"(SKY_ROLL_AT + {sum(map(len, list(parts.values())[:n]))})"
+    rest = [(at, key) for key, at in behind.items() if at != slot[key]]
+    out.streams["SKY_REST"] = stream(by_vblank(tile_chunks(sorted(rest + [(at, key) for key, at in sprites.tiles.items() if at >= after_ride]), 8), 700))
+
+    # the text: its letters (0: none) with 18 empty rows before and 19 after
+    letters, count = {}, len(text) // 8
+    shape = lambda r, c: tuple(int("".join("1" if v else "0" for v in line), 2) for line in (text[r * 8:r * 8 + 8, c * 8:c * 8 + 8] > 0).tolist())
+    grid = np.zeros((count + 37, TEXT_COLUMNS + 2), int)
+    orange = np.zeros(count + 37, int)
+    for r in range(count):
+        for c in range(TEXT_COLUMNS):
+            if any(shape(r, c)):
+                grid[r + 18, c + 1] = letters.setdefault(shape(r, c), len(letters) + 1)
+                orange[r + 18] = 0x08F in text[r * 8:r * 8 + 8]
+    four = [[(grid[r, c], grid[r, c + 1], grid[r + 1, c], grid[r + 1, c + 1]) for c in range(TEXT_COLUMNS + 1)] for r in range(count + 36)]
+    # a strip has the 19 rows of letters that are seen and one more, and the first again after them, for a tile that is in both
+    strip = lambda r, c: c * (STRIP_ROWS * 8 + 8) + r % STRIP_ROWS * 8
+    halves = []
+    for r in range(count + 37):
+        row = [(strip(r, c) + again, int(grid[r, c]) * 8, int(grid[r, c + 1]) * 8) for c in range(TEXT_COLUMNS + 1) if grid[r, c] or grid[r, c + 1]
+               for again in ((0, STRIP_ROWS * 8) if not r % STRIP_ROWS else (0,))]
+        halves.append(bytes((len(row),)) + b"".join(map(words, row)))
+    halves = words(2 * len(halves) + sum(map(len, halves[:n])) for n in range(len(halves))) + b"".join(halves)
+    tops = count + 19                           # the text's place, by rows: the first, all below, to the last, all above
+    held, free, cells, events, most = {}, [], [None] * len(four), [], 0
+    for top in range(tops):
+        gone = [key for key in held if not any(key in four[r] for r in range(top, top + 18))]
+        freed = [held.pop(key) for key in gone]
+        free = sorted(free + freed)
+        new = {}                                # {slot: its place in the strips}: the last of its cells to come, which is the last to go
+        for r in range(0 if not top else top + 17, top + 18):
+            for c, key in enumerate(four[r]):
+                if any(key):
+                    came = 0 if key in held else 128
+                    if came:
+                        held[key] = free.pop(0) if free else len(held)
+                    n = held[key]
+                    new[n] = (new[n][0] if n in new else came), strip(r, c)
+            cells[r] = bytes(255 if not any(key) else held[key] | int(orange[r] if key[0] or key[1] else orange[r + 1]) << 7 for key in four[r])
+        most = max(most, len(held))
+        events.append(bytes((len(freed), *freed, len(new))) + b"".join(bytes((n | came,)) + words([at]) for n, (came, at) in new.items()))
+    places = [*range(edge + 19, SPRITES_FROM), *range(after_ride, VRAM_TILES)]
+    if most > 127 or len(places) < 2 * most:
+        sys.exit(f"the credits' text: {most} tiles, twice, in {len(places)}")
+    shapes = [(0,) * 8, *letters]
+    where = words(places[n + turn * most] for turn in (0, 1) for n in range(most))
+    out.pieces["GLYPHS"] = (b"".join(bytes(v >> n for s in shapes for v in s) for n in range(8))
+                            + b"".join(bytes(v << 8 - n & 255 for s in shapes for v in s) for n in range(8))
+                            + words(places[n + turn * most] * 32 | 0x4000 for turn in (0, 1) for n in range(most)) + halves)
+    out.pieces["TEXT"] = (where + b"".join(cells) + b"".join(events))
+    out.defines |= {"TEXT_COLUMNS": TEXT_COLUMNS, "TEXT_SLOTS": most, "TEXT_TOPS": tops, "TEXT_CELLS": f"(TEXT_AT + {4 * most})",
+                    "TEXT_EVENTS": f"(TEXT_AT + {4 * most + len(cells) * (TEXT_COLUMNS + 1)})", "GLYPHS_SIZE": 8 * len(shapes),
+                    "HALVES": f"(GLYPHS_AT + {128 * len(shapes) + 4 * most})", "STRIP_ROWS": STRIP_ROWS, "STRIP_SIZE": STRIP_ROWS * 8 + 8,
+                    "EDGE_TILES": edge, "BLACK_CELL": edge + 18, "BLACK_COLOUR": 2,
+                    "PANEL_IN": PANEL_IN, "PANEL_FRAMES": PANEL_FRAMES, "ROLL_FRAMES": ROLL_FRAMES, "REST_FRAMES": REST_FRAMES,
                     "SKY_END": SKY_END}
-    out.streams["SKY_TILES"] = stream(by_vblank(tile_chunks([(n, k) for k, n in sky_tiles.items() if n >= stay])))
     # the word comes up
     vram = Vram([*range(0, SPRITES_FROM), *range(after, VRAM_TILES)])
-    for key, at in sky_tiles.items():
+    for key, at in behind.items():
         vram.put(key, at)
     views = [cells_of(screen) for screen in screens]
     always = {key_of(cell) for cell in views[0]}
     entry = lambda cell: vram.at[key_of(cell)] | lines.turned(cell)[1]
     parts, sent = [], 0
     column = SKY_END // 8                       # the picture's place in the name table, scrolled
-    for before, now in zip(views, views[1:]):
-        new = vram.need([key_of(cell) for cell in now], {*map(key_of, before), *always})
+    for last, now in zip(views, views[1:]):
+        new = vram.need([key_of(cell) for cell in now], {*map(key_of, last), *always})
         sent += len(new)
-        cells = []
-        for at, data in cell_chunks(before, now, entry):
+        chunks = []
+        for at, data in cell_chunks(last, now, entry):
             row_at, x = (at - CELLS_AT) // 64, (at - CELLS_AT) % 64 // 2 - column
             for first, wide in ((x % 32, min(len(data) // 2, 32 - x % 32)), (0, len(data) // 2 - min(len(data) // 2, 32 - x % 32))):
                 if wide:
-                    cells.append((CELLS_AT + row_at * 64 + first * 2, data[:wide * 2]))
+                    chunks.append((CELLS_AT + row_at * 64 + first * 2, data[:wide * 2]))
                     data = data[wide * 2:]
-        parts += step(tile_chunks(new), WORD_FRAMES, "the word", cells)
+        parts += step(tile_chunks(new), WORD_FRAMES, "the word", chunks)
     out.streams["WORD"] = stream(parts)
-    out.said.append(f"the sky: {len(sky_tiles)} tiles, {stay} with the text; the text's {text_said}, the sprites' {len(sprites.tiles)}, "
-                    f"the word's {sent} in {len(views) - 1} steps")
+    out.said.append(f"the sky: {len(slot)} tiles, in {edge} places with the text; the text's {len(letters)} letters, {most} tiles at a time at most, twice, "
+                    f"in {len(places)}; the sprites' {len(sprites.tiles)}, the word's {sent} in {len(views) - 1} steps")
 
 
 def dump_left(frame):

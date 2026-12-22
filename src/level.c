@@ -1246,6 +1246,15 @@ void level_black(void)
 	send_entries(&black, 1);
 }
 
+/* and its own again */
+static unsigned int border;
+void level_border(void)
+{
+	patch_control = 32;
+	patch_control = 0xC0;
+	send_entries(&border, 1);
+}
+
 void level_start(int x, int y)
 {
 	unsigned int i;
@@ -1283,21 +1292,19 @@ void level_start(int x, int y)
 	most_row = LEVEL_HEIGHT * 4 - WINDOW_H;
 	aim(x, y);
 	level_bring_all();
+	SMS_mapROMBank(act_bank);
+#ifdef PLAY
+	border = *(const unsigned int *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32);      /* (main.c, with the screen) */
+#else
+	border = *(const unsigned int *)(PALETTE_AT + 32);
 	__asm
 		di
 	__endasm;
-	SMS_mapROMBank(act_bank);
-	patch_control = 32;
-	patch_control = 0xC0;
-	send_entries((const unsigned int *)
-#ifdef PLAY
-	             (cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32), 1);
-#else
-	             (PALETTE_AT + 32), 1);
-#endif
+	level_border();
 	__asm
 		ei
 	__endasm;
+#endif
 }
 
 /* The camera to (x, y), clamped to the act: the window follows a column and a row at a time; a move of more than

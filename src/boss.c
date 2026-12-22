@@ -4,7 +4,8 @@
 
    Its body is in the name table (tools/convert_boss.py): each step level.c's patch has the cells of the body's place and of
    the one before, the act's own where the body has none; the hammer, the faces that are not the still one, the
-   explosions and the escape are sprites. What spa's has and this one does not: the body's bounce at each blow (BobY). */
+   explosions and the escape are sprites. At each blow spa's body bounces 1 or 2 pixels every other step, and from 8 down in the great one (BobY):
+   here the hammer does, and the body and its faces, by whole cells, only at the great one's start. */
 #include "boss.h"
 #include "sound.h"
 #define TARGET_GG
@@ -40,6 +41,7 @@ static int16_t speed_x, speed_y;
 static uint8_t flip;                            /* 80h facing right */
 static uint8_t hits, invulnerable;
 static uint8_t blow, blow_step, pose, swings, weak;
+static uint8_t bob, lift;                       /* the hammer's bounce and the body's */
 static uint8_t face, face_step, laugh_step;
 static uint8_t tracks_step;
 static uint8_t tiles_sent;
@@ -135,7 +137,7 @@ uint8_t boss_touch(int16_t at_x, int16_t at_y) __banked
 	flip = 0;
 	invulnerable = 0;
 	blow = BLOW_LEFT;
-	blow_step = pose = swings = weak = 0;
+	blow_step = pose = swings = weak = bob = lift = 0;
 	face = FACE_STILL;
 	tracks_step = tiles_sent = 0;
 	shake = 0;
@@ -242,7 +244,7 @@ static void draw_body(uint8_t rows)
 	if (!rows && !shown_rows)
 		return;
 	column = (flip ? even + 31 - BOSS_COLUMNS * 8 + 8 : even - 32) >> 3;
-	row = (LEVEL_ROWS * 8 - 1 - 39 - y) >> 3;
+	row = (LEVEL_ROWS * 8 - 1 - 39 - y - lift) >> 3;
 	from = top = 0;
 	end = bottom = 0;
 	if (rows)
@@ -333,9 +335,10 @@ static void draw_body(uint8_t rows)
 static uint8_t swing(void)
 {
 	static const uint8_t raised[3] = { 13, 20, 44 }, halfway[3] = { 2, 2, 1 }, ground[3] = { 11, 19, 41 };
+	static const uint8_t bounces[3] = { 5, 9, 25 }, great[13] = { 8, 6, 4, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1 };
 	uint8_t at = blow_step++;
 
-	pose = 0;
+	pose = bob = lift = 0;
 	if (at < raised[blow])
 		return 0;
 	at -= raised[blow];
@@ -346,6 +349,12 @@ static uint8_t swing(void)
 	if (at < ground[blow])
 	{
 		pose = 2;
+		if (at & 1 && at <= bounces[blow])
+		{
+			bob = blow == GREAT ? great[at >> 1] : at == 1 ? 2 : 1;
+			if (bob >= 4)
+				lift = 8;
+		}
 		if (!at)
 		{
 			OBJECT_SOUND(blow == GREAT ? 0xBA : 0xBB);
@@ -368,7 +377,7 @@ static void hammer(void)
 {
 	/* HmrFly: the pose and the turn */
 	static const uint8_t flight[8] = { 0, 1, 2, 0x41, 0x40, 0xC1, 0x82, 0x81 };
-	const int16_t at_x = (x & ~1) + (flip ? 0x18 : -0x18), at_y = y + 0x0F;
+	const int16_t at_x = (x & ~1) + (flip ? 0x18 : -0x18), at_y = y + 0x0F + bob;
 	uint8_t n;
 
 	if (phase == FIGHT && touched(at_x, at_y, hammer_boxes + pose))
@@ -418,7 +427,7 @@ static void draw_face(void)
 		frame = 3;
 		break;
 	}
-	draw(FRAME_BossFace_0 + frame, flip, x & ~1, y, &held_face);
+	draw(FRAME_BossFace_0 + frame, flip, x & ~1, y + lift, &held_face);
 }
 
 static void explosions(void)
@@ -461,6 +470,7 @@ static void beaten(void)
 {
 	OBJECT_SOUND(0x8A);
 	face = FACE_BEATEN;
+	bob = lift = 0;
 	hammer_flies = 1;                           /* Boss0_HmrFly */
 	hammer_x = (x & ~1) + (flip ? 0x18 : -0x18);
 	hammer_y = y + 0x0F;

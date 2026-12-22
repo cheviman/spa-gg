@@ -42,8 +42,21 @@ static void boss_limits(void)
 		keep->invulnerable--;
 }
 
-/* it blinks while it cannot be hit: 0, not to show it in this step */
-#define boss_shown() (!(keep->invulnerable & 2))
+/* BossPalFlash: while it cannot be hit its black is white every other step. Its frame for the step: its own or the one hit; the other
+   stays in VRAM, or comes to it (until it has, sprites_draw shows the last one) */
+static uint16_t boss_flash(uint16_t frame, uint16_t hit, uint8_t flip)
+{
+	uint16_t other = hit;
+	if (!keep->invulnerable)
+		return frame;
+	if (keep->invulnerable & 1)
+	{
+		other = frame;
+		frame = hit;
+	}
+	sprites_keep(other * 4 + flip);
+	return frame;
+}
 
 /* the player's attack on its box: 1, a hit; 2, the last one (the score is in; spa's sound for it is the caller's) */
 static uint8_t boss_hit(Object *o, const Box *box)

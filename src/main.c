@@ -110,6 +110,8 @@ volatile unsigned char flushed;                 /* vblanks at the last flush */
 __sfr __at 0x00 start_port;                     /* bit 7: 0 while START is down */
 static volatile unsigned char pause_due;        /* the pause's sprites are to be sent */
 static unsigned char start_held;
+static volatile unsigned char display_due;      /* the steps left until the screen is on: an act's first ones are not whole yet */
+#define DISPLAY_STEPS 3
 #endif
 
 /* A step is on the screen for 2 VBLANKs. The game does not wait for its step to be shown: it goes on with the next one,
@@ -150,6 +152,13 @@ static void count_vblank(void)
 		sprites_flush();
 #endif
 		level_flush_rest();
+#ifdef PLAY
+		if (display_due && !--display_due)
+		{
+			level_border();
+			SMS_displayOn();
+		}
+#endif
 		step_ready = 0;
 	}
 #ifdef PLAY
@@ -292,23 +301,6 @@ static void pause(void)
 #define DEATH_STEPS 50                          /* Game_InLevel's wait after a death (WaitTmr, 32h) */
 static unsigned char death_steps;
 
-#ifndef DIRECT
-static unsigned char demo;                      /* one plays: 1 or 2 (pictures.c) */
-static unsigned char demo_quit;                 /* it ended by a button: the title, without the logo */
-
-/* the opening until an act is chosen, or a demo starts; its card */
-static unsigned char opening(void)
-{
-	unsigned char act;
-	demo = pictures_opening(demo_quit);
-	act = demo ? (demo == 1 ? 0 : 4) : pictures_select();
-	demo_quit = 0;
-	pictures_card(act);
-	cur_player_chr = demo ? 0 : option_tails << 2;
-	return act;
-}
-#endif
-
 /* The special stage of the act's zone, after the big ring: its emerald and its continue. Its variables are over the acts' (tools/build.py's
    over_acts), which are left as at the console's start: an act's load needs no more */
 static void special(void)
@@ -326,6 +318,33 @@ static void special(void)
 	special_end();
 	cur_player_chr = who;
 }
+
+#ifndef DIRECT
+static unsigned char demo;                      /* one plays: 1 or 2 (pictures.c) */
+static unsigned char demo_quit;                 /* it ended by a button: the title, without the logo */
+
+/* the opening until an act is chosen, or a demo starts; its card */
+static unsigned char opening(void)
+{
+	unsigned char act;
+	for (;;)
+	{
+		demo = pictures_opening(demo_quit);
+		act = demo ? (demo == 1 ? 0 : 4) : pictures_select();
+		demo_quit = 0;
+		if (!(act & PICKED_SPECIAL))
+			break;
+		act_number = (act & 7) << 1;            /* a special stage of the options' list: then, the title */
+		cur_player_chr = option_tails << 2;
+		special();
+		sound_stop();
+		demo_quit = 1;
+	}
+	pictures_card(act);
+	cur_player_chr = demo ? 0 : option_tails << 2;
+	return act;
+}
+#endif
 
 /* What follows an act's end: after a death the act again, with a life less; with no lives left the continue screen (Game_Continue)
    and the act from its start; after the signpost the next act, and after the last one its ending; then, or with no continue taken, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
@@ -430,7 +449,7 @@ static void act_again(void)
 	level_rings_start();
 	level_start(cam.pos_x, GG_CAMERA_Y(cam.pos_y));     /* (its end lets the interrupts in) */
 	coll_start();
-	SMS_displayOn();
+	display_due = DISPLAY_STEPS;
 }
 #endif
 
@@ -475,7 +494,9 @@ void main(void)
 #endif
 	coll_start();
 	SMS_setFrameInterruptHandler(count_vblank);
-#ifndef SPA
+#if defined(PLAY) && !defined(SPA)
+	display_due = DISPLAY_STEPS;
+#elif !defined(SPA)
 	SMS_displayOn();
 #endif
 #ifdef SPA

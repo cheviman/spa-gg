@@ -49,6 +49,7 @@ ALL_TURNS = ("GAArrow",)
 BOSS_ACT = "gigantic_angel_act2"
 BOSS_COLOURS = {}
 BODY = (("Boss5_Def_TMap", 0x270012, 32, 32), {0: 0xC0, 15: 0xC0, 14: 0x103, 13: 0x104, 12: 0x105, 11: 0x108})     # Eggman's machine, spa's on plane 1
+BODY_HIT = (*BODY[:1], {0: 0xC0, 15: 0x10A, 14: 0x10B, 13: 0x10C, 12: 0x10D, 11: 0x10E})       # Boss5_PalHit: its black white
 BOSS_FRAMES = [
     ("GABoss", [BODY]),
     *[(f"GABossFace_{k}", [(f"Boss5_f{n}", 0x101), (f"Boss5_f{n + 1}", 0x102)]) for k, n in enumerate((0, 2, 4, 6, 8, 10))],
@@ -64,4 +65,5 @@ BOSS_FRAMES = [
     ("GAEggman_shock", [("Boss5_f39", 0x1D3), ("Boss5_f40", 0x1D2)]),
     ("GAEggman_shock_2", [("Eggman_ShockLp_f0", 0x1D3), ("Eggman_ShockLp_f1", 0x1D2)]),
     *[(f"GAEggman_run_{k}", [(f"LUIntro_f{2 * k}", 0x1D3), (f"LUIntro_f{2 * k + 1}", 0x1D2)]) for k in range(4)],
+    ("GABossHit", [BODY_HIT]),
 ]

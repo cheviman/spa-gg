@@ -848,17 +848,12 @@ void gigantic_angel_boss(void) __banked
 		}
 		else if (frame == FACE_HURT && ++fight.face_step == 15)
 			fight.face = FACE_STILL;
-		if (boss_shown())
-		{
-			show(o, FRAME_GABoss);
-			if (fight.bomb)
-				show(fight.bomb, (fight.bomb->state == DROP ? FRAME_GABomb_0 : FRAME_GABombLow_0) + (fight.steps >> 1 & 1));
-			show_at(o, FRAME_GABossFace_0 + frame, 0, &fight.held_face);
-			if (o->state < FALL)                /* Boss5_Anim */
-				show_aside(o, (uint8_t)(fight.steps + 1) & 2 ? FRAME_GABossJet_1 : FRAME_GABossJet_0, fight.steps & 1 ? 0 : o->flip ? -8 : 8, &o->held2);
-		}
-		else
-			sprites_keep(FRAME_GABoss * 4 + (o->flip >> 6));
+		show(o, boss_flash(FRAME_GABoss, FRAME_GABossHit, o->flip >> 6));
+		if (fight.bomb)
+			show(fight.bomb, (fight.bomb->state == DROP ? FRAME_GABomb_0 : FRAME_GABombLow_0) + (fight.steps >> 1 & 1));
+		show_at(o, FRAME_GABossFace_0 + frame, 0, &fight.held_face);
+		if (o->state < FALL)                    /* Boss5_Anim */
+			show_aside(o, (uint8_t)(fight.steps + 1) & 2 ? FRAME_GABossJet_1 : FRAME_GABossJet_0, fight.steps & 1 ? 0 : o->flip ? -8 : 8, &o->held2);
 		/* its other side comes to VRAM before it turns: with a blast in play there is no room for it at once */
 		if (o->state == FIGHT && (o->flip ? keep->right + 0x90 - o->x : o->x - keep->left - 0x10) < 48)
 			sprites_keep(FRAME_GABoss * 4 + ((o->flip ^ 0x80) >> 6));
@@ -961,6 +956,8 @@ static void eggman(void)
 void gigantic_angel_scene(void) __banked
 {
 	const uint8_t step = ++zone.scene_step;
+	Object *made;
+	uint8_t n;
 
 	if (zone.scene == SCENE_START)
 	{
@@ -995,6 +992,12 @@ void gigantic_angel_scene(void) __banked
 			break;
 		OBJECT_SOUND(0xA1);
 		set_ani_script(ANI_SKID);
+		for (n = 1; n < 5; n += 3)     /* two clouds: now and 3 steps later */
+		{
+			made = make(DUST, player.x, player.y);
+			if (made)
+				made->state = n;
+		}
 		scene_goes_to(SCENE_SKID);
 		break;
 	case SCENE_SKID:

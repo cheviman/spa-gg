@@ -41,8 +41,12 @@ typedef struct
 	uint8_t aim, gun, launcher;                 /* the gun's aim; the steps of its script and of the launcher's */
 	uint8_t ring_timer, ring_row, ring_wait;    /* the countdown's; the script of the rows */
 	uint8_t held_gun, held_craft;
+	uint8_t sent;                               /* the stars' tiles are in VRAM */
 } Space;
 _Static_assert(sizeof(Space) <= ZONE_RAM, "Space");
+#define OBJECT_BYTES 32
+_Static_assert(sizeof(Object) == OBJECT_BYTES, "Object");
+_Static_assert(sizeof(Sky) <= sizeof gone, "Sky");
 #define space (*(Space *)zone_ram)
 #define hero space.hero
 #define boss space.boss
@@ -80,36 +84,414 @@ static uint8_t draw(uint16_t frame, uint8_t flip, int16_t x, int16_t y, uint8_t 
 	return 1;
 }
 
-static void draw_object(Object *o, uint16_t frame)
+/* The same for an object, by its x, y, flip and held: ~350 cycles instead of ~1,100, as many as ten times a step */
+#define VIEW_X 64
+#define VIEW_Y 66
+_Static_assert(__builtin_offsetof(Space, view_x) == VIEW_X && __builtin_offsetof(Space, view_y) == VIEW_Y, "Space");
+_Static_assert(__builtin_offsetof(Object, x) == 4 && __builtin_offsetof(Object, y) == 6 && __builtin_offsetof(Object, flip) == 20
+               && __builtin_offsetof(Object, held) == 30, "Object");
+static void draw_object(Object *o, uint16_t frame) __naked
 {
-	draw(frame, o->flip, o->x, o->y, &o->held);
+	(void)o;
+	(void)frame;
+	__asm
+		push	de
+		ld	bc, #4
+		add	hl, bc
+		ld	e, (hl)
+		inc	hl
+		ld	d, (hl)
+		inc	hl
+		push	hl
+		ld	hl, (_zone_ram + VIEW_X)
+		ex	de, hl
+		or	a, a
+		sbc	hl, de
+		ex	de, hl              ; DE: X on the screen
+		ld	hl, #40
+		add	hl, de
+		ld	a, h
+		or	a, a
+		jr	NZ, 1$
+		ld	a, l
+		cp	a, #240
+		jr	NC, 1$
+		pop	hl
+		ld	c, (hl)
+		inc	hl
+		ld	b, (hl)
+		push	hl
+		push	de
+		ld	hl, (_zone_ram + VIEW_Y)
+		ld	de, #0x97
+		add	hl, de
+		pop	de
+		or	a, a
+		sbc	hl, bc
+		ld	b, h
+		ld	c, l                ; BC: Y
+		ld	hl, #40
+		add	hl, bc
+		ld	a, h
+		or	a, a
+		jr	NZ, 1$
+		ld	a, l
+		cp	a, #232
+		jr	NC, 1$
+		pop	hl
+		ex	(sp), hl            ; the frame * 4
+		add	hl, hl
+		add	hl, hl
+		ex	(sp), hl
+		push	de
+		ld	de, #20 - 7
+		add	hl, de
+		ld	a, (hl)             ; its flip, in bits 0 and 1
+		rlca
+		rlca
+		and	a, #3
+		ld	de, #30 - 20
+		add	hl, de
+		pop	de
+		ex	(sp), hl
+		or	a, l
+		ld	l, a
+		push	bc
+		call	_sprites_draw       ; (it takes its two off the stack)
+		ret
+	1$:
+		pop	hl
+		pop	de
+		ret
+	__endasm;
 }
 
-/* The stars' and the waves' cells of LvlCS_TileMap: 256 pixels wide, over and over. Column, row from the horizon's, frame */
-static const struct { uint8_t x; int8_t row; uint8_t frame; } scenery[] = {
-	{ 2, 2 - 15, FRAME_CSStars_0 - FRAME_CSStars_0 }, { 19, 2 - 15, FRAME_CSStars_0 - FRAME_CSStars_0 },
-	{ 10, 0 - 15, FRAME_CSStars_1 - FRAME_CSStars_0 }, { 9, 5 - 15, FRAME_CSStars_2 - FRAME_CSStars_0 },
-	{ 26, 6 - 15, FRAME_CSStars_3 - FRAME_CSStars_0 },
-	{ 1, 20 - 15, FRAME_CSWave_0 - FRAME_CSStars_0 }, { 17, 20 - 15, FRAME_CSWave_0 - FRAME_CSStars_0 },
-	{ 15, 22 - 15, FRAME_CSWave_1 - FRAME_CSStars_0 }, { 7, 23 - 15, FRAME_CSWave_0 - FRAME_CSStars_0 },
-	{ 23, 23 - 15, FRAME_CSWave_0 - FRAME_CSStars_0 }
-};
+/* The stars and the waves (points[]): sprites of their own tiles, straight to the step's SAT, in ~100 cycles each and ~60 one that is
+   not seen: sprites_draw takes 700 for each frame. The picture is 256 pixels wide, over and over */
+#include "chaotic_points.h"
+#define FIRST_POINT_TILE 81                     /* in the act's (convert_chaotic_space.py): then 14 in a row, and one of the body's */
+#define POINT_TILES_AT 3                        /* the step the first ones are sent in, 14 a step; */
+#define POINTS_FROM 9                           /* and the first one they are drawn in */
+#define LONG_WAVES 2                            /* the first groups are theirs */
+#define KEPT_TILE 182                           /* from here on they are there when he dies too: the others' places are the player's */
+#define ROOM_WANTED 20                          /* with less for the scenery, the sprites that are not seen leave theirs */
+#define BY_BODY 28                              /* the scenery's at most when the body is there too: those steps are the longest */
+#define OVER_SPRITES 40                         /* with GAME OVER, which has its own to add */
+
+static uint8_t point_x, point_y, point_after;   /* the picture's left side, its horizon's line in the SAT; only the tiles after this one */
+static uint8_t point_count, point_room;         /* how many, and how many sprites at most (neither 0) */
+static uint8_t hides;                           /* the body is on the screen, over them: its two boxes, X and Y in the SAT's places; or he dies */
+static uint8_t hide[4], hide_from, hide_to;     /* and the lines of both, as the groups have theirs */
+static uint8_t groups_left;
+#define HIDE_WIDE 71                            /* 64 and a sprite's 7 */
+#define HIDE_HIGH 63
+#define HIDE_LOW_HIGH 47
+
+/* The points from p (HL) on; HL is past them after, if there was room for all */
+static void draw_points(const uint8_t *p) __naked
+{
+	(void)p;
+	__asm
+		ld	a, (_point_count)   ; B the points, C the left side, HL the point, DE the X and tile pairs
+		ld	b, a
+		ld	a, (_point_x)
+		ld	c, a
+		ld	de, (_place_xn)
+		exx
+		ld	a, (_point_room)    ; the other registers: B the room, C the line, DE the Ys
+		ld	b, a
+		ld	a, (_point_y)
+		ld	c, a
+		ld	de, (_place_ys)
+		exx
+	1$:
+		ld	a, (hl)
+		inc	hl
+		sub	a, c
+		cp	a, #160
+		jr	C, 2$
+		cp	a, #249
+		jr	C, 7$
+	2$:
+		add	a, #48
+		ld	(de), a
+		ld	a, (hl)
+		inc	hl
+		exx
+		add	a, c
+		ld	(de), a
+		exx
+		sub	a, #16              ; the display is 24 to 167
+		cp	a, #151
+		jr	NC, 8$
+		ld	a, (_hides)
+		or	a, a
+		jr	NZ, 5$
+	3$:
+		inc	de
+		ld	a, (hl)
+		ld	(de), a
+		inc	de
+		exx
+		inc	de
+		dec	b
+		exx
+		jr	Z, 9$
+	8$:
+		inc	hl
+		djnz	1$
+	9$:
+		ld	(_place_xn), de
+		exx
+		ld	(_place_ys), de
+		ld	hl, #_sat_count     ; as many more as the room is less
+		ld	a, (_point_room)
+		sub	a, b
+		add	a, (hl)
+		ld	(hl), a
+		ld	a, b
+		ld	(_point_room), a
+		exx
+		ret
+	7$:
+		inc	hl
+		inc	hl
+		djnz	1$
+		jr	9$
+	5$:
+		ld	a, (_point_after)
+		cp	a, (hl)
+		jr	NC, 8$
+		ld	a, (de)
+		exx
+		ld	hl, #_hide
+		sub	a, (hl)
+		cp	a, #HIDE_WIDE
+		jr	NC, 6$
+		inc	hl
+		ld	a, (de)
+		sub	a, (hl)
+		cp	a, #HIDE_HIGH
+		exx
+		jr	C, 8$
+		exx
+	6$:
+		exx
+		ld	a, (de)
+		exx
+		ld	hl, #_hide + 2
+		sub	a, (hl)
+		cp	a, #HIDE_WIDE
+		jr	NC, 10$
+		inc	hl
+		ld	a, (de)
+		sub	a, (hl)
+		cp	a, #HIDE_LOW_HIGH
+	10$:
+		exx
+		jr	NC, 3$
+		jr	8$
+	__endasm;
+}
+
+/* The groups that are on the screen now, from p on: ~200 cycles each and its points' */
+static void draw_groups(const uint8_t *p) __naked
+{
+	(void)p;
+	__asm
+		ld	iy, #_groups
+	1$:
+		ld	a, (_zone_ram + VIEW_Y)
+		sub	a, 0 (iy)
+		cp	a, 1 (iy)
+		jr	C, 2$
+		ld	e, 2 (iy)           ; past its points, 3 bytes each
+		ld	d, #0
+		add	hl, de
+		add	hl, de
+		add	hl, de
+		jr	5$
+	2$:
+		ld	a, (_point_after)   ; is any of it behind the body, or he dies
+		or	a, a
+		jr	NZ, 4$
+		ld	a, (_hide_to)
+		cp	a, 3 (iy)
+		ld	a, #0
+		jr	C, 4$
+		ld	a, (_hide_from)
+		ld	b, a
+		ld	a, 4 (iy)
+		cp	a, b
+		ld	a, #0
+		jr	C, 4$
+		inc	a
+	4$:
+		ld	(_hides), a
+		ld	a, 2 (iy)
+		ld	(_point_count), a
+		call	_draw_points
+		ld	a, (_point_room)
+		or	a, a
+		ret	Z
+	5$:
+		ld	de, #5
+		add	iy, de
+		ld	a, (_groups_left)
+		dec	a
+		ld	(_groups_left), a
+		jr	NZ, 1$
+		ret
+	__endasm;
+}
+
+/* The step's sprites so far that are off the screen (the rockets' and the jet's cells past its sides) leave their places to the
+   scenery: the SAT has 64. ~75 cycles each, ~130 once one has gone */
+static void drop_unseen(void) __naked
+{
+	__asm
+		ld	a, (_sat_count)
+		sub	a, #HUD_SPRITES
+		ret	Z
+		ld	b, a                ; B the ones left, HL the next Y, DE where it goes; the other registers: the X and tile pairs
+		ld	e, a
+		ld	d, #0
+		ld	hl, (_place_ys)
+		or	a, a
+		sbc	hl, de
+		push	hl
+		ld	hl, (_place_xn)
+		sbc	hl, de              ; (no carry: it is over the first)
+		sbc	hl, de
+		push	hl
+		exx
+		pop	hl
+		exx
+		pop	hl
+	1$:
+		ld	a, (hl)             ; all seen so far
+		sub	a, #16
+		cp	a, #151
+		jr	NC, 2$
+		exx
+		ld	a, (hl)
+		exx
+		sub	a, #41
+		cp	a, #167
+		jr	NC, 2$
+		inc	hl
+		exx
+		inc	hl
+		inc	hl
+		exx
+		djnz	1$
+		ret
+	2$:
+		ld	e, l
+		ld	d, h
+		exx
+		ld	e, l
+		ld	d, h
+		exx
+		jr	4$
+	3$:
+		ld	a, (hl)
+		sub	a, #16
+		cp	a, #151
+		jr	NC, 4$
+		exx
+		ld	a, (hl)
+		exx
+		sub	a, #41
+		cp	a, #167
+		jr	NC, 4$
+		ld	a, (hl)
+		inc	hl
+		ld	(de), a
+		inc	de
+		exx
+		ldi
+		ldi
+		exx
+		djnz	3$
+		jr	5$
+	4$:
+		inc	hl
+		exx
+		inc	hl
+		inc	hl
+		exx
+		ld	a, (_sat_count)
+		dec	a
+		ld	(_sat_count), a
+		djnz	3$
+	5$:
+		ld	(_place_ys), de
+		exx
+		ld	(_place_xn), de
+		ret
+	__endasm;
+}
+
+/* some of the tiles to VRAM, by the level's queue (its slots are 0 to 254, the sprites' tiles from 256 on) */
+static void send_points(uint8_t n)
+{
+	uint16_t *to = (uint16_t *)tile_queue_end;
+	const uint8_t end = n + 14;
+	for (; n < end; n++, to += 2)
+	{
+		to[0] = FIRST_POINT_TILE + n + n / 14;
+		to[1] = n < 32 ? 384 + n : 256 + KEPT_TILE - 32 + n;
+	}
+	tile_queue_end = (uint8_t *)to;
+}
+
 static void draw_scenery(void)
 {
-	const int16_t horizon_y = space.view_y - 64, body_x = space.body_x - space.view_x, body_y = space.view_y + 0x97 - space.body_y;
-	uint8_t n, column;
-	int16_t x, y;
-	for (n = death_mode && tally_phase ? 5 : 0; n < sizeof scenery / sizeof scenery[0]; n++)     /* (with GAME OVER they pass the 64) */
+	const int16_t x = space.body_x - space.view_x;
+	int16_t y = space.view_y + 0x97 - space.body_y;
+	uint8_t most = 64;
+	if (space.steps < POINTS_FROM && !space.sent)
 	{
-		column = (scenery[n].x << 3) - (uint8_t)space.view_x;
-		x = column >= 200 ? (int16_t)column - 256 : column;
-		y = horizon_y + scenery[n].row * 8;
-		if (y < -16 || y >= 152 || x > 160)
-			continue;
-		if ((uint16_t)(x - body_x + 66) < 112 && (uint16_t)(y - body_y + 56) < 80)         /* the body is over it */
-			continue;
-		sprites_draw((FRAME_CSStars_0 + scenery[n].frame) * 4, x, y, sky.held + scenery[n].frame);
+		if (space.steps >= POINT_TILES_AT && space.steps < POINT_TILES_AT + POINT_TILES / 14)
+			send_points((space.steps - POINT_TILES_AT) * 14);
+		return;
 	}
+	space.sent = 1;
+	if (sat_count > 64 - ROOM_WANTED)
+		drop_unseen();
+	groups_left = GROUPS;
+	if (death_mode && tally_phase)
+	{
+		most = OVER_SPRITES;
+		groups_left = LONG_WAVES;
+	}
+	if (sat_count >= most)
+		return;
+	point_room = most - sat_count;
+	point_x = space.view_x;
+	point_y = space.view_y - 64 + 24 - 4 - 1;
+	point_after = death_mode ? KEPT_TILE - 1 : 0;
+	hide[0] = hide[2] = 210;                    /* (past the last X: no box) */
+	hide_from = 0xFF;
+	hide_to = 0;
+	if (x > -60 && x < 204 && y > -48 && y < 196)       /* all of the body but the corner under its back */
+	{
+		if (point_room > BY_BODY)
+			point_room = BY_BODY;
+		hide[0] = x - 0x2C + 24 + 48 - 7;
+		hide[1] = y - 0x30 + 24 - 4 - 1 - 7;
+		hide[2] = hide[0] - 24;
+		hide[3] = hide[1] + 56;
+		y += 128 + 64 - 0x30 - 7;               /* its lines from the horizon's, + 128 (space.view_y to go) */
+		y -= space.view_y;
+		if (y < 256)
+			hide_from = y < 0 ? 0 : y;
+		y += 0x60 + 7;
+		if (y >= 0)
+			hide_to = y > 255 ? 255 : y;
+	}
+	draw_groups(points);
 }
 
 /* b7_PlacePlane: the act's level, moved for the body to be there. Past the screen it stays just out of it */
@@ -677,6 +1059,9 @@ static void boss_draw(void)
 
 /* ---- its rockets and shots ---- */
 
+/* he is as near as 40 pixels, across: over()'s ~700 cycles are only for those */
+#define NEAR(o) ((uint16_t)((o)->x - hero.x + 40) < 80)
+
 /* the rocket's boxes at its angle (b7_RktBoxTbl), over his lines low to high */
 static uint8_t rocket_over(Object *o, int8_t low, int8_t high)
 {
@@ -757,13 +1142,13 @@ static void rocket(Object *o)
 			return;
 		}
 	}
-	else if (hero.state == DASH && rocket_over(o, -12, 12))
+	else if (hero.state == DASH && NEAR(o) && rocket_over(o, -12, 12))
 	{
 		OBJECT_SOUND(0xCE);
 		set_speed(o, hero.a, 0x800);
 		o->state = 3;
 	}
-	else if (!death_mode && hero.state <= KNOCKED && rocket_over(o, -8, 8))
+	else if (!death_mode && hero.state <= KNOCKED && NEAR(o) && rocket_over(o, -8, 8))
 	{
 		take_hit(1);
 		bang(o);
@@ -776,7 +1161,7 @@ static void shot(Object *o)
 {
 	move_x(o);
 	move_y(o);
-	if (gone_off(o) || !death_mode && over(o, &shot_box, -8, 8) && take_hit(0))
+	if (gone_off(o) || !death_mode && NEAR(o) && over(o, &shot_box, -8, 8) && take_hit(0))
 	{
 		o->type = 0;
 		return;
@@ -792,7 +1177,7 @@ static void ring(Object *o)
 		o->type = 0;
 		return;
 	}
-	if (!death_mode && hero.state <= KNOCKED && over(o, &ring_box, -8, 8))
+	if (!death_mode && hero.state <= KNOCKED && NEAR(o) && over(o, &ring_box, -8, 8))
 	{
 		OBJECT_SOUND(0x9A);
 		game_add_rings(1);
@@ -813,12 +1198,45 @@ static void play_once(Object *o, uint16_t frame, uint8_t count, uint8_t slow)
 		draw_object(o, frame + n);
 }
 
+/* sky.there: the objects there are, looked for once a step (28 places, ~40 cycles each) */
+static void find_objects(Object **to) __naked
+{
+	(void)to;
+	__asm
+		ex	de, hl
+		ld	hl, #_objects
+		ld	b, #OBJECTS
+	1$:
+		ld	a, (hl)
+		or	a, a
+		jr	Z, 2$
+		ld	a, l
+		ld	(de), a
+		inc	de
+		ld	a, h
+		ld	(de), a
+		inc	de
+	2$:
+		ld	a, l
+		add	a, #OBJECT_BYTES
+		ld	l, a
+		jr	NC, 3$
+		inc	h
+	3$:
+		djnz	1$
+		xor	a, a
+		ld	(de), a
+		inc	de
+		ld	(de), a
+		ret
+	__endasm;
+}
+
 /* type FIRST to LAST: the ones in front of him are drawn before */
 static void objects_of(uint8_t first, uint8_t last)
 {
-	Object *o = objects;
-	uint8_t n;
-	for (n = OBJECTS; n; n--, o++)
+	Object **next = sky.there, *o;
+	while (o = *next++)
 	{
 		if (o->type < first || o->type > last)
 			continue;
@@ -850,11 +1268,8 @@ static void objects_of(uint8_t first, uint8_t last)
 
 static void begin(void)                         /* LoadLevelCS, LvlCS_StartPlay, Plr_CSInit, b7_Load */
 {
-	uint8_t n;
 	space.begun = 1;
 	hero.held = boss.held = space.held_gun = space.held_craft = SPRITE_NONE;
-	for (n = 0; n < sizeof sky.held; n++)
-		sky.held[n] = SPRITE_NONE;
 	hero.x = -0x32;
 	hero.y = boss.y = BOSS_Y;
 	hero.speed_x = 0x400;
@@ -922,6 +1337,7 @@ void zone_chaotic_space(void) __banked
 	if (tally_phase >= FADING)
 		return;
 	/* the first ones are over the others, and the ones a line of 8 sprites shows: he and the rockets take turns */
+	find_objects(sky.there);
 	objects_of(SHOT, SHOT);
 	if (space.steps & 1)
 		objects_of(ROCKET, BLAST);
