@@ -15,7 +15,8 @@ typedef struct
 	uint32_t state;         /* +00 spa's address of the routine the step runs (player.c's switch) */
 	uint16_t prev, next, creator;   /* +04 the object list's links: not used by the port */
 	uint8_t depth;          /* +0A */
-	uint8_t flags;          /* +0B bit 0 static, 1 airborne, 2 the crouch's bounds, 3 rebound, 4 pushing, 5 shield, 6 invincible */
+	uint8_t flags;          /* +0B bit 0 static, 1 airborne, 2 the small box (rolled up, crouched), 3 rebound, 4 pushing, 5 shield, 6 invincible,
+	                           7 his speeds do not move him */
 	uint8_t signal, param;  /* +0C */
 	uint16_t spr_key;       /* +0E */
 	uint8_t angle;          /* +10 0x100 the turn */
@@ -65,7 +66,7 @@ typedef struct
 #define PAD_B 0x20
 #define PAD_OPTION 0x40
 
-extern uint8_t player_steps;        /* counts the steps: tools/compare_steps.py reads it with the record */
+extern uint8_t player_steps;        /* counts the steps: tools/compare_steps.py reads it with the record, and the objects take turns by it */
 extern Player player;
 extern uint8_t player_still;        /* the place he stands at is known (player.c): 0 at an act's start */
 extern uint8_t pad_hold, pad_press; /* spa's Joypad +0 and +1 (4D40, 4D41) */
@@ -84,9 +85,9 @@ void player_die(void);              /* (player.c's bank) */
 uint8_t player_clear_pose(void) __banked;                           /* Plr_ActClear: 1 when he has taken his pose, on the ground */
 void player_kill(void) __banked;                                    /* player_die */
 void player_hurt(void) __banked;                                    /* Plr_Hurt: thrown back */
-uint8_t player_spring(uint8_t dir, uint8_t red) __banked;
+uint8_t player_spring(uint8_t dir, uint8_t red) __banked;            /* DoSpring: 1 when the spring threw him */
 uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked;    /* o14_MoveChk: 1 when he goes in */
-extern const int16_t *stand_at;     /* whose X and Y he stands on, with player.stand_obj */           /* DoSpring: 1 when the spring threw him */
+extern const int16_t *stand_at;     /* the X and Y of the object he stands on, while player.stand_obj is 1 */
 void player_corkscrew(int16_t x, int16_t y) __banked;               /* Plr_CScrewStart: round it, from the point */
 void player_boost(uint8_t to_left) __banked;                         /* PlrSpeedBoost: off along the ground at full speed */
 void player_launch(int16_t speed_x, int16_t speed_y, uint8_t again) __banked;     /* into the air, turning (again: for good) */

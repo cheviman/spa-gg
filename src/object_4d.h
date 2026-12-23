@@ -7,6 +7,7 @@
 
 #define CONVEYOR 0x4D
 
+/* its speed and its right end, from its arguments */
 static void conveyor_start(Object *o)
 {
 	static const uint8_t widths[4] = { 58, 82, 106, 130 };         /* CnvBelt_HBoxes, by its argument 3 */
@@ -14,6 +15,7 @@ static void conveyor_start(Object *o)
 	o->home = o->x - 1 + widths[ARG(o, 3) ? (ARG(o, 3) - 1) & 3 : 0];
 }
 
+/* Obj4D_Main: the player on it, on the ground, is moved by its speed */
 static void conveyor(Object *o)
 {
 	const int16_t dy = o->y + 1 - player.y;

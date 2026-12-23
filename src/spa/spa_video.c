@@ -12,7 +12,7 @@
 #include "spa_program.h"
 
 /* main.c's play_frame: 1 out of the act the ROM has the level of, where spa's own copies run (the K2GE's memory is
-   what the port's screen layer turns into the Game Gear's, src/screen.c); 0 in the act, where the port draws */
+   what the port's screen layer turns into the Game Gear's, src/spa/screen.c); 0 in the act, where the port draws */
 extern uint8_t screen_k2ge;
 extern uint8_t screen_sprites_new;     /* screen.c: spa has a new frame's sprites */
 

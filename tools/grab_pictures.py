@@ -87,6 +87,38 @@ CONTINUE = """600 poke 499C DB
 1020 poke 67B0 0{}
 """ + "".join(f"{n} poke 671E 20\n{n} poke 671F 00\n" for n in range(1020, 1024))
 CONTINUE_TAKEN = CONTINUE + "1950 press a\n"
+# the PUZZLE ROOM, with the parts where PuzzleMemory (6AEA: a part's slot, FFh not found) and PuzzDoneBoards and DonePuzzleMask say
+PARTS, BOARD_SLOTS = 96, 99                     # the parts; the first board's first slot
+
+
+def puzzle_room(slots, done, keys):
+    """the script: in the room at 1960, BUILD PUZZLE lit; keys: (frame, key)"""
+    pokes = [*((0x6AEA + part, slot) for part, slot in enumerate(slots)), (0x6B4A, done), (0x6B4B, done)]
+    way = [(1300, "a"), (1500, "down"), (1530, "down"), (1560, "a"), (1760, "down"), (1790, "down"), (1820, "a"), *keys]
+    return "".join(f"1200 poke {at:X} {value:02X}\n" for at, value in pokes) + "".join(f"{frame} press {key}\n" for frame, key in way)
+
+
+def again(first, steps):
+    """steps' keys from frame first on, 40 frames apart, and the frame that each step's last key's screen has no glove in yet"""
+    frames = range(first, first + 40 * sum(map(len, steps)), 40)
+    ends = [sum(map(len, steps[:n + 1])) - 1 for n in range(len(steps))]
+    return list(zip(frames, (key for step in steps for key in step))), [frames[n] + 17 for n in ends]
+
+
+NO_PARTS, ALL_PLACED = [0xFF] * PARTS, [BOARD_SLOTS + part for part in range(PARTS)]
+# each page of the stock and each board, its tabs and the board with its picture: button B twice, and before the glove is there
+STOCK_KEYS, STOCK_AT = again(2300, [["left" if not n else "down", "b", "b"] for n in range(11)])
+TABS_KEYS, TABS_AT = again(2300, [["b"], *(["down", "b", "b"] for n in range(5))])
+BOARD_KEYS, BOARD_AT = again(2300, [["b"], *(["left", "down", "right", "b", "b"] for n in range(5))])
+PUZZLES = {puzzle_room(NO_PARTS, 0, [(2060, "a"), *STOCK_KEYS]): {2250: "puzzle_glove", **{at: f"puzzle_stock_{n}" for n, at in enumerate(STOCK_AT)}},
+           puzzle_room(NO_PARTS, 0x3F, [(2060, "a"), *TABS_KEYS]): {at: f"puzzle_tabs_{n}" for n, at in enumerate(TABS_AT)},
+           puzzle_room(NO_PARTS, 0, [(2060, "a"), *BOARD_KEYS]): {at: f"puzzle_board_{n}" for n, at in enumerate(BOARD_AT)},
+           puzzle_room(ALL_PLACED, 0, [(2060, "a"), *BOARD_KEYS]): {2370: "puzzle_arrow", **{at: f"puzzle_parts_{n}" for n, at in enumerate(BOARD_AT)}},
+           **{puzzle_room(NO_PARTS, done, [(2030, "right"), (2090, "a"), *((2300 + 60 * n, "down") for n in range(5))]):
+              {2290 + 60 * n: f"puzzle_{name}_{n}" for n in range(6)} for name, done in (("view", 0x3F), ("none", 0))},
+           puzzle_room(NO_PARTS, 0, [(2030, "right"), (2090, "down"), (2150, "a"), (2300, "left"), (2360, "a")]):
+           {1960: "puzzle_room", 1966: "puzzle_room_0", 2042: "puzzle_room_1", 2100: "puzzle_room_2", 2290: "puzzle_reset_no",
+            2350: "puzzle_reset_yes", 2450: "puzzle_reset_done"}}
 # the control script (None: no key; a test's of spa-decomp, or its text) and the frame of each picture
 RUNS = {None: {600: "sega", 1200: "title_0", 1240: "title_1", 1260: "title_2", 1220: "title_press",
                **{n: f"opening_{n}" for n in (*RING_FRAMES, *FADE_FRAMES)}},
@@ -100,7 +132,8 @@ RUNS = {None: {600: "sega", 1200: "title_0", 1240: "title_1", 1260: "title_2", 1
         SOUND_TITLES: {2755 + 40 * n: f"sound_title_{n}" for n in range(33)},
         MENU_SAVED: {1580: "menu_saved_0", 1680: "menu_saved_1", 1780: "menu_saved_2"},
         CONTINUE.format(9): {**{1790 + 64 * n: f"continue_time_{9 - n}" for n in range(9)}, 2322: "continue_time_0"},
-        **{CONTINUE_TAKEN.format(n): {2036: f"continue_left_{n - 1}"} for n in range(1, 10)}}
+        **{CONTINUE_TAKEN.format(n): {2036: f"continue_left_{n - 1}"} for n in range(1, 10)},
+        **PUZZLES}
 
 
 def grab(script, frames):

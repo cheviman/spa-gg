@@ -27,6 +27,8 @@ enum
 #define IS_ZONE(type) ((type) >= ZONE_FIRST && (type) < SPARKLE || (type) >= ZONE_MADE || (type) == BOSS)
 #define FRESH 0xFF                  /* the state a zone's object comes with from the list: its zone starts it */
 
+/* an object in play: 32 bytes, whose places the assembly has as numbers (object_code.h, object_loop.h, objects.c, sprites.c's
+   sprites_show) */
 typedef struct
 {
 	uint8_t type;                   /* 0: free */

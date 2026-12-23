@@ -1,5 +1,7 @@
 # What a Game Gear port of Sonic Pocket Adventure has to cut
 
+*The study made before the port (10-12-2026). Of what it proposed to cut, the puzzle went in in the end (22-12-2026).*
+
 Measured on 10-12-2026 with `tools/measure.py` from what spa-decomp extracted from the cartridge (the acts' two
 planes, blocks, tiles and palettes, the sprites' frames, symbols.txt's RAM, assets.txt's cartridge). Run it again
 for the numbers; this page says what they mean. The hardware of the Pocket is console-decomp's

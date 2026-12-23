@@ -25,6 +25,7 @@ HOW TO USE IT
 THE GAME
   Up, down, left, right: move.  1 or 2: jump.  START: pause.
   In OPTIONS you can play as Tails.
+  PUZZLE: finish an act to keep the puzzle parts found in it. 1: take or put a part.  2: stock or boards.
 
 THANKS
   This is a fan project, free, with no relation to SEGA or SNK. Sonic the Hedgehog and Sonic Pocket Adventure

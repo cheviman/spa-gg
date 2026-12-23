@@ -1,4 +1,4 @@
-/* spa-gg: the test ROM's board under spa's decompiled C (src/board.h, plan stage 5): spa's runtime as it comes
+/* spa-gg: the test ROM's board under spa's decompiled C (src/spa/board.h, plan stage 5): spa's runtime as it comes
    (tools/extract_spa_runtime.py), on which spa's C runs from the BIOS's hand-over and is checked frame by frame
    against spa's dumps (tools/make_spa_test.py).
 

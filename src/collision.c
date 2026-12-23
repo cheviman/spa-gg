@@ -61,6 +61,7 @@ static struct cell_kept cells[CELLS];
 #endif
 static uint8_t cell_index;                          /* the cell's place in its block: ((top >> 3) & 3) * 4 + ((x >> 3) & 3) */
 
+/* The act's rows, its height and its cells' banks, for tile_at, and no cell kept from the act before */
 void coll_start(void) __banked
 {
 	uint8_t row;
@@ -86,9 +87,9 @@ void coll_start(void) __banked
    under the act spa reads its plane's list far past its end (other data of its ROM, which the Game Gear does not
    have): there the port finds half 0, nothing. An x past the act's width reads on into the next row, as spa's does */
 #ifdef __SDCC
+static uint8_t probe_plane;
 /* x in HL, y in DE, the plane in probe_plane (0 or 1); the half in A, and pixel; the C below is the same. ~330 cycles for a cell
    that is kept */
-static uint8_t probe_plane;
 static void tile_at(void) __naked
 {
 	__asm
@@ -117,7 +118,7 @@ static void tile_at(void) __naked
 	and	a, #0xF8
 	or	a, l
 	ld	e, a
-	and	a, #0x38            ; the cell's slot: cells + (top bits 3-5 : x bits 3-4) * 8
+	and	a, #0x38            ; the slot of the cell: cells + (top bits 3-5 : x bits 3-4) * 8
 	add	a, a
 	add	a, a
 	ld	l, a
@@ -126,25 +127,25 @@ static void tile_at(void) __naked
 	or	a, l
 	ld	l, a
 	ld	h, #0xDD            ; cells
-	ld	a, (hl)
+	ld	a, (hl)             ; is it the cell kept there? its x, then its top and plane
 	cp	a, c
 	jr	NZ, 00001$
 	inc	l
 	ld	a, (hl)
-	cp	a, b
+	cp	a, b                ; (the high byte of x)
 	jr	NZ, 00006$
 	inc	l
 	ld	a, (hl)
-	cp	a, e
+	cp	a, e                ; (top and plane)
 	jr	NZ, 00007$
 	inc	l
 	ld	a, (hl)
 	cp	a, d
 	jr	NZ, 00005$
-	inc	l
+	inc	l                   ; it is: its half
 	ld	a, (hl)
 	ret
-00005$:
+00005$:                             ; it is not: HL back to the first byte of the slot
 	dec	l
 00007$:
 	dec	l
@@ -152,7 +153,7 @@ static void tile_at(void) __naked
 	dec	l
 00001$:
 	ld	a, l
-	ld	(_cell_slot), a
+	ld	(_cell_slot), a     ; the slot is this cell now: x, top and plane; the half once found
 	ld	(hl), c
 	inc	l
 	ld	(hl), b
@@ -174,7 +175,7 @@ static void tile_at(void) __naked
 	ld	a, d                ; A = row = top >> 5; above or under the act, half 0
 	cp	a, #0x20
 	jr	NC, 00002$
-	ld	a, e
+	ld	a, e                ; (A = row, 8 bits: D << 3 and the top 3 bits of E)
 	rlca
 	rlca
 	rlca
@@ -185,23 +186,23 @@ static void tile_at(void) __naked
 	add	a, a
 	add	a, a
 	or	a, l
-	ld	hl, #_coll_height
+	ld	hl, #_coll_height   ; past the last row of the act: half 0 too
 	cp	a, (hl)
 	jr	C, 00003$
 00002$:
 	xor	a, a
 	jp	00008$
 00003$:
-	ld	l, a
+	ld	l, a                ; HL = row
 	ld	h, #0
-	push	de
+	push	de                  ; (top and plane, for the plane)
 	push	hl
 	add	hl, hl
 	ld	de, #_map_row_at
 	add	hl, de
 	ld	e, (hl)
 	inc	hl
-	ld	d, (hl)             ; DE = the map's row
+	ld	d, (hl)             ; DE = the row of the map
 	ld	h, b                ; HL = (x >> 5) * 2 = (x >> 4) & ~1
 	ld	l, c
 	srl	h
@@ -214,18 +215,18 @@ static void tile_at(void) __naked
 	rr	l
 	res	0, l
 	add	hl, de
-	ex	de, hl
+	ex	de, hl              ; DE = the place of the block in the map
 	pop	hl
-	ld	bc, #_map_row_bank
+	ld	bc, #_map_row_bank  ; the bank of the row of the map, into slot 2
 	add	hl, bc
 	ld	a, (hl)
 	ld	(_ROM_bank_to_be_mapped_on_slot2), a
-	ex	de, hl
+	ex	de, hl              ; HL = the place of the block in the map
 	pop	bc                  ; C: bit 0 the plane
 	ld	e, (hl)
 	inc	hl
-	ld	d, (hl)             ; DE = the block: its index's bits 0-7; bit 8 and its bank
-	ld	a, d
+	ld	d, (hl)             ; DE = the block: bits 0-7 of its index; bit 8 and its bank
+	ld	a, d                ; the bank of the block, into slot 2: the first one of the blocks + D >> 1
 	srl	a
 	ld	hl, #_blocks_bank
 	add	a, (hl)
@@ -239,7 +240,7 @@ static void tile_at(void) __naked
 	ld	a, h
 	add	a, #0xB8
 	ld	h, a
-	ld	a, (_coll_cells_bank)
+	ld	a, (_coll_cells_bank) ; A = the bank of the cells of the plane
 	bit	0, c
 	jr	Z, 00004$
 	set	1, l
@@ -248,13 +249,13 @@ static void tile_at(void) __naked
 	ld	e, (hl)
 	inc	hl
 	ld	d, (hl)             ; DE = its 16 cells
-	ld	(_ROM_bank_to_be_mapped_on_slot2), a
+	ld	(_ROM_bank_to_be_mapped_on_slot2), a ; A = the half: the byte at DE + cell_index
 	ld	a, (_cell_index)
 	or	a, e
 	ld	e, a
 	ld	a, (de)
 00008$:
-	ld	b, a
+	ld	b, a                ; the half into the slot, for the next time, and in A
 	ld	a, (_cell_slot)
 	add	a, #4
 	ld	l, a
@@ -265,6 +266,7 @@ static void tile_at(void) __naked
 	__endasm;
 }
 #else
+/* the same in C: it leaves the half in half, and pixel */
 void tile_at(uint16_t x, uint16_t y, uint8_t plane)
 {
 	uint16_t top = (uint16_t)(COLL_SIZE_Y - 1 - y);    /* GetPosY_Invert */
@@ -309,6 +311,8 @@ static const uint8_t *map_at(uint8_t which)
 }
 
 static uint8_t scan_value;
+/* A probe's pixels, n of them from p on, stride apart: the first that is not 0 and has the sign sought (negative 1: 80h to FFh). It
+   leaves its value in scan_value and returns the pixels left, that one with them; 0: none */
 static uint8_t scan(const uint8_t *p, uint8_t n, int8_t stride, uint8_t negative)
 {
 	for (; n; n--, p += stride)
@@ -339,10 +343,10 @@ int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y) __naked
 {
 	(void)side; (void)at_x; (void)at_y;
 	__asm
-	ld	c, a
+	ld	c, a                ; C = the side, to the end
 	pop	hl
 	ex	(sp), hl            ; HL = Y, the return address alone on the stack
-	ld	a, (_push_x)
+	ld	a, (_push_x)        ; X less push_x (E), then Y less push_y (D): over a byte, he is by no box
 	ld	b, a
 	ld	a, e
 	sub	a, b
@@ -362,16 +366,16 @@ int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y) __naked
 	ld	a, h
 	sbc	a, b
 	jp	NZ, 00159$
-	ld	a, (_push_count)
+	ld	a, (_push_count)    ; B = the boxes left to look at
 	or	a, a
 	jp	Z, 00159$
 	ld	b, a
-	ld	hl, #(_push_boxes + 2)
+	ld	hl, #(_push_boxes + 2) ; HL = the sides of the box, after its owner
 00151$:
 	ld	a, (hl)             ; its sides
 	and	a, c
 	jr	Z, 00158$
-	push	hl
+	push	hl                  ; it has the side: the push from it in A, as each side says
 	bit	0, c
 	jr	NZ, 00152$
 	bit	1, c
@@ -429,22 +433,22 @@ int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y) __naked
 00155$:                             ; found: A = the push less 1
 	pop	hl
 	dec	hl
-	ld	d, (hl)
+	ld	d, (hl)             ; DE = its owner, the 2 bytes before its sides
 	dec	hl
 	ld	e, (hl)
 	ld	(_push_owner), de
-	inc	a
+	inc	a                   ; DE = the push, 1 to 16
 	ld	e, a
 	ld	d, #0
 	ld	a, c
 	and	a, #9
 	ret	NZ                  ; the top, the right: up, to the right
-	xor	a, a
+	xor	a, a                ; the bottom, the left: down, to the left: DE = less the push
 	sub	a, e
 	ld	e, a
 	ld	d, #0xFF
 	ret
-00157$:
+00157$:                             ; not in this box: the next one, 7 bytes on
 	pop	hl
 00158$:
 	ld	a, l
@@ -455,11 +459,12 @@ int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y) __naked
 00162$:
 	djnz	00151$
 00159$:
-	ld	de, #0
+	ld	de, #0              ; in none
 	ret
 	__endasm;
 }
 #else
+/* the same in C */
 int16_t box_push(uint8_t side, int16_t at_x, int16_t at_y)
 {
 	const PushBox *box = push_boxes;
@@ -507,8 +512,12 @@ static int8_t probe_dist;                           /* how far it has gone */
 
 /* The probes in assembly (the C below is the same, and says what they do): x in HL, y in DE, the plane and the reach on the
    stack, which they pop. BYTE: where the half has its map's offset (2 the floor's, 4 the wall's); ROOM: from the pixel in A, the pixels to
-   the tile's edge; STRIDE and TEST: the scan (jumps to 00005$ at the pixel, to 00004$ when it is none); BACK: STRIDE's opposite for the
-   axis: GO is what it does to A = the way gone; ANGLE: the half's byte with the angle; NOTHING: what follows the scan that found none.
+   the tile's edge; STRIDE and TEST: the scan (jumps to 00005$ at the pixel, to 00004$ when it is none); GO: A = the way gone, on by C
+   pixels; AXIS and AXIS_GO: the coordinate it goes along, on by BC; ANGLE: the half's byte with the angle; NOTHING: what follows the scan
+   that found none.
+   Its labels: 00002$ a tile (its half, the pixel's place in the map in HL, C = the pixels to look at in it), 00009$ a pixel (HL its
+   place, B the ones left), 00006$ on to the next tile, 00007$ nothing in all the reach, 00005$ found: the pixel's value and the way gone
+   are the push.
    ~2,000 cycles a call in play, tile_at with them */
 #define PROBE(BYTE, ROOM, STRIDE, TEST, GO, AXIS, AXIS_GO, ANGLE, NOTHING) \
 	__asm__("	ld	(_probe_x), hl\n	ld	(_probe_y), de\n	pop	hl\n	pop	bc\n	push	hl\n" \
@@ -572,6 +581,7 @@ void coll_near3(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
 	PROBE("4", BY_ROW FROM_THE_OTHER, "8", NEGATIVE, LESS, "_probe_y", LESS_16, "1", BOXES("2", "0x80", "_probe_y"));
 }
 
+/* coll_near4 without the solid objects: the level's floor only */
 static void near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
 {
 	(void)x; (void)y; (void)plane; (void)reach;
@@ -583,24 +593,24 @@ void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __naked
 {
 	(void)x; (void)y; (void)plane; (void)reach;
 	__asm
-	ld	a, (_push_count)
+	ld	a, (_push_count)    ; no solid object by him: only the level, which returns to the caller
 	or	a, a
 	jp	Z, _near4
-	push	hl
+	push	hl                  ; x and y kept, and y once more for box_push, which takes it off the stack
 	push	de
 	push	de
-	ex	de, hl
+	ex	de, hl              ; the tops: the side 1 in A, x in DE
 	ld	a, #1
 	call	_box_push
-	ld	(_coll_push), de
+	ld	(_coll_push), de    ; DE = the push, 0: on no top, the level then
 	ld	a, d
 	or	a, e
 	pop	de
 	pop	hl
 	jp	Z, _near4
-	xor	a, a
+	xor	a, a                ; on a top: flat ground
 	ld	(_coll_angle), a
-	pop	hl
+	pop	hl                  ; the return address, and the plane and the reach off the stack
 	pop	bc
 	jp	(hl)
 	__endasm;
@@ -687,21 +697,21 @@ void coll_near4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach)
 }
 #endif
 
-/* coll_near1, 2 or 3 by side, from any bank: in asm because the bank is full (a wrapper in C each is as long as this) */
 #ifdef __SDCC
+/* coll_near1, 2 or 3 by side, from any bank: in asm because the bank is full (a wrapper in C each is as long as this) */
 void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t side) __banked __naked
 {
 	(void)x; (void)y; (void)plane; (void)reach; (void)side;
 	__asm
-	ld	hl, #11                 ; (after __banked's own 5 bytes)
+	ld	hl, #11                 ; (after the 5 bytes of __banked)
 	add	hl, sp
-	ld	a, (hl)
+	ld	a, (hl)             ; A = side, the last argument; the ones before it downwards
 	dec	hl
 	ld	d, (hl)
 	dec	hl
 	ld	e, (hl)                 ; plane, reach
 	push	de
-	ld	bc, #1$
+	ld	bc, #1$             ; the probe takes plane and reach off the stack, and comes back to the ret below
 	push	bc
 	dec	hl
 	ld	d, (hl)
@@ -712,7 +722,7 @@ void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t sid
 	dec	hl
 	ld	l, (hl)
 	ld	h, b                    ; HL = x
-	dec	a
+	dec	a                   ; side 1, 2 or 3
 	jp	Z, _coll_near1
 	dec	a
 	jp	Z, _coll_near2
@@ -722,12 +732,14 @@ void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t sid
 	__endasm;
 }
 #else
+/* the same in C */
 void coll_side(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach, uint8_t side)
 {
 	(side == 1 ? coll_near1 : side == 2 ? coll_near2 : coll_near3)(x, y, plane, reach);
 }
 #endif
 
+/* coll_near4 for the other banks' code */
 void coll_chk4(uint16_t x, uint16_t y, uint8_t plane, uint8_t reach) __banked
 {
 	coll_near4(x, y, plane, reach);
@@ -747,7 +759,7 @@ static uint16_t mul_high(uint8_t value, uint16_t factor) __naked
 	ld	h, a
 	ld	l, a
 	ld	b, #8
-00131$:
+00131$:                             ; for each bit of C, the top one first: AHL twice, and DE more if it is 1
 	add	hl, hl
 	rla
 	rlc	c
@@ -756,7 +768,7 @@ static uint16_t mul_high(uint8_t value, uint16_t factor) __naked
 	adc	a, #0
 00132$:
 	djnz	00131$
-	ld	d, a
+	ld	d, a                ; DE = bits 8-23, L = bits 0-7
 	ld	e, h
 	ld	a, l
 	ld	(_mul_low), a
@@ -764,6 +776,7 @@ static uint16_t mul_high(uint8_t value, uint16_t factor) __naked
 	__endasm;
 }
 
+/* mul_high without the signs, then the result's: a negative product with bits under the 8th is rounded down, 1 further from 0 */
 static int16_t scaled(int16_t value, int16_t factor)
 {
 	uint8_t negative = 0;
@@ -789,6 +802,7 @@ static int16_t scaled(int16_t value, int16_t factor)
 	return (int16_t)-high;
 }
 #else
+/* the same in C */
 static int16_t scaled(int16_t value, int16_t factor)
 {
 	return (int16_t)(((int32_t)value * factor) >> 8);
@@ -813,15 +827,15 @@ static uint8_t ratio(uint16_t small, uint16_t large) __naked
 	(void)small;
 	(void)large;
 	__asm
-	ld	bc, #0x0800
+	ld	bc, #0x0800         ; B = the 8 bits to find, C = the ones found
 1$:
-	add	hl, hl
+	add	hl, hl              ; what is left (HL) twice; the bit is 1 if the divisor (DE) fits in it
 	or	a, a
 	sbc	hl, de
 	jr	NC, 2$
-	add	hl, de
+	add	hl, de              ; it does not: put back
 2$:
-	ccf
+	ccf                         ; the bit, from the carry into C
 	rl	c
 	djnz	1$
 	ld	a, c

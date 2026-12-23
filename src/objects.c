@@ -12,11 +12,12 @@
 #include "goal.h"
 #include "level_data.h"
 #include "object_sprites.h"
+#include "save.h"
 #include <string.h>
 
+extern uint8_t player_timer, player_skids;      /* (main.c counts the steps; 1: he braked in this one, player.c's) */
 /* the act's list, in its bank (acts.h): the first object of each 192x192 cell, by rows; an object's 10 bytes, spa's: the
    type, the parameter, X, Y (bottom-up), its 4 arguments */
-extern uint8_t player_timer, player_skids;
 #define object_cells ((const uint8_t *)OBJECT_CELLS_AT)
 #define act_objects ((const uint8_t *)ACT_OBJECTS_AT)
 
@@ -34,6 +35,7 @@ static uint8_t lamp_passed;                     /* the last lamppost's number an
 static Object power;                            /* state: 1 the shield, 2 the stars */
 uint8_t act_cleared;
 
+/* A random byte; the player's X goes into it, so that it is not the same each time */
 uint8_t object_random(void) __banked
 {
 	random_state = random_state * 5 + 0x35 + (uint8_t)player.x;
@@ -46,6 +48,8 @@ uint8_t object_random(void) __banked
    screen (after a lamppost, those around it wait until he has gone away) */
 static const uint8_t comes_unseen[] = { 0xE0, 0x03, 0x60, 0x00, 0x1E, 0x0A, 0x00, 0xC0, 0x00, 0x7C, 0x0C, 0x20, 0x00 };
 
+/* The list's object slot comes in play, unless its time has not come (recheck: bring looks again) or no place is free. What it starts with
+   is set here for the common ones; a zone's comes FRESH, for its zone to start it. Parameter 1: not in the easy game */
 static void load(uint8_t slot)
 {
 	const uint8_t *def = act_objects + slot * 10;
@@ -166,8 +170,6 @@ static void bring(void)
 		}
 }
 
-/* ---- moving, hitting, showing ---- */
-
 /* ---- the player hurt ---- */
 
 static const Box ring_box = { -7, -7, 16, 16 };
@@ -217,6 +219,7 @@ static void hurt_player(void)
 	player_hurt();
 }
 
+/* What hits him from outside of this file (a boss, a badnik): as if it had touched his body. 1 when it did hurt him */
 uint8_t objects_hurt(void) __banked
 {
 	has_body = 1;
@@ -224,6 +227,8 @@ uint8_t objects_hurt(void) __banked
 	return !has_body;
 }
 
+/* LostRing_Main: a ring he lost, 150 steps (timer) or until it leaves the screen; he can take it again after 45 (a). It falls and bounces
+   with 3/4 of its speed. b: its number of the 8 */
 static void lost_ring(Object *o)
 {
 	if (!--o->timer || (uint16_t)(o->x - cam.pos_x + 0x28) >= 0xF0 || (uint16_t)(o->y - cam.pos_y + 0x28) >= 0xE8)
@@ -347,6 +352,7 @@ static const Spring spring_kinds[] = {
 	{ { 1, -2, 10, 12 }, { -5, -2, 9, 13 }, 0x05, 1, FRAME_SpringLUY_f0 - FRAME_SpringUY_f0 }       /* 08 */
 };
 
+/* The 7 kinds of spring. Argument 1: red, the strong one; argument 2: it is solid. ani: the steps left of its move after it has thrown him */
 static void spring(Object *o)
 {
 	const Spring *kind = spring_kinds;
@@ -484,6 +490,7 @@ static void icon(Object *o)
 	show(o, FRAME_Icon_0 + o->a - 1);
 }
 
+/* Obj0C_Shell: what is left of a broken monitor, until he is 96 pixels away */
 static void shell(Object *o)
 {
 	if ((uint16_t)(o->x - player.x + 0x60) >= 0xC0)
@@ -494,13 +501,23 @@ static void shell(Object *o)
 
 static const Box puzzle_box = { -6, 0, 12, 24 }, lamp_box = { -4, 0, 8, 40 };
 
+/* Obj0D: a part of the puzzle, its argument says which; only while it has not been found (save.c's puzzle_parts, which main.c keeps
+   when the act is cleared) */
 static void puzzle(Object *o)
 {
 	static const uint8_t frames[6] = { FRAME_Puzzle_0, FRAME_Puzzle_1, FRAME_Puzzle_2, FRAME_Puzzle_3, FRAME_Puzzle_2,
 	                                   FRAME_Puzzle_1 };
+	uint8_t *const part = puzzle_parts + ARG(o, 1);
+	if (*part != PART_NONE)
+	{
+		destroy(o);
+		o->type = 0;
+		return;
+	}
 	if (TOUCHED(o, &puzzle_box))
 	{
 		OBJECT_SOUND(0xA4);
+		*part = PART_PICKED;
 		destroy(o);
 		o->type = SPARKLE;
 		o->ani = 0;
@@ -591,9 +608,10 @@ static void signpost(Object *o)
 	show(o, frames[o->ani & 7]);
 }
 
-/* Obj14_Main: the ways in of a ramp or a pipe; its arguments: the point of the act's paths it starts from, 0, the way he has to go */
 static const Box path_box = { -7, -7, 16, 16 };
 
+/* Obj14_Main: the ways in of a ramp or a pipe; its arguments: the point of the act's paths it starts from, 0, the way he has to go.
+   a: player_path's flags (load). After he goes in it rests 60 steps */
 static void path_entry(Object *o)
 {
 	if (o->timer)
@@ -624,6 +642,7 @@ void objects_start(void) __banked
 	lamp_passed = game_lamp_passed ? lamp_passed : 0;
 }
 
+/* The sparkle a ring leaves when he takes it (game.c) */
 void objects_sparkle(int16_t x, int16_t y) __banked
 {
 	make(SPARKLE, x, y);
@@ -655,6 +674,7 @@ static void player_boxes(void)
 	far_y = cam.pos_y - 64;
 }
 
+/* Its 6 frames, two steps each, and it is gone */
 static void sparkle(Object *o)
 {
 	if (o->ani == 12)
@@ -715,6 +735,7 @@ static void boom(Object *o)                     /* Badnik_BoomAni: two steps, th
 	}
 }
 
+/* The bird a badnik frees: thrown up by object_explode, it goes in an arc for 40 steps (timer). a: which of the 4 */
 static void flicky(Object *o)
 {
 	o->speed_y -= 0x40;
@@ -733,8 +754,9 @@ static void capsule(Object *o)
 	solid(o, &button, 1);
 }
 
-/* Obj11: with 50 rings, once the act is cleared, 30 steps and 30 more flickering; touched, the special stage comes after the tally */
 uint8_t special_due;
+/* Obj11: with 50 rings, once the act is cleared, 30 steps and 30 more flickering; touched, the special stage comes after the tally.
+   state: 0 not there, 1 there, 2 flickering; b: the step of its turn, of 18 */
 static void big_ring(Object *o)
 {
 	static const uint8_t frames[6] = { 0, 1, 2, 2, 1, 0 };
@@ -783,13 +805,15 @@ static void big_ring(Object *o)
 	show(o, FRAME_BigRing_0 + frames[n / 3]);
 }
 
-/* by the type; 0: not ported (load leaves it out) */
+/* by the type; 0: none is (0), the zones' (12h, BOSS) and the one load leaves out (13h) */
 static void (*const handlers[])(Object *) = {
 	0, spikes, spikes, path_swap, spring, spring, spring, spring, spring, spring, spring, spring, item, puzzle, lamp_post, signpost,
 	capsule, big_ring, 0, 0, path_entry, path_entry, path_entry, path_entry
 };
 static void (*const made_handlers[])(Object *) = { sparkle, lost_ring, boom, flicky, icon, shell, dust };
 
+/* A step of one common object. Those that only wait for the player rest while they are far off the screen: all but
+   the path swaps and the types after LAMP_POST */
 static void step_one(Object *o)
 {
 	const uint8_t type = o->type;
@@ -803,42 +827,40 @@ static void step_one(Object *o)
 static void step_all(void) __naked
 {
 	__asm
-	ld	hl, #_objects
+	ld	hl, #_objects           ; HL: the object, B: how many are left
 	ld	de, #32                 ; an object's size
 	ld	b, #OBJECTS
 1$:
-	ld	a, (hl)
+	ld	a, (hl)                 ; its type; 0, a free place
 	or	a, a
 	jr	Z, 3$
-	cp	a, #ZONE_FIRST
+	cp	a, #ZONE_FIRST          ; the common ones: under ZONE_FIRST but the boss,
 	jr	C, 2$
 	cp	a, #0x80                ; SPARKLE
 	jr	C, 3$
 	cp	a, #0x90                ; ZONE_MADE
-	jr	NC, 3$
+	jr	NC, 3$                  ; and from SPARKLE to ZONE_MADE
 	jr	4$
 2$:
 	cp	a, #0x12                ; BOSS
 	jr	Z, 3$
 4$:
-	push	hl
+	push	hl                      ; step_one keeps no register; HL is its argument
 	push	bc
 	call	_step_one
 	pop	bc
 	pop	hl
 	ld	de, #32
 3$:
-	add	hl, de
+	add	hl, de                  ; the next one
 	djnz	1$
 	ret
 	__endasm;
 }
 
-/* PowerUp_InvLoop: the shield round him; PowerUp_Invinc: the stars, three sets of three on a circle of 12 pixels round where he is, was two
-   steps before and four. Each in one step of two, in front of him: their tiles are asked for after everyone's, and then their sprites go
-   before his in the SAT */
 #define FRONT_MOST 40                           /* the sprites the stars are at most */
 static int16_t trail[10];                       /* his X and Y now and in the last four steps */
+/* The SAT's last count sprites go before all the others but the HUD's: the first ones are seen over the rest. Its Ys, then its pairs */
 static void to_front(uint8_t count)
 {
 	static uint8_t kept[FRONT_MOST * 2];
@@ -855,6 +877,9 @@ static void to_front(uint8_t count)
 	memcpy(at, kept, count * 2);
 }
 
+/* PowerUp_InvLoop: the shield round him; PowerUp_Invinc: the stars, three sets of three on a circle of 12 pixels round where he is, was two
+   steps before and four. Each in one step of two, in front of him: their tiles are asked for after everyone's, and then their sprites go
+   before his in the SAT */
 static void power_up(void)
 {
 	static const int8_t sine[80] = {            /* 12 sin, 64 a turn, and a quarter more for the cosine */
@@ -920,6 +945,8 @@ static void power_up(void)
 	to_front(sat_count - was);
 }
 
+/* A step of all the objects: the list's come and go with the screen, then the common ones, then the zone's, and the player's shield or
+   stars, last for to_front. push_boxes is made again from nothing: the solid ones put theirs in it */
 void objects_step(void) __banked
 {
 	if (player_skids)                           /* (before the solid ones' boxes go) */

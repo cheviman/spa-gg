@@ -1,4 +1,10 @@
-# Plan: Sonic Pocket Adventure on the Game Gear
+# History: how the port was made, stage by stage
+
+The diary of the work, from 10-12-2026, as it was written: what was planned, tried, measured and left. Numbers and file names are those of
+their day (spa's layer, now in `src/spa/`, was in `src/`). The port as it is today is in [guide.md](guide.md). "Plan stage N" in the
+code's comments is a section of this page.
+
+## The plan, and what the port had on 22-12-2026
 
 What the port is, from docs/cuts.md: spa's game, rewritten for the Z80 from spa-decomp's C (which the port reads and
 never changes), at 30 fps as on the Pocket, in a 4 MB ROM on the standard Sega mapper (EverDrive GG X7, Genesis Plus
@@ -120,7 +126,7 @@ and before Chaotic Space, the bad and the good ending with the credits, the save
 - Space: the ROM's last bank is 252, of 0 to 254; the fixed code has about 1,900 bytes left. Knuckles as a player does not fit (Sonic's frames take 12 banks), and spa has about 35 drawings of him, none walking nor running (Sonic: 133).
 - tools/host_test.py does not build against today's decompiled C (RefreshCameras and others changed); the checks against spa are the reference emulator's.
 - The whole game in one go (22-12-2026; local/story.mjs, each act's end and the special stages' rings poked): START, 14 acts, six special stages, the scenes, the good ending, the title.
-- Missing: nothing of the story's game that is known. Left out on purpose (docs/cuts.md): the duel, the puzzle and its pieces, the time trial with its best times, GO TO ROOM. Not
+- Missing: nothing of the story's game that is known. Left out on purpose (docs/cuts.md): the duel, the puzzle and its pieces (in, later that day), the time trial with its best times, GO TO ROOM. Not
   tried: a real console.
 
 ## 0. Tools and the empty ROM
@@ -385,8 +391,8 @@ enemies, lampposts, the signpost.
   pointer to the ROM lives while spa's RAM is written.
   **TO IMPROVE (performance):** two mapper writes (~30 cycles) on every read of ROM, and the copies; measure on the
   ROM and cut them (keep a bank mapped across a run of reads, data in the RAM's other 16 KB) once all is in.
-- It links (12-12-2026): tools/build.py builds spa's whole C into the ROM, 0 symbols left; src/layer.c is the
-  layer (spa's memories, the bus, call_code by ngp_game_call, an object's end by longjmp) and src/tlcs900.c the
+- It links (12-12-2026): tools/build.py builds spa's whole C into the ROM, 0 symbols left; src/spa/layer.c is the
+  layer (spa's memories, the bus, call_code by ngp_game_call, an object's end by longjmp) and src/spa/tlcs900.c the
   helpers (written by the worker, 0 differences from spa's runtime's on 2 million cases each). The banks of the 4 MB
   ROM: the act's data (24 banks for 1-1, 31 for 4-2, the most), spa's whole ROM after it (128 banks,
   tools/pack_spa_rom.py --all), spa's code after that (65 banks, packed by each function's bytes: build.py measures
@@ -430,15 +436,15 @@ enemies, lampposts, the signpost.
   the frames' sums and the script's events in banks 2-4 (tools/make_spa_test.py, sums in threads), spa's ROM and
   code as in the ROM, spa's runtime in 7 code banks after them (tools/extract_spa_runtime.py: the files as they
   come, every function __banked, the Z80's RAM pointed at the cartridge's RAM, the K2GE's line start paged, no
-  picture drawn; the hosted stubs in src/hosted). src/board.h splits the layer's memories from the board: src/board.c
-  is the ROM's (the K2GE kept, the waits the VBlank), src/spa_test/board.c the test's (machine.c's bus and I/O,
+  picture drawn; the hosted stubs in src/spa/hosted). src/spa/board.h splits the layer's memories from the board: src/spa/board.c
+  is the ROM's (the K2GE kept, the waits the VBlank), src/spa/test/board.c the test's (machine.c's bus and I/O,
   game.c's interrupts, ngpsound's start of the decompiled driver, the check at each frame's end). Bank 0 holds
   14 KB. tools/check_spa_test.py runs it on HTMLGEAR (tools/ggrun.mjs --stop-when, --cart-ram, --ram) and lists the
   bytes not the same as spa's. A spa frame takes about 7,000 Game Gear frames (12,800 steps of the console).
   Found on the way: spa's ROM in the Game Gear has the Z80 driver's code as zeros, as spa's assets have it (the
   reference's C copies those zeros to the Z80's RAM; tools/pack_spa_rom.py, 1,895 bytes from records.txt and
   z80_code.txt); and an object's end (longjmp) skips the banked calls' returns, so call_code puts slot 1's bank
-  back by hand (src/layer.c), or the object loop would go on in the bank of the routine that ended.
+  back by hand (src/spa/layer.c), or the object loop would go on in the bank of the routine that ended.
   And SDCC 4.5 reads a `__banked` function's hidden result pointer (a result wider than 4 bytes: uint64_t) 3 bytes
   off, as it does not count the banked call's bank byte and second return for it (it does for the parameters): the
   console's time went over 53B0-53B3 of spa's RAM. The runtime's 4 such functions (ngp_console_now, _frame,
@@ -455,7 +461,7 @@ enemies, lampposts, the signpost.
   byte the one-thread one (6 s against 23). TO IMPROVE: an operation whose result is cut to 16 bits at once (an
   assignment to a uint16_t) needs no cast. With it frames 455-457 are spa's to the byte.
   The flash's save (frame 458 on: the game writes SaveBlock1 3F8000 and SaveBlock2 3FA000, 3 KB each): the test
-  board has MAME's flash commands as spa's runtime has them (src/spa_test/flash.c, drafted by the local worker) and
+  board has MAME's flash commands as spa's runtime has them (src/spa/test/flash.c, drafted by the local worker) and
   keeps the parts of the save area spa's dumps show written (make_spa_test.py: SPA_TEST_SAVE_KEPT, 6 KB in the Game
   Gear's RAM, the stack above them; check_spa_test.py warns when the stack nears them); a write elsewhere stops the
   run. The layer reads the cartridge through the board's flash, and a ROM struct larger than data_copy's copies
@@ -473,8 +479,8 @@ enemies, lampposts, the signpost.
   player, camera and animation of stages 3-4 stay as the fast replacements of spa's functions where the Z80 needs
   them; the level's and the sprites' drawing are the port's as they are). tools/build.py --spa: spa's game goes on
   from the act's full dump (make_play.py --spa: work RAM, Z80 RAM, K2GE, I/O; only 1-1's, build/ref/dumps/865_*, has
-  the K2GE), where it waits in the root object's Gbl_FrameLoop: src/spa_play.c makes that call again and goes on
-  with the object loop (EntryPoint's). The ROM's board (src/board.c) keeps the I/O, gives the pad (B0, the Game
+  the K2GE), where it waits in the root object's Gbl_FrameLoop: src/spa/spa_play.c makes that call again and goes on
+  with the object loop (EntryPoint's). The ROM's board (src/spa/board.c) keeps the I/O, gives the pad (B0, the Game
   Gear's keys) and takes spa's VBlank interrupt (INT4, vector 2C, priority 4); spa's waits are main.c's play_frame
   (the VBlank, the flush every second one, spa's interrupt, level_move to spa's camera). The frame interrupt keeps
   the mapper as it was (spa's C may be in the middle of a read of the ROM).
@@ -498,7 +504,7 @@ enemies, lampposts, the signpost.
   the global before it.)
   The K2GE's copies left out (12-12-2026): in the playable ROM (--spa) the 9 functions of spa that only copy to the
   K2GE (ApplyWindow, CopySprToVDP, RefreshScrReg, ApplyPalettes, CopyReqTiles, CopyScr1Buf, CopyScr2Buf,
-  DrawMapColumn, DrawMapRow; build.py's SPA_VIDEO, extract_spa_objects.py --left-out) are src/spa_video.c's: the
+  DrawMapColumn, DrawMapRow; build.py's SPA_VIDEO, extract_spa_objects.py --left-out) are src/spa/spa_video.c's: the
   same RAM and registers after them (results, p_ arguments, xiz, NeedPalRefresh), no copy. The Game Gear draws from
   its own layer and nothing of spa reads the K2GE back; the test ROM keeps spa's. The ROM's reads go by bytes
   (layer.c's rom_paged: the bank from the address's high and middle bytes, a word or a long in one read, the bus's
@@ -509,7 +515,7 @@ enemies, lampposts, the signpost.
   7% (the fades in spa's RAM).
   The act's speed (13-12-2026): the act's sprites drawn from spa's SpriteRAM, its tiles from spa's ROM (screen.c),
   their colours given one CRAM entry each (9-15, the level's 1-8 shared, the nearest when none is left: Sonic was
-  yellow); the ROM's data8/16/32 in assembly; spa's hottest functions written by hand in src/spa_hand.c
+  yellow); the ROM's data8/16/32 in assembly; spa's hottest functions written by hand in src/spa/spa_hand.c
   (build.py's SPA_HAND, a code bank of its own): RefreshPalettes, CopySprites, AddSpriteObject, the collision's
   tiles (GetLevelTileXY, GetCollValue, GetCollDataPtr) and the player's sensors (BGCollChk1-4). Each is checked
   against spa's own on the PC by tools/check_hand.py (tools/host/hand.c: the zone's 298 dumps, each with random
@@ -571,8 +577,8 @@ ggrun.mjs's `GGRUN_SCRIPT_STEPS`) over steps 3-118:
 | the HUD, the adding of sprites, RefreshPalettes, CheckCollision, DoSineLookup | 1,015,564 | 857,694 |
 | the act's sprites on the VDP (screen.c: the pass and the tiles' rows in assembly) | 938,537 | 786,651 |
 | spa's C: references read by data8/16/32, 16 bits where the values fit (tools/widen_int.py) | 916,544 | 758,622 |
-| CopySprites and the sprites' list in assembly, the animations' scripts in one function (src/spa_sprites.c) | 802,114 | 692,069 |
-| the collision map's cells kept, RefreshPalettes' lines in assembly (src/spa_hand.c) | 711,914 | 602,124 |
+| CopySprites and the sprites' list in assembly, the animations' scripts in one function (src/spa/spa_sprites.c) | 802,114 | 692,069 |
+| the collision map's cells kept, RefreshPalettes' lines in assembly (src/spa/spa_hand.c) | 711,914 | 602,124 |
 
 The last against the first: spa's RAM, the sprites shown (place and tile) and the CRAM the same after every step of
 both (92 and 119). The sprites' drawing went from 195,543 to 123,929 cycles a step (from frame 400). The budget is
@@ -592,8 +598,8 @@ with their collision entry and its two maps (chk_tile). RefreshPalettes goes fro
 7,748 cases each, 0 differ).
 
 The port's tables were over the flash's save (the Pocket's 7400-7FFF): since d59f664 over the best times, and with
-src/spa_sprites.c over its end mark too, so the game took the save as none at every start and wrote it again. Who has
-each part of that RAM now is in src/flash.c's table, the save in four pieces of the two banks. Checked in the whole ROM:
+src/spa/spa_sprites.c over its end mark too, so the game took the save as none at every start and wrote it again. Who has
+each part of that RAM now is in src/spa/flash.c's table, the save in four pieces of the two banks. Checked in the whole ROM:
 turned on, played to act 1, off, and on again with that RAM (ggrun.mjs's `--cart-ram-from`): the marks and the sum
 right, no write to the save at the second start.
 

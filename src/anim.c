@@ -65,11 +65,13 @@ static uint8_t spa_byte(uint32_t address)
 	return offset < PLAYER_ANIM_SIZE ? player_anim[(uint16_t)offset] : AS_END;
 }
 
+/* The 16 bits at a spa address, the low byte first */
 static uint16_t spa_word(uint32_t address)
 {
 	return spa_byte(address) | (uint16_t)spa_byte(address + 1) << 8;
 }
 
+/* The 32 bits at a spa address: how its scripts and tables hold an address */
 static uint32_t spa_long(uint32_t address)
 {
 	return spa_word(address) | (uint32_t)spa_word(address + 2) << 16;
@@ -310,7 +312,7 @@ static uint16_t angled_frame(void)
 	return spa_word(spa_long(table) + ((uint8_t)(player.angle + 8) >> 4) * 0x10 + player.ani_frame * 2);
 }
 
-/* DoAnimScript (one step of the player's script; 1 when it has ended) and Plr_AngledSpr, player_anim mapped */
+/* DoAnimScript (one step of the player's script; 1 when it has ended) with player_anim mapped */
 uint8_t do_anim_script(void) __banked
 {
 	uint8_t ended;
@@ -321,6 +323,7 @@ uint8_t do_anim_script(void) __banked
 	return ended;
 }
 
+/* Plr_AngledSpr with player_anim mapped: the word of the frame to show now, which show_player_sprite takes */
 uint16_t angled_sprite(void) __banked
 {
 	uint16_t sprite;

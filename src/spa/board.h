@@ -1,11 +1,11 @@
-/* spa-gg: the board under spa's decompiled C, what the layer (src/layer.c) leaves to it (plan stage 5).
+/* spa-gg: the board under spa's decompiled C, what the layer (src/spa/layer.c) leaves to it (plan stage 5).
 
    The layer serves spa's memories, its RAM (004000-007FFF) and its ROM (200000-3FFFFF, and the BIOS's tables of
    spa's table.c); the board serves the rest of spa's bus (the TMP95C061's registers 00-7F, the I/O 80-BF, the
    K2GE's 008000-00BFFF), the time (the waits), the interrupts and the system calls:
-   - src/board.c, the ROM's: the K2GE kept as it is in the cartridge's RAM, bank 1, the I/O as spa wrote it but
+   - src/spa/board.c, the ROM's: the K2GE kept as it is in the cartridge's RAM, bank 1, the I/O as spa wrote it but
      for the pad (the Game Gear's), the waits the port's frame (main.c's play_frame), spa's VBlank interrupt;
-   - src/spa_test/board.c, the test ROM's: spa's runtime as it comes (its console, TMP95C061, K2GE and sound CPU,
+   - src/spa/test/board.c, the test ROM's: spa's runtime as it comes (its console, TMP95C061, K2GE and sound CPU,
      tools/extract_spa_runtime.py), the board that spa's C is checked on against spa's dumps. */
 #ifndef SPA_GG_BOARD_H
 #define SPA_GG_BOARD_H
@@ -20,7 +20,7 @@
 uint8_t board_read8(uint32_t address);
 void board_write8(uint32_t address, uint8_t data);
 
-/* the ROM's board (src/board.c): its I/O from the dump spa's game starts from (src/spa_play.c), and the K2GE's VBlank
+/* the ROM's board (src/spa/board.c): its I/O from the dump spa's game starts from (src/spa/spa_play.c), and the K2GE's VBlank
    interrupt, which the port's frame raises after its flush to VRAM */
 void board_start(const uint8_t *io_bytes);
 void board_vblank(void);
@@ -41,7 +41,7 @@ void play_frame(void);
 /* the cartridge's space, 200000-3FFFFF, by its offset (address - 200000): its flash's ID bytes after an ID
    command, and the save area as the program wrote it, are the board's; board_flash_read gives 1 and the byte when
    the board has it, 0 for the ROM's byte. A write is the flash's command (MAME's flash_w). Banked: the test board's
-   flash (src/spa_test/flash.c) has a code bank of its own, the fixed code has no room for it */
+   flash (src/spa/test/flash.c) has a code bank of its own, the fixed code has no room for it */
 uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked;
 extern uint8_t board_flash_reading;     /* 1 while the flash reads as the ROM but in the save area (layer.c reads
                                            the ROM straight then) */

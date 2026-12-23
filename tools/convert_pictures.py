@@ -41,10 +41,17 @@ PRESS_ROWS = range(126 - TITLE_TOP, 140 - TITLE_TOP)     # the lines PRESS "A" B
 PRESS_WIDTH = 56                                # PRESS is in the first 56 pixels
 ONE = ("..3331..", ".33331..", "333331..", "113331..", "..3331..", "..3331..", "..3331..", "..1111..")   # gg_edits.txt's 1
 OPTIONS_TILES = ("1E37", "1E38", "1E39", "1E3A", "1E3B", "1E23", "1E25")     # gg_edits.txt's OPTIONS
-MENU_ROWS = range(120 - TITLE_TOP, 142 - TITLE_TOP)      # the menu's lines; under them, the title's copyright
-SAVED_ROWS, SAVED_DOWN = range(115 - TITLE_TOP, 145 - TITLE_TOP), 4     # with CONTINUE; so many lines lower, all in TEXT_ROWS
+MENU_ROWS = range(120 - TITLE_TOP, 142 - TITLE_TOP)      # spa's menu's lines; under them, the title's copyright
+PUZZLE = ("3333331.33313331333333313333333133310000333333310", "3331333133313331111133311111333133310000333111110",
+          "3331333133313331000333110003331133310000333333100", "3333331133313331003331100033311033310000333111100",
+          "3331111033313331033311000333110033310000333100000", "3331000033313331333110003331100033310000333100000",
+          "3331000013333311333333313333333133333310333333310", "1111000001111110111111111111111111111110111111110")   # in the menu's letters
+MENU_X, LINE_ROWS = 48, 8                       # where the menu's lines begin, and the rows of one with its shadow
+SAVED_LINES = {"START": 116 - TITLE_TOP, "CONTINUE": 126 - TITLE_TOP}      # menu_saved_0's
+MENUS = ((("START", 113), ("PUZZLE", 123), ("OPTIONS", 133)),
+         (("START", 109), ("CONTINUE", 118), ("PUZZLE", 127), ("OPTIONS", 136)))      # the port's two: with no save and with one
 UNSIGNED = 9                                    # the last of FADE_FRAMES with no copyright
-HAND_ROWS, TEXT_ROWS = (1, 7), (14, 4)          # the strips' first row and rows (src/pictures.c)
+HAND_ROWS, TEXT_ROWS = (1, 7), (13, 5)          # the strips' first row and rows (src/pictures.c)
 OPTION_ROWS = (3, 5, 7, 9, 11, 13, 15)
 VRAM_TILES = 448
 CELLS_AT = 0x3800                               # the name table; the picture is at column 6, row 3
@@ -88,25 +95,42 @@ def press_one(clean, pressed):
     return out
 
 
-def menu_options(clean, menu, menu_rows=MENU_ROWS, down=0):
-    """clean with the title's menu: menu's START (and CONTINUE) and arrow, and OPTIONS where its GO TO ROOM is, down lines lower"""
+def menu_words(clean, saved):
+    """each line of the title's menu, as LINE_ROWS texts of 3 (white), 1 (its shadow) and others (none): START and CONTINUE are saved's
+    (menu_saved_0), OPTIONS assets/gg_edits.txt's; and their two colours"""
     text = (HERE / "assets" / "gg_edits.txt").read_text(encoding="utf-8")
     tiles = {name: rows.split() for name, rows in re.findall(r"^\[tile (\w+)\]\n((?:[.123]{8}\n){8})", text, re.M)}
+    spots = [(x, y) for top in SAVED_LINES.values() for y in range(top, top + LINE_ROWS) for x in range(MENU_X, WIDTH - 32)
+             if saved[y][x] != clean[y][x]]
+    white, dark = text_colours(clean, saved, spots)
+    words = {name: [""] * LINE_ROWS for name in SAVED_LINES}
+    for name, top in SAVED_LINES.items():
+        words[name] = ["".join("." if (x, y) not in spots else "3" if saved[y][x] == white else "1" for x in range(MENU_X, WIDTH - 32))
+                       for y in range(top, top + LINE_ROWS)]
+    words["OPTIONS"] = ["".join(tiles[tile][j] for tile in OPTIONS_TILES) for j in range(LINE_ROWS)]
+    words["PUZZLE"] = PUZZLE
+    return words, white, dark
+
+
+def menu_of(clean, lines, words, white, dark):
+    """clean with one of MENUS"""
     out = [list(row) for row in clean]
-    spots = [(x, y) for y in menu_rows for x in range(WIDTH - 32) if menu[y][x] != clean[y][x]]     # (TM is at the right)
-    white, dark = text_colours(clean, menu, spots)
-    left = min(x for x, y in spots if menu[y][x] == white)              # START's S
-    rows = sorted({y for x, y in spots if x >= left - 1})               # (not the arrow's, which begins a line higher)
-    second = [b for a, b in zip(rows, rows[1:]) if b > a + 1][-1]       # GO TO ROOM's first line
-    for x, y in spots:
-        if y < second or x < left - 1:
-            out[y + down][x] = menu[y][x]
-    for n, name in enumerate(OPTIONS_TILES):
-        for j, row in enumerate(tiles[name]):
+    for name, top in lines:
+        for j, row in enumerate(words[name]):
             for i, c in enumerate(row):
-                if c != ".":
-                    out[second + down + j][left + n * 8 + i] = white if c == "3" else dark
+                if c in "13":
+                    out[top + j][MENU_X + i] = white if c == "3" else dark
     return out
+
+
+def menu_arrow(made, clean, saved):
+    """the menu's arrow, as sprites' tiles (8 wide, ARROW_TILES high) of made's second line"""
+    left, top = MENU_X - 8, 115 - TITLE_TOP
+    colours = {saved[y][x] for y in range(top, top + 9) for x in range(left, MENU_X) if saved[y][x] != clean[y][x]}
+    line = {c: i for i, c in enumerate(made.keys[1]) if i and c is not None}
+    near = {c: line[min(line, key=lambda h: (apart(c, h), h))] for c in colours}
+    return [tuple(near[saved[y][x]] if y < top + 9 and saved[y][x] != clean[y][x] else 0 for y in range(at, at + 8) for x in range(left, MENU_X))
+            for at in (top, top + 8)]
 
 
 def cells_of(screen, row=0, rows=18):
@@ -456,12 +480,11 @@ def cards(acts):
 
 
 def title():
-    """The title: the picture with no text, the hand's 3 places, the text's 8 (none, the copyright, PRESS 1, the menu on START and
-    on OPTIONS, the one with CONTINUE on each), the sky's palettes from black"""
+    """The title: the picture with no text, the hand's 3 places, the text's 5 (none, the copyright, PRESS 1, the menu, the one with
+    CONTINUE), the menu's arrow, the sky's palettes from black"""
     hands = [colours_of(PICTURES / f"title_{n}.bmp", TITLE_TOP) for n in (0, 1, 2)]
     pressed = colours_of(PICTURES / "title_press.bmp", TITLE_TOP)
-    menus = [colours_of(PICTURES / f"menu_{n}.bmp", TITLE_TOP) for n in (0, 1)]
-    saved = [colours_of(PICTURES / f"menu_saved_{n}.bmp", TITLE_TOP) for n in (0, 1, 2)]
+    saved = colours_of(PICTURES / "menu_saved_0.bmp", TITLE_TOP)
     signed = hands[0]
     steps = [colours_of(PICTURES / f"opening_{n}.bmp", TITLE_TOP) for n in FADE_FRAMES]
     # the lines under the menu, from the last step with no copyright yet, in the colours that come of its
@@ -472,10 +495,12 @@ def title():
             if signed[y][x] == steps[-1][y][x]:
                 comes.setdefault(early[y][x], Counter())[signed[y][x]] += 1
     clean = signed[:MENU_ROWS.stop] + [[comes[c].most_common(1)[0][0] for c in row] for row in early[MENU_ROWS.stop:]]
-    screens = [clean, signed, press_one(signed, pressed), *(menu_options(clean, menu) for menu in menus),
-               *(menu_options(clean, menu, SAVED_ROWS, SAVED_DOWN) for menu in saved)]
+    words = menu_words(signed, saved)
+    screens = [clean, signed, press_one(signed, pressed), *(menu_of(clean, lines, *words) for lines in MENUS)]
     parts = [cells_of(clean)] + [cells_of(s, *HAND_ROWS) for s in hands] + [cells_of(s, *TEXT_ROWS) for s in screens]
-    made = Set("title", [cell for part in parts[:-5] for cell in part], menu=[cell for part in parts[-5:] for cell in part])
+    made = Set("title", [cell for part in parts[:-2] for cell in part], menu=[cell for part in parts[-2:] for cell in part])
+    for tile in menu_arrow(made, signed, saved):                # (the first two)
+        made.tiles[tile] = len(made.tiles)
     maps = made.entries(parts[0])
     strips = b"".join(made.entries(part) for part in parts[1:])      # (after the SEGA logo's: the title's bank is full)
     # the sky comes up in the palette: a colour in each step is what most of its pixels that do not change place are then
@@ -490,7 +515,7 @@ def title():
     data, said = made.bank(maps + palettes)
     said += f", {made.changed} of the menu's pixels in the nearest colour, the fade's hand is {first}"
     return [(data, said)], {"strips": strips, "TITLE_TEXTS": 3 * HAND_ROWS[1] * 20, "TITLE_FADE": 0x8000 + 68 + len(maps),
-                            "TITLE_FADES": len(steps)}
+                            "TITLE_FADES": len(steps), "MENU_TOPS": "{ %s }, { %s }" % tuple(", ".join(str(top) for top in ([top for _, top in lines] + [0])[:4]) for lines in MENUS)}
 
 
 def options():

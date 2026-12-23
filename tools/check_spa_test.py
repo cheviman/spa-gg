@@ -2,7 +2,7 @@
 stage 5): every frame the same as spa's, or the first one that is not and the bytes that differ, or where spa's C
 stopped.
 
-The ROM checks each frame's end itself (src/spa_test/board.c) and stops at the first frame not the same as spa's dumps
+The ROM checks each frame's end itself (src/spa/test/board.c) and stops at the first frame not the same as spa's dumps
 or after the last one. tools/ggrun.mjs runs it until it stops (--stop-when on the layer's spa_stopped), then writes
 the cartridge's RAM (spa's 004000-00BFFF) and the system's RAM; the symbols' places come from the link's map. On a
 frame not the same, the cartridge's RAM is compared with that frame's dumps (build/spatest/ref/dumps): spa's work RAM
@@ -23,7 +23,7 @@ MAP = HERE / "build" / "spa_test" / "rel" / "spa-test.map"
 DUMPS = HERE / "build" / "spatest" / "ref" / "dumps"
 OUT = HERE / "build" / "spatest" / "run"
 
-# src/board.h's reasons
+# src/spa/board.h's reasons
 REASONS = {0: "still running", 1: "call_code: no routine at the address", 2: "call_code inside an object's routine",
            3: "ngp_object_end outside the object loop", 4: "ngp_restart with no entry's mark",
            5: "a call through a register to code no recording reached", 6: "a jump no recording took",

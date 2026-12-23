@@ -4,7 +4,7 @@
 
    Spa has the text on plane 1. Here each of its cells is laid over the level's tile that is there, once the camera is
    still: the tile is read back from VRAM (a taken ring or the open capsule is then as it is seen), the text's pixels go
-   over it (tools/convert_tally.py has them ready) and the result goes to a slot the act does not use (level_text_...).
+   over it (tools/convert_tally.py has them ready) and the result goes to a slot that screen does not use (level_text_...).
    A number's digit is laid again over the same tile each time it changes. In the boss's code bank. */
 #include "tally.h"
 #include "sound.h"
@@ -52,26 +52,28 @@ static const struct { uint16_t limit, bonus; uint8_t step; } time_bonuses[] = {
 	{ 0x1C20, 10, 1 }, { 0x2328, 5, 1 }, { 0xFFFF, 0, 1 }
 };
 
-/* count bytes from VRAM's address. The frame interrupt writes the VDP's address too: held off (~1,300 cycles for a tile) */
-static uint8_t read_count;
+static uint8_t read_count;                      /* read_vram's bytes */
+
+/* read_count bytes from VRAM's address. The frame interrupt writes the VDP's address too: held off (~1,300 cycles for a tile) */
 static void read_vram(uint16_t address, void *to) __naked
 {
 	(void)address;
 	(void)to;
 	__asm
+		; at the entry HL: the address in VRAM; DE: where the bytes go
 		ld	a, (_read_count)
-		ld	b, a
+		ld	b, a                        ; B: the bytes left
 		di
-		ld	a, l
+		ld	a, l                        ; the address to the VDP: its low byte, then the high one
 		out	(0xBF), a
-		ld	a, h
+		ld	a, h                        ; (its two top bits at 0: to read)
 		out	(0xBF), a
-		ex	de, hl
-		nop
+		ex	de, hl                      ; HL: where the bytes go
+		nop                             ; a wait before the first one
 		nop
 		nop
 	00001$:
-		in	a, (0xBE)
+		in	a, (0xBE)                   ; a byte; the VDP goes on to the next by itself
 		ld	(hl), a
 		inc	hl
 		djnz	00001$
@@ -80,18 +82,18 @@ static void read_vram(uint16_t address, void *to) __naked
 	__endasm;
 }
 
-/* A tile mirrored left to right, by the table at TALLY_MIRROR (a page) */
+/* A tile mirrored left to right, by the table at TALLY_MIRROR_PAGE: each byte's bits the other way round */
 static void mirror(uint8_t *tile) __naked
 {
 	(void)tile;
 	__asm
-		ex	de, hl
-		ld	h, #TALLY_MIRROR_PAGE
-		ld	b, #32
+		ex	de, hl                      ; DE: the tile (HL at the entry)
+		ld	h, #TALLY_MIRROR_PAGE       ; HL: the table, L the byte looked for
+		ld	b, #32                      ; B: the bytes left of the tile
 	00011$:
 		ld	a, (de)
 		ld	l, a
-		ld	a, (hl)
+		ld	a, (hl)                     ; the byte mirrored, in its place
 		ld	(de), a
 		inc	de
 		djnz	00011$
@@ -99,30 +101,32 @@ static void mirror(uint8_t *tile) __naked
 	__endasm;
 }
 
+static uint8_t lay_entry;                       /* lay's: the colour's entry in its line, 0 to 15 */
+
 /* The pixels of one colour of a glyph (8 rows) over the tile, in the entry lay_entry: each of its 4 bits is a plane; ~2,000 cycles */
-static uint8_t lay_entry;
 static void lay(uint8_t *tile, const uint8_t *rows) __naked
 {
 	(void)tile;
 	(void)rows;
 	__asm
-		ld	b, #8
+		; at the entry HL: the tile, 4 bytes a row, one for each plane; DE: the 8 rows of the glyph
+		ld	b, #8                       ; B: the rows left
 	00021$:
 		push	bc
 		ld	a, (de)
 		inc	de
-		ld	c, a
-		cpl
+		ld	c, a                        ; C: the pixels of the row that take the colour
+		cpl                             ; (B: the others, which nothing below uses)
 		ld	b, a
 		push	de
 		ld	a, (_lay_entry)
-		ld	e, a
-		.rept	4
+		ld	e, a                        ; E: the entry, its next bit the lowest
+		.rept	4                       ; the 4 planes of the row
 		ld	a, (hl)
-		or	a, c
-		rrc	e
-		jr	C, .+3
-		xor	a, c
+		or	a, c                        ; those pixels at 1 in the plane
+		rrc	e                           ; the bit of the entry for this plane
+		jr	C, .+3                      ; 1: they stay so (the next instruction is jumped over)
+		xor	a, c                        ; 0: they go to 0
 		ld	(hl), a
 		inc	hl
 		.endm
@@ -163,7 +167,8 @@ static void take_away(uint8_t x, uint8_t y, uint8_t slot, uint16_t entry)
 	level_text_count++;
 }
 
-/* The glyph over the cell (x, y) of the Pocket's screen, in the slot; *entry: the level's there, 0 to read it */
+/* The glyph over the cell (x, y) of the Pocket's screen, in the slot; *entry: the level's there, FFFFh to read it. The
+   tile is read as it is seen, flips and all, so what is made needs none; it goes to level_text_... for the next VBLANK */
 static void put(uint8_t x, uint8_t y, uint8_t glyph, uint8_t slot, uint16_t *entry)
 {
 	const uint8_t made = level_text_count;
@@ -217,6 +222,7 @@ static void put(uint8_t x, uint8_t y, uint8_t glyph, uint8_t slot, uint16_t *ent
 	level_text_count = made + 1;
 }
 
+/* A bonus's digits, from its hundreds (up to 999) */
 static void set_number(uint8_t *to, uint16_t hundreds)
 {
 	memset(to, 0, DIGITS);
@@ -233,6 +239,7 @@ static void set_number(uint8_t *to, uint16_t hundreds)
 	to[HUNDREDS] = (uint8_t)hundreds;
 }
 
+/* So many hundreds (up to 9) less in a number's digits, which has as many or more */
 static void take_from(uint8_t *number, uint8_t hundreds)
 {
 	uint8_t *digit = number + HUNDREDS;
@@ -278,6 +285,7 @@ static uint8_t show_numbers(void)
 	return 1;
 }
 
+/* The tally's first step: its song and the two bonuses, by the time and the rings; no digit is on the screen yet */
 static void begin(void)
 {
 	uint8_t n = 0;
@@ -320,6 +328,7 @@ static void colours(uint8_t text)
 	level_text_colours_on = 1;
 }
 
+/* A step of the fade out: the red, the green and the blue of the 32 colours 2 less each (of 15): black after 8 */
 static void darker(void)
 {
 	uint16_t *colour = level_text_colours, c;
@@ -392,6 +401,7 @@ static uint8_t count(void)
 static uint8_t over_text, over_held;
 static int16_t over_x;
 
+/* 1 when the screen is dark. A death with no words goes straight to the fade; its 8 steps darker are 3 steps apart */
 uint8_t over_step(void) __banked
 {
 	if (tally_phase == BEGIN)
@@ -451,6 +461,9 @@ uint8_t over_step(void) __banked
 	return 0;
 }
 
+/* The act's end, a step: with act_cleared 1 only the camera goes to the act's end. With 2 the phases, tally_phase: his pose and the camera
+   still for 4 steps (SETTLE), the words and the numbers over the level (TEXT), 60 steps (WAIT), the count into the score (COUNT), 30 steps and
+   what is left of Chaotic Space's song (END), and the fade (FADE) or, when the act goes on (tally_then), the text away (CLEAR). 1: over */
 uint8_t tally_step(void) __banked
 {
 	const uint8_t *place;

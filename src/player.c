@@ -66,14 +66,14 @@ void add_speed_xy(void)
 	player.x_frac = frac;
 }
 
-/* curWaterLevel: the act's (its level entry's Water, set by spa as the act starts; 0 without water). The host check
-   takes spa's; the ROM has 0 until the converter writes it with the act's data */
-
+/* water_level is spa's curWaterLevel: the height of the water's surface, from the act's start (acts.c's play_start), 0 in an act
+   without water */
 uint8_t in_water(void)       /* IsPlayerInWater, IsPosInWater: 8 pixels above the player at or under the water */
 {
 	return water_level && (int16_t)(player.y + 8) <= water_level;
 }
 
+/* The value without its sign */
 int16_t magnitude(int16_t value)
 {
 	return value < 0 ? (int16_t)-value : value;
@@ -81,6 +81,7 @@ int16_t magnitude(int16_t value)
 
 /* ---- hit boxes ---- */
 
+/* Standing: the tall box, no attack box, a radius of 7 by 13. His Y is his middle's: up 3 pixels, what the radius grows from the roll's 10 */
 void hbox_stand(void)        /* Plr_HBox_Stand */
 {
 	player.body_box = BOX_STAND;
@@ -91,6 +92,7 @@ void hbox_stand(void)        /* Plr_HBox_Stand */
 	player.flags &= ~4;
 }
 
+/* Standing again, if he is not: the states that are not rolled up begin with it */
 void hbox_unroll(void)       /* Plr_HBox_Unroll (DoPlrPal_Normal: the palette) */
 {
 	if (player.body_box == BOX_STAND)
@@ -113,6 +115,7 @@ void hbox_small(uint32_t body, uint32_t attack)
 	player.y -= 3;
 }
 
+/* Rolled up: the small box, which is his attack box too, and his middle 3 pixels down for the smaller radius */
 void hbox_roll(void)         /* Plr_HBox_Roll */
 {
 	if (player.body_box == BOX_ROLL)
@@ -127,6 +130,8 @@ void hbox_roll(void)         /* Plr_HBox_Roll */
 	player.y -= 3;
 }
 
+/* With no script (ani_script's low word FFFFh) setup_obj_ani shows the walk's, the run's or the roll's frame for his speed. He is on the
+   ground and not pushing */
 void default_ani(void)       /* Plr_DefaultAni */
 {
 	player.action = 0;
@@ -254,6 +259,8 @@ void accel_key(uint8_t facing, int16_t accel, int16_t top, int16_t brake)
 		player.ani_script |= 0xFFFF;
 }
 
+/* The pad's part of the ground speed, in 8.8 pixels a step (brake is negative): halved in the water; rolled up, the key to where he
+   faces is ignored; with no key, or with the controls locked, only the friction */
 void ground_accel(int16_t accel, int16_t top, int16_t brake)
 {
 	uint8_t hold = pad_hold;
@@ -304,6 +311,7 @@ static void chk_stand_obj(void)
 	player.stand_prev_y = stand_at[1];
 }
 
+/* What he stands on has moved since chk_stand_obj kept its place: he moves as much */
 static void move_with_obj(void)     /* Plr_MoveWithObj */
 {
 	if (!player.stand_obj)
@@ -327,12 +335,14 @@ void calc_xy_speed(void)
 
 /* ---- the ground ---- */
 
+/* How far from his middle the probes start: his radius as it is now */
 void load_coll(void)         /* Obj_LoadCollRad */
 {
 	coll_radius_x = player.radius_x;
 	coll_radius_y = player.radius_y;
 }
 
+/* How many pixels the probes look at: what he has moved in this step and 1 more */
 void move_reach(void)        /* CalcPlrMoveSpd */
 {
 	coll_reach_x = (uint8_t)(magnitude((int16_t)(player.x - player.prev_x)) + 1);
@@ -343,6 +353,7 @@ void move_reach(void)        /* CalcPlrMoveSpd */
 static int16_t first_push;
 static uint8_t first_angle;
 
+/* Of the two probes the first is kept (FIRST put it by) */
 void keep_first(void)
 {
 	coll_push = first_push;
@@ -654,12 +665,14 @@ uint8_t player_still;
 static int16_t still_x, still_y;
 static uint8_t still_angle, still_plane, still_radius, still_flags;
 
+/* 1 when WHAT (STILL_...) is known of this place: he has the same X, Y, angle, plane and radius as in still_here() */
 static uint8_t still(uint8_t what)
 {
 	return (player_still & what) && player.x == still_x && player.y == still_y && player.angle == still_angle
 	       && player.coll_plane == still_plane && player.radius_y == still_radius;
 }
 
+/* This place is the one still() compares with from now on */
 static void still_here(void)
 {
 	still_x = player.x;
@@ -670,6 +683,8 @@ static void still_here(void)
 	player_still = 0xFF;                        /* (for still(); the caller says what is known) */
 }
 
+/* A standing player's collisions: he goes with what he stands on, then the walls, the ground and the objects under him. With no solid
+   object by him, and where he was a step ago, there is nothing to look for */
 void stand_coll(void)        /* Plr_StandColl: Plr_StandBGColl */
 {
 	move_with_obj();
@@ -691,6 +706,7 @@ void stand_coll(void)        /* Plr_StandColl: Plr_StandBGColl */
 
 /* ---- the air ---- */
 
+/* In the air: on no object, and his speeds move him (flags' 80h off: spa's OBJF_LOCKED) */
 void set_in_air(void)        /* Plr_SetInAir */
 {
 	player.flags = (player.flags | 2) & 0x7F;
@@ -894,6 +910,7 @@ uint8_t is_on_ground(void)
 
 /* ---- checks after the move ---- */
 
+/* DOWN held with neither LEFT nor RIGHT, at half a pixel a step or more and not on a ceiling: he rolls */
 void check_roll(void)        /* Plr_CheckRoll */
 {
 	if (player.flags & 4)
@@ -910,6 +927,7 @@ void check_roll(void)        /* Plr_CheckRoll */
 	player.state = ST_ROLLING;
 }
 
+/* 1 when he is to stop: at less than a pixel a step, with neither LEFT nor RIGHT held (rolled up, with them too) */
 uint8_t check_stop(void)     /* Plr_CheckStop */
 {
 	if (!(player.flags & 4) && (pad_hold & (PAD_LEFT | PAD_RIGHT)))
@@ -917,6 +935,7 @@ uint8_t check_stop(void)     /* Plr_CheckStop */
 	return (uint16_t)magnitude(player.gnd_speed) < 0x100;
 }
 
+/* He leaves the ground: there is none under him, or he is on a wall or a ceiling at less than a pixel a step */
 void check_no_ground(void)   /* Plr_CheckNoGrnd, Plr_ChkSlowWall */
 {
 	if (probe_ground())
@@ -925,6 +944,7 @@ void check_no_ground(void)   /* Plr_CheckNoGrnd, Plr_ChkSlowWall */
 		player.state = ST_LEAVE_GROUND;
 }
 
+/* A wall in his way (wall_push's flag, 10h): the pushing animation, Action 4, at a pixel a step; it ends with the flag */
 void check_push(void)        /* Plr_CheckPush */
 {
 	if (!(player.flags & 0x10))
@@ -942,13 +962,12 @@ void check_push(void)        /* Plr_CheckPush */
 		set_ani_script(ANI_PUSH);
 }
 
-void check_jump(void)        /* Plr_CheckJump, SwitchPlrMove (no death yet) */
+/* A or B pressed in this step: the next one is the jump */
+void check_jump(void)        /* Plr_CheckJump, SwitchPlrMove (which leaves him as he is while he dies: not looked at here) */
 {
 	if (pad_press & (PAD_A | PAD_B))
 		player.state = ST_JUMPING;
 }
-
-/* the player's facing and its rolled-up shape, for camera.c */
 
 static int16_t screen_x, screen_y;  /* the player's place on the Pocket's screen (y down), Plr_LockScrX's */
 
@@ -980,7 +999,7 @@ void lock_scr_x(void)
 }
 
 /* CheckWater: crossing the surface (the sign of water - (Y + 8) against that of water - (PrevY + 8)) halves the
-   speeds going in and doubles them coming out (the palette, the splash and its sound are not ported) */
+   speeds going in and doubles them coming out (the colours, the splash and its sound: zone_aquatic_relix.c) */
 void check_water(void)
 {
 	uint16_t now, before;
@@ -1104,7 +1123,8 @@ static void check_crushed(void)
 }
 #endif
 
-/* Plr_FrameChecks: the timers (the camera's and water's are not ported; the rings in the tiles are game.c's) */
+/* Plr_FrameChecks: the timers, then what can kill him and the water's speeds (the song's return, Tails's tails and the rings in the tiles
+   are game.c's) */
 void frame_checks(void)
 {
 	player.flags &= ~8;
@@ -1131,7 +1151,7 @@ void frame_checks(void)
 	if (player.speed_up_tmr && !(player_timer & 0x0F))      /* SpeedUpTimeout */
 		player.speed_up_tmr--;
 #ifndef SPA
-	if (push_count && !death_mode && player.state != ST_PATH)
+	if (push_count && !death_mode && player.state != ST_PATH && player.state != ST_PATH_MOVING)
 	{
 		load_coll();
 		check_crushed();
@@ -1139,7 +1159,8 @@ void frame_checks(void)
 #endif
 	if (player.y < 0x40 && !death_mode)     /* CheckDeathPit */
 		player_die();
-	check_water();
+	if (player.state != ST_PATH_MOVING)     /* (nor does spa in a pipe) */
+		check_water();
 }
 
 /* DoPlrMainAction: the camera follows the player, its script runs at its place on the screen (anim.c reads the
@@ -1257,6 +1278,7 @@ void chk_balance(void)
 
 /* ---- the states ---- */
 
+/* Standing, with no ground under him any more: he falls. Where he was a step ago the ground is not looked for again (STILL_GROUND) */
 void chk_fall_off(void)      /* Plr_ChkFallOff */
 {
 	if (still(STILL_GROUND))
@@ -1284,6 +1306,7 @@ void look_pan(int16_t delta)
 		cam_move_scr_y(delta);
 }
 
+/* Standing: he waits or balances. LEFT and RIGHT walk, A and B jump, UP and DOWN look, but not as he balances (Actions 2 and 3) */
 void idle_state(void)        /* Plr_IdleState */
 {
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
@@ -1292,6 +1315,8 @@ void idle_state(void)        /* Plr_IdleState */
 	chk_balance();
 	chk_fall_off();
 	setup_obj_ani();
+	if (death_mode)                         /* (crushed in this step) */
+		return;
 	if ((pad_hold & PAD_DOWN) && player.action != 2 && player.action != 3)
 		player.state = ST_LOOK_DOWN;
 	if ((pad_hold & PAD_UP) && player.action != 2 && player.action != 3)
@@ -1299,12 +1324,15 @@ void idle_state(void)        /* Plr_IdleState */
 	check_jump();
 }
 
+/* While UP is held the view goes up, after 30 steps (look_pan) */
 void look_up_hold(void)      /* Plr_LookUpHold */
 {
 	look_pan(6);
 	stand_coll();
 	chk_fall_off();
 	setup_obj_ani();
+	if (death_mode)                         /* (crushed in this step) */
+		return;
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
 		player.state = ST_WALKING;
 	if (!(pad_hold & PAD_UP))
@@ -1312,6 +1340,7 @@ void look_up_hold(void)      /* Plr_LookUpHold */
 	check_jump();
 }
 
+/* UP: the pose, look_pan's count from 0, and the first step of it */
 void look_up(void)           /* Plr_LookUp */
 {
 	set_ani_script(for_chr(ANI_LOOK_UP, ANI_LOOK_UP_TAILS));
@@ -1320,12 +1349,15 @@ void look_up(void)           /* Plr_LookUp */
 	look_up_hold();
 }
 
+/* While DOWN is held the view goes down, after 30 steps (look_pan); A or B begins the spin dash */
 void crouch_state(void)      /* Plr_CrouchState */
 {
 	look_pan(-6);
 	stand_coll();
 	chk_fall_off();
 	setup_obj_ani();
+	if (death_mode)                         /* (crushed in this step) */
+		return;
 	if (pad_hold & (PAD_LEFT | PAD_RIGHT))
 		player.state = ST_WALKING;
 	if (!(pad_hold & PAD_DOWN))
@@ -1334,6 +1366,7 @@ void crouch_state(void)      /* Plr_CrouchState */
 		player.state = ST_SPINDASH;
 }
 
+/* DOWN: the crouch's box, which does not attack, the pose, look_pan's count from 0, and the first step of it */
 void look_down(void)         /* Plr_LookDown */
 {
 	hbox_small(BOX_CROUCH, 0);
@@ -1346,6 +1379,7 @@ void look_down(void)         /* Plr_LookDown */
 /* SpindashSpeed (3993BC): the roll's ground speed for each 0x100 of charge */
 static const int16_t spindash_speed[9] = { 0xA00, 0xA80, 0xB00, 0xB80, 0xC00, 0xC80, 0xD00, 0xD80, 0xE00 };
 
+/* The charge, 8.8, to 8: each press of A or B adds 2 and each step takes a 32nd of it away */
 void spdsh_charge(void)      /* Plr_SpdshCharge */
 {
 	if (player.spdsh_charge)
@@ -1364,12 +1398,15 @@ void spdsh_charge(void)      /* Plr_SpdshCharge */
 	PLAYER_SOUND(0xA3);
 }
 
+/* He charges while DOWN is held; let go, he rolls off at the charge's speed (three quarters of it in the water) */
 void spdsh_state(void)       /* Plr_SpdshState */
 {
 	spdsh_charge();
 	stand_coll();
 	chk_fall_off();
 	setup_obj_ani();
+	if (death_mode)                         /* (crushed in this step) */
+		return;
 	if (pad_hold & PAD_DOWN)
 		return;
 	PLAYER_SOUND(0xA2);
@@ -1382,6 +1419,7 @@ void spdsh_state(void)       /* Plr_SpdshState */
 	}
 }
 
+/* A or B in the crouch: no charge yet, the spin dash's boxes, and the first step of it */
 void spindash(void)          /* Plr_Spindash */
 {
 	PLAYER_SOUND(0xA3);
@@ -1392,6 +1430,7 @@ void spindash(void)          /* Plr_Spindash */
 	spdsh_state();
 }
 
+/* Rolling: the slopes pull more than on foot (90h, not 30h), the pad can only brake him, and a wall stops him */
 void roll_state(void)        /* Plr_RollState */
 {
 	slope_speed(0x90);
@@ -1408,6 +1447,7 @@ void roll_state(void)        /* Plr_RollState */
 	setup_obj_ani();
 }
 
+/* He begins to roll: the box, the frames by his speed, and the first step of it */
 void rolling(void)           /* Plr_Rolling */
 {
 	hbox_roll();
@@ -1416,6 +1456,7 @@ void rolling(void)           /* Plr_Rolling */
 	roll_state();
 }
 
+/* He stops: no speed, the standing box, the waiting animation, and the first step of it */
 void stop(void)              /* Plr_Stop */
 {
 	player.speed_x = 0;
@@ -1428,6 +1469,8 @@ void stop(void)              /* Plr_Stop */
 	idle_state();
 }
 
+/* In the air: thrown up again by what he has hit (the rebound, flags' 8), the pad, the gravity (80h a step, 20h in the water) and the
+   landing, walking or, with DOWN held, rolling. If he was hurt (Action 5) he lands with no speed and blinks for 60 steps at least */
 void floating(void)          /* Plr_Floating, Plr_Rebound */
 {
 	if (player.flags & 8)
@@ -1460,6 +1503,7 @@ void floating(void)          /* Plr_Floating, Plr_Rebound */
 	setup_obj_ani();
 }
 
+/* The jump while the button is held; let go, his speed up is at most 4 pixels a step (2.9 in the water), and he is only in the air */
 void jump_state(void)        /* Plr_JumpState, Plr_Jump_Up */
 {
 	if (!(pad_hold & (PAD_A | PAD_B)))
@@ -1472,6 +1516,7 @@ void jump_state(void)        /* Plr_JumpState, Plr_Jump_Up */
 	floating();
 }
 
+/* The jump: 9 pixels a step (4.6 in the water) at a right angle to the ground, on top of the speeds he had */
 void jumping(void)           /* Plr_Jumping */
 {
 	int16_t cosine, sine;
@@ -1487,6 +1532,7 @@ void jumping(void)           /* Plr_Jumping */
 	jump_state();
 }
 
+/* The ground has gone: he is in the air, out of the pushing animation if he was in it */
 void leave_ground(void)      /* Plr_LeaveGround */
 {
 	set_in_air();
@@ -1502,6 +1548,7 @@ void leave_ground(void)      /* Plr_LeaveGround */
 
 /* ---- what the objects do to him ---- */
 
+/* Thrown 2 pixels a step back from where he faces and 6 up (3 in the water); the pad is locked for 60 steps or until he lands */
 void hurt(void)              /* Plr_Hurt */
 {
 	set_ani_script(ANI_HURT);
@@ -1513,6 +1560,7 @@ void hurt(void)              /* Plr_Hurt */
 	leave_ground();
 }
 
+/* After player_spring, which gave him the speeds: the pose, and into the air */
 void spring_jump(void)       /* Plr_SpringJump */
 {
 	set_ani_script(ANI_SPRING);
@@ -1522,8 +1570,9 @@ void spring_jump(void)       /* Plr_SpringJump */
 	floating();
 }
 
-/* Plr_CScrewYPos: his height round the corkscrew by how far he is along it, 240 pixels a turn */
-static uint16_t along;
+static uint16_t along;              /* how far he is in the corkscrew's turn: 0 to 239 pixels */
+/* Plr_CScrewYPos: his height round the corkscrew by how far he is along it, 240 pixels a turn: half a sine wave of 48 pixels over the
+   corkscrew's own height, and flat for the turn's first and last 16 */
 static void cscrew_height(void)
 {
 	int16_t cosine, d = player.x - (int16_t)(uint16_t)player.lvl_data;
@@ -1600,6 +1649,7 @@ static void cscrew_loop(uint8_t left)
 	}
 }
 
+/* Into the corkscrew, level and with no script (the frame is by his place in it), and the first step of it */
 static void cscrew_start(uint8_t left)      /* Plr_CScrewRight, Plr_CScrewLeft */
 {
 	default_ani();
@@ -1691,6 +1741,7 @@ static uint8_t path_go(void)
 	return 1;
 }
 
+/* A step along the path; nothing hurts him in it. At its end he goes into the air, rolled up out of a pipe */
 static void path_moving(void)           /* Plr_PathMoving */
 {
 	const uint8_t goes = path_go();
@@ -1719,6 +1770,7 @@ static void path_moving(void)           /* Plr_PathMoving */
 	player.state = ST_LEAVE_GROUND;
 }
 
+/* The path's beginning. Param's low bits: 0 a ramp, which he runs along; 1 a pipe, at the speed he brings; 2 a pipe at 14 pixels a step */
 static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, PathMove_InitRl, PathMove_InitFx */
 {
 	path_aim();
@@ -1747,8 +1799,8 @@ static void path_start(void)            /* PlrPathMovement: PathMove_InitWk, Pat
 	path_moving();
 }
 
-/* o14_MoveChk (flags 1: a pipe, 2: one at a speed of its own), o14_MoveChkRun: he has to go that way (0 right, 1 up, 2 left, 3 down: CompareMoveDir), and
-   for a ramp to run on the ground */
+/* o14_MoveChk (flags 1: a pipe, 2: one at a speed of its own), o14_MoveChkRun: he has to go that way (0 right, 1 up, 2 left, 3 down:
+   CompareMoveDir), and for a ramp to run on the ground */
 uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked
 {
 	if (death_mode || way != (way & 1 ? (player.speed_y < 0 ? 3 : 1) : (player.speed_x < 0 ? 2 : 0)))
@@ -1762,6 +1814,7 @@ uint8_t player_path(uint16_t points, uint8_t flags, uint8_t way) __banked
 }
 #endif
 
+/* Walking and running, to 8 pixels a step (15 with the speed shoes), and all that can end it: the roll, a stop, no ground, the jump */
 void walk_state(void)        /* Plr_WalkState */
 {
 	slope_speed(0x30);
@@ -1781,6 +1834,7 @@ void walk_state(void)        /* Plr_WalkState */
 	setup_obj_ani();
 }
 
+/* He begins to walk: the standing box, the frames by his speed, and the first step of it */
 void walking(void)           /* Plr_Walking */
 {
 	hbox_unroll();
@@ -1802,6 +1856,7 @@ void death_fall(void)
 		player.state = ST_DEATH_WAIT;
 }
 
+/* The step after player_die(): the pose and 8 pixels a step up (4 in the water); from here on he moves with no collisions */
 void death(void)             /* Death_Normal: up he goes */
 {
 	set_in_air();
@@ -1813,12 +1868,13 @@ void death(void)             /* Death_Normal: up he goes */
 	death_fall();
 }
 
-/* A step: the game object's SavePlrPos, then the player's state */
+/* player_die(), for what is in other banks */
 void player_kill(void) __banked
 {
 	player_die();
 }
 
+/* The next step is Plr_Hurt's; nothing hurts him again for 150 steps at least */
 void player_hurt(void) __banked
 {
 	player.state = ST_HURT;
@@ -1826,6 +1882,7 @@ void player_hurt(void) __banked
 		player.invinc_tmr = 0x96;
 }
 
+/* A step: the game object's SavePlrPos, then the player's state, told by the low word of its address */
 void player_step(void) __banked
 {
 	anim_draw_count = 0;                    /* the sprite list is made again each step */

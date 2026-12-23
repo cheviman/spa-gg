@@ -103,6 +103,7 @@ static void crab(Object *o)
 	show(o, frame);
 }
 
+/* The claw of a Shellcracker destroyed with it out: up and down again, no harm to him, until it is far */
 static void claw(Object *o)
 {
 	move_x(o);
@@ -256,6 +257,7 @@ static void star(Object *o)
 	show(o, o->state == 2 && !(o->timer & 2) ? FRAME_Asteron_lit : FRAME_Asteron);
 }
 
+/* One of the four spikes the Asteron makes: straight on until it is off the screen. a: 0 to a side, 1 down */
 static void spike(Object *o)
 {
 	static const Box boxes[2] = { { -14, 9, 8, 8 }, { -9, 0, 8, 8 } };
@@ -277,11 +279,12 @@ static void spike(Object *o)
 #define ST_IDLE 0x399A2BUL
 #define WAIT_X 0xEB0                            /* where the player stops, first and then */
 #define ARENA_X 0xEF0
-#define LEAVE_X 0xF60                           /* once it is over: from there the act is */
+#define LEAVE_X 0xF60                           /* once it is over: from there the act is cleared */
 #define FLY_HEIGHT (0x6E + 4)                   /* over the trigger's height, BaseY */
 #define SONG 0x2A
 
-enum { TOUCH, WALK, SIGN, SETUP, APPEAR, FLY_IN, WAIT_LAUGH, START, FIGHT, FALL, BEATEN, STILL, FLEE, AFTER, LEAVE, LANDS, RUNS, OVER };    /* the trigger's state */
+/* the trigger's state, which is the machine's too */
+enum { TOUCH, WALK, SIGN, SETUP, APPEAR, FLY_IN, WAIT_LAUGH, START, FIGHT, FALL, BEATEN, STILL, FLEE, AFTER, LEAVE, LANDS, RUNS, OVER };
 enum { FACE_STILL, FACE_LAUGH, FACE_LAUGH_2, FACE_HURT, FACE_BEATEN, FACE_LOOK };
 enum { LOWER, HANG, UP, DOWN, LET, DROP, BOMB_FALL };   /* a bomb's: until BOMB_FALL it goes with the machine */
 
@@ -295,7 +298,7 @@ typedef struct
 	uint16_t age;                   /* FightTmr: after two minutes it is weak */
 	int16_t walk;                   /* where the player walks to, 0: he does not */
 	uint8_t armed;                  /* its bombs hurt */
-	uint8_t weak;                   /* 4 hits left or fewer: more bombs, and faster */
+	uint8_t weak;                   /* 4 hits left or fewer, or its time is over: more bombs, and faster */
 	uint8_t dives;                  /* BossMode 0Bh */
 	uint8_t signal;                 /* Eggman is gone */
 	uint8_t face, face_step, held_face;
@@ -308,6 +311,7 @@ typedef char they_fit[sizeof(Zone) + sizeof(Fight) + sizeof(BossKeep) <= ZONE_RA
 
 static const Box machine_box = { -24, -11, 49, 39 };
 
+/* Eggman's other face (FACE_...), from its first step */
 static void face(uint8_t to)
 {
 	fight.face = to;
@@ -321,6 +325,7 @@ static void boss_hurts(void)
 		face(FACE_LAUGH);
 }
 
+/* A frame of the object dx pixels to the right of its point: Eggman's trembling, the machine's jet */
 static void show_aside(const Object *o, uint16_t frame, int8_t dx, uint8_t *held)
 {
 	const int16_t x = o->x + dx - cam.pos_x, y = cam.pos_y + 0x97 - o->y;
@@ -328,7 +333,7 @@ static void show_aside(const Object *o, uint16_t frame, int8_t dx, uint8_t *held
 		sprites_draw(frame * 4 + (o->flip >> 6), x, y, held);
 }
 
-/* Boss5_PlrWalkTo; walked: 1 when he is there */
+/* Boss5_PlrWalkTo: the player walks to the right by himself, 4 pixels a step, up to x: walked() stops him */
 static void walk_to(int16_t x)
 {
 	fight.walk = x;
@@ -340,6 +345,7 @@ static void walk_to(int16_t x)
 	player.ani_script |= 0xFFFF;                /* the walking frames, by his speed */
 }
 
+/* 1 when he is there; as he comes to the place or past it he is put on it, standing */
 static uint8_t walked(void)
 {
 	if (fight.walk && player.x >= fight.walk)
@@ -468,7 +474,7 @@ static void boss_bomb(Object *o)
 		show(o, FRAME_GABomb_0 + (fight.steps >> 1 & 1));
 }
 
-/* last_x: its frame */
+/* The explosion or flame is one of the step's for show_fires, with its frame in last_x; past FIRES it is not seen */
 static void add_fire(Object *o)
 {
 	if (fight.fires != FIRES)
@@ -520,7 +526,8 @@ static void boss_blast(Object *o)
 	add_fire(o);
 }
 
-static void boss_burst(Object *o)               /* Boss5_Burst */
+/* Boss5_Burst: a flame at the blast's side: 10 steps where it is, and it hurts in the first 8 */
+static void boss_burst(Object *o)
 {
 	static const Box box = { -6, -6, 15, 15 };
 	if (o->ani == 10)
@@ -534,7 +541,8 @@ static void boss_burst(Object *o)               /* Boss5_Burst */
 	add_fire(o);
 }
 
-static void boss_shoot(const Object *o)         /* Boss5_Shot, five times */
+/* Boss5_Shot, five times: a fan, 45 degrees from one to the next, from straight ahead round by straight down to straight back */
+static void boss_shoot(const Object *o)
 {
 	uint8_t angle = 0x80;
 	int16_t x, y;
@@ -555,6 +563,7 @@ static void boss_shoot(const Object *o)         /* Boss5_Shot, five times */
 	OBJECT_SOUND(0xBD);
 }
 
+/* One of the fan's shots: straight on until it is off the screen; its two frames in turns */
 static void boss_shot(Object *o)
 {
 	static const Box box = { -2, -2, 5, 5 };
@@ -638,6 +647,8 @@ static uint8_t boss_fight(Object *o)
 	return 0;
 }
 
+/* The trigger's step, then the machine's (Boss5_Trigger to Boss5_ClearPose), by its state. timer: the state's steps left. What is seen of it is
+   gigantic_angel_boss's, after all the objects */
 static void boss(Object *o)
 {
 	static const uint8_t shake[8] = { 2, 0, 3, 0, 2, 0, 1, 0 };             /* Boss5_Shake */
@@ -908,6 +919,7 @@ static void bridge_breaks(void)
 	}
 }
 
+/* A piece's step: a and timer count down, to the cell's turn into sprites and to its own fall; 30 steps after that it is gone */
 static void bridge_piece(Object *o)
 {
 	if (o->a)
@@ -936,6 +948,8 @@ static void bridge_piece(Object *o)
 	show(o, FRAME_GABridge);
 }
 
+/* A badnik the list brought in: its side, and the crab's walk: the steps argument 1's pixels take at 48h a step (its first way is half of it;
+   with none it stands still) */
 void gigantic_angel_badnik_start(Object *o) __banked
 {
 	switch (o->type)
@@ -955,6 +969,7 @@ void gigantic_angel_badnik_start(Object *o) __banked
 	}
 }
 
+/* The step of a badnik, of the boss and of what they make, by its type (zone_gigantic_angel.c's calls it: this bank is another) */
 void gigantic_angel_badnik(Object *o) __banked
 {
 	switch (o->type)
@@ -981,6 +996,7 @@ void gigantic_angel_badnik(Object *o) __banked
 #define ST_SCENE 0x3997D7UL                     /* Plr_GA2Wait: the act's record of the player starts in it */
 #define ST_LEAVE_GROUND 0x39AAC6UL
 
+/* The scene's next part, from its first step */
 static void scene_goes_to(uint8_t scene)
 {
 	zone.scene = scene;

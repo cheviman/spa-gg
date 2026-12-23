@@ -1,6 +1,6 @@
 /* spa-gg: the test ROM's main (tools/build.py --test-spa; plan stage 5).
 
-   spa's decompiled C runs from the BIOS's hand-over on spa's runtime as it comes (src/spa_test/board.c), as spa's
+   spa's decompiled C runs from the BIOS's hand-over on spa's runtime as it comes (src/spa/test/board.c), as spa's
    ngpref --run-decompiled runs it on the PC: the hand-over's memories (tools/make_spa_test.py, from ngpref
    --handover-state) go to the cartridge's RAM, the board takes the hand-over's time and chips (ngpref
    --handover-run), and the entry (ngp_game_entry) gets the registers the BIOS hands over. From there spa's C owns

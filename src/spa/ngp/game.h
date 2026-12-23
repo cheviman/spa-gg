@@ -24,7 +24,7 @@
 #define NGP_NORETURN
 
 /* the console's hardware as spa's typed C reaches it (spa-decomp's rounds 3-5): the console-decomp's interface, which
-   src/hardware.c gives over the layer's bus (the Pocket's addresses the console's own src/hardware.c writes) */
+   src/spa/hardware.c gives over the layer's bus (the Pocket's addresses the console's own src/spa/hardware.c writes) */
 #include "ngp/hardware.h"
 
 /* ---- spa's memories by address ---- */

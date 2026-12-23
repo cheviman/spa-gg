@@ -41,7 +41,7 @@ VBLANK_LINE = 152
 STACK_START = 0x2B4C
 STACK_END = 0x2BFF
 
-# the flash's save area (the board's, src/spa_test/flash.c), by its offset in the cartridge's space: ngpref keeps
+# the flash's save area (the board's, src/spa/test/flash.c), by its offset in the cartridge's space: ngpref keeps
 # NGP_SAVE_SIZE bytes from 3F8000 (SaveBlock1 3F8000, SaveBlock2 3FA000) and dumps the first 16 KB of them
 ROM = Path("D:/vs-cheviman/spa-decomp/rom/sonic.ngc")
 SAVE_FIRST = 0x1F8000

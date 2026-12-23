@@ -48,6 +48,7 @@ static const Ani anis[] = {
 	{ 9, 2, 0, punch_frames, &stand_body, &punch_attack }, { 4, 1, 1, charge_frames, 0, &roll_box }
 };
 
+/* one of his animations (ANI_K_STAND to ANI_K_CHARGE), from its first frame */
 static void animate(Object *o, uint8_t ani)
 {
 	o->c = ani;
@@ -121,6 +122,7 @@ static void ahead(Object *o, int16_t speed)     /* Knux_SetSpdX */
 	o->speed_x = o->flip ? speed : -speed;
 }
 
+/* Knux_FacePlr: his frames look to the left; mirrored, to the right */
 static void face_player(Object *o)
 {
 	o->flip = player.x > o->x ? 0x80 : 0;

@@ -1,4 +1,4 @@
-/* spa-gg's check of the hand-written functions (src/spa_hand.c, tools/build.py's SPA_HAND): each runs on the PC
+/* spa-gg's check of the hand-written functions (src/spa/spa_hand.c, tools/build.py's SPA_HAND): each runs on the PC
    against spa's own (spa-decomp's spa_decompiled.lib) from the same state, and the two states after are compared.
 
    hand ASSETS DUMPS FUNCTION FRAME... [--fuzz N SEED]       (a FRAME may be FIRST:LAST, every second frame)
@@ -24,7 +24,7 @@
 void ngp_ram_image_load(void);
 void ngp_ram_image_write(void);
 
-/* the hand's, as src/spa_hand.c defines them (a struct result through an out pointer, as on the Game Gear) */
+/* the hand's, as src/spa/spa_hand.c defines them (a struct result through an out pointer, as on the Game Gear) */
 uint32_t hand_RefreshPalettes(uint8_t c0, uint8_t b0, uint16_t qbc0);
 uint16_t hand_GetLevelTileXY(uint16_t level_tile_xy, uint16_t pos_y, uint16_t plane_select, uint32_t header);
 uint32_t hand_GetCollValue(uint16_t level_tile_xy, uint16_t pos_y, uint16_t plane_select);
@@ -75,7 +75,7 @@ void hand_DoAnimScript(struct DoAnimScript_Result *result_out, uint8_t cmd_byte,
 void hand_DoSpriteAnimat(struct asJA_CondJump_Result *result_out, uint8_t pos_y, uint16_t pos_x_lo, uint16_t qwa0,
                          uint16_t pos_x_hi, uint16_t qbc0);
 
-/* spa's own, as src/spa_hand.c calls them (the GG's build keeps them under these names) */
+/* spa's own, as src/spa/spa_hand.c calls them (the GG's build keeps them under these names) */
 uint32_t spa_RefreshPalettes(uint8_t c0, uint8_t b0, uint16_t qbc0) { return RefreshPalettes(c0, b0, qbc0); }
 void spa_AddPlrSprObjXIZ(uint16_t sprite_id) { AddPlrSprObjXIZ(sprite_id); }
 void spa_ShowHUD_Time(void) { ShowHUD_Time(); }

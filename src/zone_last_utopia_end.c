@@ -161,27 +161,27 @@ static void add_colour(uint8_t red, uint8_t rest) __naked
 		rlca
 		ld	c, a                    ; the green, in its place
 		ld	hl, #_level_text_colours
-		ld	b, #32
+		ld	b, #32                  ; HL: a colour, B: how many are left
 	00001$:
 		push	bc
-		ld	a, (hl)
+		ld	a, (hl)                 ; its red, the low half of its first byte; past 15, 15
 		and	a, #0x0F
 		add	a, d
 		cp	a, #16
 		jr	C, 00002$
 		ld	a, #15
 	00002$:
-		ld	b, a
-		ld	a, (hl)
+		ld	b, a                    ; B: the new red
+		ld	a, (hl)                 ; its green, the high half, the same
 		and	a, #0xF0
 		add	a, c
 		jr	NC, 00003$
 		ld	a, #0xF0
 	00003$:
-		or	a, b
+		or	a, b                    ; both back
 		ld	(hl), a
 		inc	hl
-		ld	a, (hl)
+		ld	a, (hl)                 ; its blue, the second byte
 		add	a, e
 		cp	a, #16
 		jr	C, 00004$
@@ -245,10 +245,10 @@ static void fly(Object *o) __naked
 		ld	d, h
 		ld	bc, #6
 		add	hl, bc                  ; speed_x
-		ex	de, hl
+		ex	de, hl                  ; HL: x, then y; DE: the speed of each
 		ld	b, #2
 	00001$:
-		ld	a, (de)
+		ld	a, (de)                 ; the two bytes of the speed added
 		add	a, (hl)
 		ld	(hl), a
 		inc	hl
@@ -263,6 +263,8 @@ static void fly(Object *o) __naked
 	__endasm;
 }
 
+/* Boss6_BadEndDbr: each 2 to 5 steps two more pieces and an explosion; and all of them a step on, and drawn until they are off the
+   screen or the explosion is over */
 static void step_debris(void)
 {
 	static const uint16_t frames[7] = { FRAME_LUDebris_0, FRAME_LUDebris_1, FRAME_LUDebris_2, FRAME_BossBoom_0, FRAME_BossBoom_1, FRAME_BossBoom_2, FRAME_BossBoom_3 };
@@ -295,6 +297,8 @@ static void step_debris(void)
 	}
 }
 
+/* The end's step, by fall.state: a wait, in which the platform becomes the patch's; the shake; the debris; the Earth rising with the red
+   flicker; and the fade to white, after which the tally is told that the act is over. The timers count steps */
 void last_utopia_fall(void) __banked
 {
 	/* Boss6_Shake2, Boss6_Shake3: how many lines up */

@@ -80,6 +80,7 @@ static void boss_boom(int16_t x, int16_t y)
 		OBJECT_SOUND(0x8A);
 }
 
+/* a step of an explosion: its 4 frames, two steps each */
 static void boss_boom_step(Object *o)
 {
 	if (o->ani == 8)

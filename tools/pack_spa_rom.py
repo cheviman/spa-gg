@@ -1,4 +1,4 @@
-"""spa's ROM in the Game Gear's banks, at spa's addresses (src/layer.c's data8/16/32 and data_copy).
+"""spa's ROM in the Game Gear's banks, at spa's addresses (src/spa/layer.c's data8/16/32 and data_copy).
 
 The objects' records hold spa's ROM addresses (their layout entry, type definition, animation script, boxes, ...)
 and read the data there; the port keeps those addresses (the layer under spa's C), so it carries the 16 KB banks of spa's

@@ -5,6 +5,7 @@
    linker takes these and never the library's: lib/src/z80/__mulsint2slong.s (Philipp Klaus Krause, 2021, GPL 2+
    with the library exception), with H and D tested. */
 #ifdef __SDCC
+/* Never called: it only holds the two routines. Both take HL and DE and give the product in HLDE, its high word in HL */
 void sdcc_mul_fix(void) __naked
 {
 	__asm
@@ -12,7 +13,7 @@ void sdcc_mul_fix(void) __naked
 	.globl	___muluint2ulong
 ___mulsint2slong:
 	ld	bc, #0              ; bit 0 of C: negate the result; B: 0
-	bit	#7, h
+	bit	#7, h               ; HL negative: HL = -HL, and C counts it
 	jr	Z, 00001$
 	ld	a, b
 	sub	a, l
@@ -22,7 +23,7 @@ ___mulsint2slong:
 	ld	h, a
 	inc	c
 00001$:
-	bit	#7, d
+	bit	#7, d               ; DE the same (both negative: C is 2, its bit 0 is 0)
 	jr	Z, 00002$
 	ld	a, b
 	sub	a, e
@@ -32,7 +33,7 @@ ___mulsint2slong:
 	ld	d, a
 	inc	c
 00002$:
-	push	bc
+	push	bc                  ; the product without the signs
 	call	___muluint2ulong
 	pop	bc
 	bit	#0, c
@@ -43,17 +44,17 @@ ___mulsint2slong:
 	ld	a, b
 	sbc	a, d
 	ld	d, a
-	ld	a, b
+	ld	a, b                ; and HL, with the borrow
 	sbc	a, l
 	ld	l, a
 	ld	a, b
 	sbc	a, h
 	ld	h, a
 	ret
-___muluint2ulong:
-	ld	iy, #0
+___muluint2ulong:                   ; HL by DE, unsigned
+	ld	iy, #0              ; the product in HL (high) and IY (low), as the bits of HL go out
 	ld	b, #16
-00003$:
+00003$:                             ; for each bit of HL, the top one first: the product twice, and DE more if it is 1
 	add	iy, iy
 	adc	hl, hl
 	jr	NC, 00004$
@@ -62,7 +63,7 @@ ___muluint2ulong:
 	inc	hl
 00004$:
 	djnz	00003$
-	push	iy
+	push	iy                  ; DE = the low word
 	pop	de
 	ret
 	__endasm;

@@ -18,6 +18,7 @@ As of 2026-12-22, in a 4 MB cartridge on the standard Sega mapper (flash carts a
 - [x] The 14 acts, from Neo South Island to Last Utopia and Chaotic Space, with their objects, enemies and bosses.
 - [x] The six special stages, the emeralds, Super Sonic, the bad and the good ending, the credits and the scenes between acts.
 - [x] The title, its demo and its menu, the options, the acts' cards, the tallies, the pause, Game Over, Continue, and the save.
+- [x] The puzzle: its 96 parts in the acts, the six boards and their pictures.
 - [x] Sonic or Tails, chosen in the options.
 - [x] All the songs and effects, and the SEGA voice.
 - [x] 30 steps a second, as on the Pocket (29.5 to 30.0 measured in every act).
@@ -41,7 +42,7 @@ that means, measured in [docs/cuts.md](docs/cuts.md):
 - Every act and the special stage stay, and so do the endings.
 - What passes in front of Sonic is in the level's own plane, and a few colours are merged where the palette runs short.
 - Tails is playable from the options.
-- Link play, versus, the puzzle, the time trial and the rooms go.
+- Link play, versus and the time trial go, and the rooms with them; the puzzle's is in the title's menu.
 
 ## How it is checked
 
@@ -66,10 +67,12 @@ node tools/ggrun.mjs build/sonic-gg.gg --frames 2400 --png-every 300 --png-dir s
 
 ## Layout
 
-- `src/`: the port, and the layer that runs spa's own C whole (`build.py --spa`), kept as a reference.
+- `src/`: the port. `src/spa/` is not in the game: the layer that runs spa's own C whole (`build.py --spa`), kept as a reference.
 - `tools/`: the converter, the packers, the build, the headless runner and the checks.
-- `docs/plan.md`: the plan stage by stage, with what each stage found and how it was checked.
-- `docs/cuts.md`: what the Game Gear can and cannot hold, measured.
+- `generator/`: the program that makes the ROM out of a player's dump.
+- `docs/guide.md`: how the port is made, file by file, and how it is built, released and checked. **Start here.**
+- `docs/missing.md`: what is not as in the original. `docs/cuts.md`: what the Game Gear can and cannot hold, measured.
+- `docs/history.md`: the diary of the work, stage by stage.
 
 ## Related
 

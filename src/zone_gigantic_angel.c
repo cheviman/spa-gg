@@ -1,5 +1,6 @@
-/* spa-gg: Gigantic Angel's own objects, ported from spa's zone_gigantic_angel.c and badniks.c (the names in the comments are spa's). zone_gigantic_angel()
-   is their step: objects.c's calls it after the common objects'. The badniks and act 2's scene are in zone_gigantic_angel_badniks.c. */
+/* spa-gg: Gigantic Angel's own objects, ported from spa's zone_gigantic_angel.c and badniks.c (the names in the comments are spa's).
+   zone_gigantic_angel() is their step: objects.c's calls it after the common objects'. The badniks and act 2's
+   scene are in zone_gigantic_angel_badniks.c. */
 #include "object_code.h"
 #include "anim.h"
 #include "frames_gigantic_angel.h"
@@ -35,7 +36,7 @@ static void show_beside(Object *o, uint16_t frame, int16_t dx, uint8_t *held)
 /* Obj54_Body */
 static const Box platform_box = { -16, 0, 32, 16 };
 
-/* 58h, 59h, Obj_PltfrmMain: up and down, or left and right, between two places, three steps still at each end. b: the steps from one
+/* 58h, 59h, Obj_PltfrmMain: up and down, or left and right, between two places, two steps still at each end. b: the steps from one
    to the other (0: it never moves), a: the ones left */
 static void platform(Object *o)
 {
@@ -237,6 +238,8 @@ static void wheel_nearest(void)
 	zone.wheel_which = zone.wheel_n;
 }
 
+/* Its step: the first platform goes a pixel on, and from it each one is found, drawn and, with the player near, compared with the nearest so
+   far. Only that one is solid; while he stands on one, it is that one */
 static void wheel(Object *o)
 {
 	static const Box box = { -11, 0, 24, 8 };
@@ -386,8 +389,8 @@ static void switched(Object *o)
 
 /* ---- what throws him, hurts him or carries him ---- */
 
-/* Obj4F: its head comes down slowly and up at once, which throws the player on it, and its sparks fly to both sides.
-   ani: the step of its 73 */
+/* Obj4F: its head is 12 pixels down for 45 steps and then comes up in two, which throws the player on it; up there, its sparks fly to both
+   sides. ani: the step of its 73 */
 static void piston(Object *o)
 {
 	static const Box head = { -12, 0, 24, 24 };
@@ -589,10 +592,11 @@ static void nut(Object *o)
 	solid(o, &sides, 0x0C);
 }
 
-/* Obj5E, Obj5F: a tube. The player who goes in is held for 45 steps, taken along the act's points at 15 pixels a step, and let go: standing, or thrown
-   to the right, rolled (5Fh). Meanwhile his state is ST_HELD: it moves him by his speeds. last_x: the point he goes to, state 1: held, 2: on his way */
-#define SLOT2_BANK (*(volatile uint8_t *)0xFFFF)
+#define SLOT2_BANK (*(volatile uint8_t *)0xFFFF)        /* the bank at 8000h, where the act's points are */
 
+/* Obj5E, Obj5F: a tube. The player who goes in is held for 45 steps, taken along the act's points at 15 pixels a step, and let go: standing,
+   or thrown to the right, rolled (5Fh). Meanwhile his state is ST_HELD: it moves him by his speeds. last_x: the point he goes to, state
+   1: held, 2: on his way */
 static void tube(Object *o)
 {
 	static const Box mouth = { -5, -7, 12, 16 };
@@ -749,6 +753,7 @@ static void start(Object *o)
 	}
 }
 
+/* an arrow in the wall does nothing */
 static void arrow_step(Object *o)
 {
 	if (zone.reach)
@@ -796,7 +801,7 @@ static void each_object(void) __naked
 		ld	hl, #_objects
 		ld	b, #28                  ; OBJECTS
 	1$:
-		ld	a, (hl)
+		ld	a, (hl)                 ; HL: an object, B: how many are left; A: its type
 		cp	a, #0x18                ; ZONE_FIRST
 		jr	NC, 3$
 		cp	a, #0x12                ; BOSS
@@ -807,13 +812,13 @@ static void each_object(void) __naked
 		djnz	1$
 		ret
 	3$:
-		push	bc
+		push	bc                  ; one of the zone (gigantic_angel_object leaves the rest alone)
 		push	hl
 		sub	a, #0x4D                ; CONVEYOR
 		jr	C, 4$
 		cp	a, #0x61 - 0x4D + 1     ; NUT
 		jr	NC, 4$
-		ld	e, a
+		ld	e, a                    ; E: which one of steps
 		inc	hl
 		inc	hl
 		ld	a, (hl)                 ; its state
@@ -824,25 +829,26 @@ static void each_object(void) __naked
 		ld	bc, #5$
 		push	bc                      ; (the handler returns there)
 		ld	d, #0
-		ex	de, hl
+		ex	de, hl                  ; DE: the object, HL: its place in steps
 		add	hl, hl
 		ld	bc, #_steps
 		add	hl, bc
-		ld	c, (hl)
+		ld	c, (hl)                 ; BC: its step
 		inc	hl
 		ld	b, (hl)
-		ex	de, hl
-		push	bc
+		ex	de, hl                  ; HL: the object, what the step takes
+		push	bc                  ; (ret goes to the step)
 		ret
-	4$:
+	4$:                             ; a new one, or one that steps has not
 		call	_gigantic_angel_object
-	5$:
+	5$:                             ; the next one
 		pop	hl
 		pop	bc
 		jr	2$
 	__endasm;
 }
 
+/* The zone's step: act 2's scene until it is over, the arrows' cycle, the objects, and the boss while it is on */
 void zone_gigantic_angel(void) __banked
 {
 	if (zone.scene != SCENE_OVER)

@@ -1,4 +1,4 @@
-/* spa-gg: spa's functions of the sprites written by hand for the Game Gear, as src/spa_hand.c's (there what they are and
+/* spa-gg: spa's functions of the sprites written by hand for the Game Gear, as src/spa/spa_hand.c's (there what they are and
    how they are checked): the sprite objects' list and SpriteRAM made from it, the HUD, the objects' animations. What
    runs for every sprite of every step is in assembly on the Game Gear, with the same in C beside it: the PC's check
    runs the C, and the act's RAM, compared step by step with the one spa's own leaves, checks the assembly. */

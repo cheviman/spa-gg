@@ -65,7 +65,8 @@ static void plane_show(void)
 		sprites_draw(FRAME_PlaneFront * 4, x, y, plane.held + 1);
 }
 
-static void plane_dip(void)                     /* TlsPln_Dip */
+/* TlsPln_Dip: its dip goes to dip_target, 2 pixels a step at most, and its height with it */
+static void plane_dip(void)
 {
 	int8_t step = plane.dip_target - plane.dip;
 	if (step < -2)
@@ -76,7 +77,8 @@ static void plane_dip(void)                     /* TlsPln_Dip */
 	plane.o.y += step;
 }
 
-static void plane_solid(void)                   /* TlsPln_Solid */
+/* TlsPln_Solid: its top holds the player. Whoever stands on it goes by plane.stand, a pixel to the right each step, not by its point */
+static void plane_solid(void)
 {
 	static const Box body = { -18, -8 - SOLID_FEET, 36, 8 };
 	const uint8_t before = push_count;
@@ -106,6 +108,8 @@ static void plane_steer(void)
 		plane.o.y = PLANE_FLOOR;
 }
 
+/* The plane's step, by its state (TlsPln_FlyIn to TlsPln_FlyOff): it brings the player, stays under him over the act and, from X E00h on,
+   waits for him to stand on it; at EC0h he jumps off and it flies on out of the screen */
 static void plane_step(void)
 {
 	int16_t across;
@@ -202,7 +206,7 @@ static uint8_t left_behind(Object *o)
 	return 1;
 }
 
-/* Obj_ChkOffScrn */
+/* Obj_ChkOffScrn: 1 when it is on the screen, or so near */
 static uint8_t in_view(const Object *o, uint8_t half_width, uint8_t half_height)
 {
 	return (uint16_t)(o->x - cam.pos_x + half_width) < 160 + (half_width << 1)
@@ -308,6 +312,7 @@ static void balkiry(Object *o)
 		show_at(o, frame + 1, 0, &o->b);
 }
 
+/* The Nebula's bomb: straight down, 3 pixels a step, until it is off the screen */
 static void bomb_step(Object *o)
 {
 	move_y(o);
@@ -328,48 +333,48 @@ static uint8_t ring_seen(const Object *o) __naked
 {
 	(void)o;
 	__asm
-	ld	de, #4
+	ld	de, #4                  ; HL: the object
 	add	hl, de
-	ld	e, (hl)                 ; its x
+	ld	e, (hl)                 ; DE: its x
 	inc	hl
 	ld	d, (hl)
 	inc	hl
-	ld	c, l
+	ld	c, l                    ; BC: where its y is, for later
 	ld	b, h
-	ld	hl, (_cam)
+	ld	hl, (_cam)              ; the left edge of the screen
 	ex	de, hl
 	or	a, a
 	sbc	hl, de
 	ld	de, #8
 	add	hl, de
-	ld	(_zone_ram), hl
-	ld	a, h
+	ld	(_zone_ram), hl         ; ring_x: from the left edge, and 8 more
+	ld	a, h                    ; on the screen from 0 to 175: 160 pixels and 8 at each side
 	or	a, a
 	jr	NZ, 1$
 	ld	a, l
 	cp	a, #176
 	jr	NC, 1$
-	ld	a, (bc)                 ; its y
+	ld	a, (bc)                 ; DE: its y
 	ld	e, a
 	inc	bc
 	ld	a, (bc)
 	ld	d, a
-	ld	hl, (_cam + 2)
+	ld	hl, (_cam + 2)          ; the bottom line of the screen
 	ld	bc, #0x97 + 8
 	add	hl, bc
 	or	a, a
 	sbc	hl, de
-	ld	(_zone_ram + 2), hl
-	ld	a, h
+	ld	(_zone_ram + 2), hl     ; ring_y: from the top line, y down, and 8 more
+	ld	a, h                    ; and the same 176 of them
 	or	a, a
 	jr	NZ, 1$
 	ld	a, l
 	cp	a, #176
 	jr	NC, 1$
-	ld	a, #1
+	ld	a, #1                   ; it is on the screen
 	ret
 1$:
-	xor	a, a
+	xor	a, a                    ; it is not
 	ret
 	__endasm;
 }
@@ -442,6 +447,7 @@ static void start(Object *o)
 	}
 }
 
+/* An object's step, by its type (object_loop.h's step_all calls it). The rings are looked for on the screen first: most are far off */
 static void step_one(Object *o)
 {
 	uint8_t type = o->type;
@@ -485,6 +491,7 @@ static void step_one(Object *o)
 
 #include "object_loop.h"
 
+/* The zone's step: its objects, then the plane, whose sprites are to be the last ones */
 void zone_sky_chase(void) __banked
 {
 	step_all();

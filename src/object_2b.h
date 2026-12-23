@@ -18,6 +18,7 @@ static void timed_door_start(Object *o)
 	o->timer = ARG(o, 3) + 1;
 }
 
+/* its step: it moves, or waits, wherever the screen is; it is only shown and solid near it */
 static void timed_door(Object *o)
 {
 	if (!o->state)

@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parents[1]
 PROGRAM = "Sonic Pocket Adventure GG Generator"
 GENERATOR = ("make_rom.py", "captures.py", "captures.dat", "sound_driver.py", "assemble.py", "program.dat", "layout.json")
 # the tools the generator runs (make_rom.py), and with them the ones they import
-TOOLS = ("convert", "convert_chaotic_space", "convert_player", "convert_pictures", "convert_sound", "convert_special", "convert_ending",
+TOOLS = ("convert", "convert_chaotic_space", "convert_player", "convert_pictures", "convert_sound", "convert_special", "convert_puzzle", "convert_ending",
          "convert_boss_last_utopia", "pack_acts", "convert_boss", "convert_last_utopia_end")
 DECOMP = ("tools/forms", "tools/core/asset_formats.py", "tools/extract_assets.py", "symbols.txt", "assets.txt", "asset_names.txt")
 ALLOWED = {".py", ".txt", ".json", ".dat", ".png"}

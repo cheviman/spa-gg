@@ -1,8 +1,8 @@
-"""spa-gg: checks the hand-written functions (src/spa_hand.c, tools/build.py's SPA_HAND) against spa's own on the PC.
+"""spa-gg: checks the hand-written functions (src/spa/spa_hand.c, tools/build.py's SPA_HAND) against spa's own on the PC.
 
     py tools/check_hand.py [FUNCTION...] [--fuzz N] [--seed S]
 
-Builds tools/host/hand.c with src/spa_hand.c (each hand function renamed hand_Name, tools/host/hand/spa_program.h
+Builds tools/host/hand.c with src/spa/spa_hand.c (each hand function renamed hand_Name, tools/host/hand/spa_program.h
 for the Game Gear's header) and spa-decomp's MSVC libraries (Visual Studio Build Tools' cl, as tools/host_test.py),
 then runs it on act 1's dumps (build/ref/dumps/zone1, the work RAM of the odd frames of ngpref's zone1 recording)
 for each function: the dump's own state and N fuzzed ones a frame. Exit 1 if any case differs."""
@@ -42,7 +42,7 @@ def build(functions, out):
         ""]))
     # a copy, so that program.h's own includes (ngp/game.h) are spa-decomp's, not src/'s beside spa_hand.c
     for name in ("spa_hand.c", "spa_sprites.c", "spa_hand.h"):
-        (out / name).write_bytes((HERE / "src" / name).read_bytes())
+        (out / name).write_bytes((HERE / "src" / "spa" / name).read_bytes())
     for old in out.glob("*.obj"):
         old.unlink()
     result = subprocess.run(["cmd.exe", "/c", str(script)], capture_output=True, text=True, errors="replace")

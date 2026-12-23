@@ -15,6 +15,7 @@
 #include "anim.h"
 #include "level.h"
 #include "sprites.h"
+#include "screens.h"
 #define FADE_STEPS 16
 
 extern const unsigned char picture_first_bank;
@@ -33,40 +34,41 @@ volatile unsigned char picture_shown;
 #define LINES (set_at + 4)                      /* the set's, in the mapped bank */
 #define MAPS ((const unsigned int *)(set_at + 0x44))
 #define PICTURE_CELLS (20 * 18)
-#define FIRE (PORT_A_KEY_1 | PORT_A_KEY_2 | START)
-#define START 0x80                              /* wait_frame's: the Game Gear's START */
 
 __sfr __at 0x00 start_port;                     /* bit 7: START, 0 when it is held */
-static unsigned char last_keys, pressed;
+unsigned char last_keys, pressed;
+unsigned char screen_buffer[SCREEN_BUFFER];
 
-/* Sonic 3's cheat, from the port's splash (the pad is not read while SEGA sounds) until PRESS 1: up, up, down, down, up, up, up, up. Until the console is off OPTIONS has LEVEL SELECT, and
-   START with button 2 held the acts' cards (pictures_select) */
+/* Sonic 3's cheat, from the port's splash (the pad is not read while SEGA sounds) until PRESS 1: up, up, down, down, up, up, up, up.
+   Until the console is off OPTIONS has LEVEL SELECT, and START with button 2 held the acts' cards (pictures_select) */
 #define CHEAT_KEYS 8
 unsigned char cheat_on;
 static unsigned char cheat_at;                  /* how many of them are in, from 1; 0: nobody looks */
 static const unsigned char *set_at;
 static const struct { unsigned char bank; unsigned int at; unsigned char number; } card_places[] = { CARD_PLACES };
-static unsigned char dark[64];                  /* the 2 lines of colours, darker */
-static unsigned char song_late;                 /* the frames until the menus' song starts (DoDelayedBGM), 0: none to start */
+extern unsigned char screens_ram[3][64];        /* ending.c's, lent: they are never on at once */
+#define dark screens_ram[2]                     /* the 2 lines of colours, darker */
+unsigned char song_late;
 typedef struct { unsigned char bank; unsigned int at, tiles; } Run;            /* some of a picture's tiles; its bank, from the first set's */
 typedef struct { unsigned char column, row, columns, rows; } Cells;
 
 /* count bytes (0: 256) to VRAM, in VBLANK or with the screen off */
-static void vram_out(unsigned int address, const unsigned char *from, unsigned char count) __naked
+void vram_out(unsigned int address, const unsigned char *from, unsigned char count) __naked
 {
 	(void)address; (void)from; (void)count;
 	__asm
-		ld	a, l
+		; at the entry HL: the address in VRAM; DE: the bytes; count, one byte, on the stack after the return
+		ld	a, l                ; the address to the VDP: its low byte, then the high one with the bit that says to write
 		out	(0xBF), a
 		ld	a, h
 		or	a, #0x40
 		out	(0xBF), a
-		pop	hl
+		pop	hl                  ; the return, put back once count is off the stack
 		dec	sp
 		pop	bc                  ; b = count
 		push	hl
 		ex	de, hl
-		ld	c, #0xBE
+		ld	c, #0xBE            ; the data port: the B bytes at HL go out to it
 		otir
 		ret
 	__endasm;
@@ -89,13 +91,15 @@ static void put_cells(const unsigned int *from, const Cells *at)
 		vram_out(address, (const unsigned char *)from, columns * 2);
 }
 
-static void put_tiles(unsigned int number, const unsigned char *tiles, unsigned int count)
+/* Tiles to VRAM from the tile number on, with the screen off. They go 8 at a time: up to 7 more than count are written */
+void put_tiles(unsigned int number, const unsigned char *tiles, unsigned int count)
 {
 	const unsigned int end = number + count;
 	for (; number < end; number += 8, tiles += 256)
 		vram_out(number * 32, tiles, 0);
 }
 
+/* A picture's tiles from tile 0 on, each run of them out of its bank, which stays mapped */
 static void put_runs(const Run *run, unsigned char runs)
 {
 	unsigned int number = 0;
@@ -106,14 +110,12 @@ static void put_runs(const Run *run, unsigned char runs)
 	}
 }
 
-/* the screen off and black, and a set's bank */
-static void hide(unsigned char set, unsigned int at, unsigned char scroll)
+/* the screen off and black, with no sprites; scroll: its Y */
+void screen_off(unsigned char scroll)
 {
 	picture_shown = 1;
-	set_at = (const unsigned char *)at;
 	SMS_waitForVBlank();
 	SMS_displayOff();
-	SMS_mapROMBank(picture_first_bank + set);
 	SMS_setBGScrollX(0);
 	SMS_setBGScrollY(scroll);
 	SMS_initSprites();
@@ -121,6 +123,14 @@ static void hide(unsigned char set, unsigned int at, unsigned char scroll)
 	memset(dark, 0, sizeof dark);               /* black until it is there */
 	GG_loadBGPalette(dark);
 	GG_loadSpritePalette(dark);
+}
+
+/* the screen off, and a set's bank */
+static void hide(unsigned char set, unsigned int at, unsigned char scroll)
+{
+	set_at = (const unsigned char *)at;
+	screen_off(scroll);
+	SMS_mapROMBank(picture_first_bank + set);
 }
 
 /* a set's first picture, the screen off, and the scroll; around it, its first cell */
@@ -136,7 +146,7 @@ static void put_hidden(unsigned char set, unsigned int at, unsigned char scroll)
 }
 
 /* the screen on, with the lines of colours at lines */
-static void show_picture(const unsigned char *lines)
+void show_picture(const unsigned char *lines)
 {
 	SMS_waitForVBlank();
 	GG_loadBGPalette(lines);
@@ -144,6 +154,7 @@ static void show_picture(const unsigned char *lines)
 	SMS_displayOn();
 }
 
+/* A set's first picture, on the screen, with the lines of colours at lines */
 static void put_picture_at(unsigned char set, unsigned int at, const unsigned char *lines, unsigned char scroll)
 {
 	put_hidden(set, at, scroll);
@@ -153,6 +164,7 @@ static void put_picture_at(unsigned char set, unsigned int at, const unsigned ch
 #define put_picture(set, lines, scroll) put_picture_at(set, 0x8000, lines, scroll)
 #define FIRST_LINES ((const unsigned char *)0x8004)     /* put_picture's lines: the set is not set yet */
 
+/* A frame of the cheat: the direction just pressed against the one that comes next */
 static void cheat_step(void)
 {
 	const unsigned char key = pressed & (PORT_A_KEY_UP | PORT_A_KEY_DOWN | PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT);
@@ -174,7 +186,7 @@ static void cheat_step(void)
 }
 
 /* a VBLANK more; not 0 when a button has just been pressed (pressed has the pad's directions too) */
-static unsigned char wait_frame(void)
+unsigned char wait_frame(void)
 {
 	unsigned char keys;
 	SMS_waitForVBlank();
@@ -189,7 +201,8 @@ static unsigned char wait_frame(void)
 	return pressed & FIRE;
 }
 
-static unsigned char wait_frames(unsigned char frames)
+/* So many frames, or until a button is pressed: 1 then */
+unsigned char wait_frames(unsigned char frames)
 {
 	for (; frames; frames--)
 		if (wait_frame())
@@ -197,29 +210,35 @@ static unsigned char wait_frames(unsigned char frames)
 	return 0;
 }
 
-/* the mapped set's colours, level fifteenths of them, to dark */
-static void darken(unsigned char level)
+/* 64 bytes of colours, level fifteenths of the way from to (0: black, 15: white), to dark */
+void shade(const unsigned char *lines, unsigned char level, unsigned char to)
 {
 	unsigned char scale[16], i, c;
 	for (i = 0; i < 16; i++)
-		scale[i] = i * level / 15;
+		scale[i] = to ? 15 - (15 - i) * level / 15 : i * level / 15;
 	for (i = 0; i < 64; i++)
 	{
-		c = LINES[i];
+		c = lines[i];
 		dark[i] = scale[c & 15] | scale[c >> 4] << 4;
 	}
 }
 
-/* down to black, a fifth every 6 frames, as spa's */
-static void fade_out(void)
+/* dark on the screen */
+void show_shade(void)
+{
+	GG_loadBGPalette(dark);
+	GG_loadSpritePalette(dark + 32);
+}
+
+/* down to black, or up to white (15), a fifth every 6 frames, as spa's */
+void fade_out(const unsigned char *lines, unsigned char to)
 {
 	unsigned char level;
 	for (level = 5; level--;)
 	{
-		darken(level * 3);
+		shade(lines, level * 3, to);
 		wait_frames(6);
-		GG_loadBGPalette(dark);
-		GG_loadSpritePalette(dark + 32);
+		show_shade();
 	}
 }
 
@@ -254,10 +273,10 @@ static void title_strip(unsigned int at, unsigned char row, unsigned char rows)
 	SMS_mapROMBank(picture_first_bank + TITLE);
 }
 
-/* the title's text: 0 none, 1 the copyright, 2 PRESS 1 too, 3 the menu on START, 4 on OPTIONS; 5 to 7 the one with CONTINUE, on each */
+/* the title's text: 0 none, 1 the copyright, 2 PRESS 1 too, 3 the menu, 4 the one with CONTINUE */
 static void title_text(unsigned char text)
 {
-	title_strip(TITLE_TEXTS + text * 80, 14, 4);
+	title_strip(TITLE_TEXTS + text * 100, 13, 5);
 }
 
 static unsigned char title_frame, title_hand;
@@ -280,13 +299,24 @@ static unsigned char title_wait(void)          /* a frame of the title, its hand
 	return fire;
 }
 
+/* the menu's arrow at a line, two sprites; its tiles are the title's first two */
+static void title_arrow(unsigned char y)
+{
+	SMS_initSprites();
+	SMS_addSprite(48 + 40, 24 + y - 1, 0);
+	SMS_addSprite(48 + 40, 24 + 8 + y - 1, 1);
+	wait_frame();
+	SMS_copySpritestoSAT();
+}
+
 #define OPTION_COUNT 7
 #define PLAY_AS 3
 #define SOUND_TEST 4
 #define LEVEL_SELECT 5
 #define EXIT 6
 
-static unsigned char picked;                   /* LEVEL SELECT's or CONTINUE's: the act from 1, or PICKED_SPECIAL and the special stage from 0; 0: none */
+/* LEVEL SELECT's or CONTINUE's: the act from 1, or PICKED_SPECIAL and the special stage from 0; 0: none */
+static unsigned char picked;
 static unsigned char level_at;                  /* its cursor */
 
 /* a level's row, with the cursor or as its page has it */
@@ -363,6 +393,8 @@ static unsigned char scratch_steps(unsigned char song, unsigned int left)
 	return steps[song];
 }
 
+/* The SOUND TEST until EJECT (button 2 presses it). at: the hand's button, down: the one that is down, for press steps more, lit: the
+   one that stays lit; left: the steps to the end of the song played, if it ends; move: the step of Sonic's scratch, FFh: none */
 static void sound_test(void)
 {
 	static const Run runs[] = { SOUND_RUNS };
@@ -485,8 +517,8 @@ static void sound_test(void)
 	}
 }
 
-/* GAME OPTION: up and down, left, right or 1 to change one (PLAY AS, not with 1); 2, or 1 on EXIT, to leave. Its strips: each option's values without the
-   cursor, then with it. Without the cheat there is no LEVEL SELECT, and EXIT is in its rows */
+/* GAME OPTION: up and down, left, right or 1 to change one (PLAY AS, not with 1); 2, or 1 on EXIT, to leave. Its strips: each option's
+   values without the cursor, then with it. Without the cheat there is no LEVEL SELECT, and EXIT is in its rows */
 static void show_option(unsigned char option, unsigned char on)
 {
 	static const unsigned char rows[OPTION_COUNT] = { 3, 5, 7, 9, 11, 13, 15 }, first[OPTION_COUNT] = { 0, 4, 8, 14, 20, 22, 18 },
@@ -511,7 +543,8 @@ static void show_option(unsigned char option, unsigned char on)
 	put_rows(MAPS + PICTURE_CELLS + strip * 40, option, 2);
 }
 
-static unsigned char options(void)              /* 1: a level was picked */
+/* The options' screen until it is left; START works as button 1. 1: LEVEL SELECT picked an act or a special stage */
+static unsigned char options(void)
 {
 	unsigned char at = 0, was, i;
 again:
@@ -629,6 +662,7 @@ static void put_act_1(unsigned char act, unsigned char lit)
 	put_zone_cells(ZONE_ACT1 + (ONE_ACT(act) ? 2 : act & 1 ? 0 : lit) * 16, &line);
 }
 
+/* ACT 2's line; its third strip when the zone has one act or the save has not come to its second */
 static void put_act_2(unsigned char act, unsigned char lit)
 {
 	static const Cells line = { 12, 6, 8, 3 };
@@ -642,12 +676,14 @@ static void put_cursor(unsigned char act, unsigned char colour)
 	put_zone_cells(ZONE_CURSOR + (ONE_ACT(act) ? 0 : 1 + (act & 1) * 2 + colour) * 10, &before);
 }
 
+/* The first act of the zone after act's; the first zone again after the last one the save has come to */
 static unsigned char next_zone(unsigned char act)
 {
 	const unsigned char next = act == 8 || act >= 12 ? act + 1 : (act & 0xFE) + 2;     /* (9: 10) */
 	return next > save_cleared || next > 13 ? 0 : next;
 }
 
+/* The first act of the zone before act's; from the first zone, the last one the save has come to */
 static unsigned char zone_before(unsigned char act)
 {
 	if (act < 2)
@@ -661,7 +697,8 @@ static unsigned char zone_before(unsigned char act)
 	return act == 9 || act == 13 ? act : act & 0xFE;
 }
 
-static unsigned char zones(void)                /* not 0: an act was picked */
+/* CONTINUE's screen, on the save's next act. Not 0: an act was picked, picked; 0: button 2, back to the title */
+static unsigned char zones(void)
 {
 	enum { COMES, CHOOSES, FLASHES, GOES } state;
 	unsigned char act = save_next < 13 ? save_next : 13, level, lit, dim, blink, timer = ZONE_FLASH, keys, line, shown_line, cursor, shown_cursor;
@@ -682,7 +719,7 @@ again:
 			level++;
 		else if (state == GOES)
 			level--;
-		darken(level);
+		shade(LINES, level, 0);
 		line = act << 1 | lit;
 		wait_frame();
 		keys = pressed;
@@ -762,6 +799,7 @@ static unsigned char demo, demo_left;
 static const unsigned char *demo_at;
 static unsigned int demo_steps;
 
+/* The demos in turn, the first one first: the next one's pad from its start. Its number, 1 or 2 */
 static unsigned char demo_start(void)
 {
 	demo = demo == 1 ? 2 : 1;
@@ -771,6 +809,7 @@ static unsigned char demo_start(void)
 	return demo;
 }
 
+/* The pad (PAD_...) the demo holds in this step of the act; FFh once its steps are over */
 unsigned char pictures_demo(void) __banked
 {
 	const unsigned char keys = *demo_at;
@@ -787,10 +826,13 @@ unsigned char pictures_demo(void) __banked
 	return keys;
 }
 
+/* The logo, the splash, the ring, the title and its menu, with what the menu opens. 0: into the game, by START or with an act in picked
+   (pictures_select tells which), the screen off; 1 or 2: the demo to play, after 30 seconds with no key in the title */
 unsigned char pictures_opening(unsigned char title) __banked
 {
 	unsigned char i, at;
-	const unsigned char lines = save_next == 0xFF ? 2 : 3;
+	static const unsigned char tops[2][4] = { MENU_TOPS };
+	const unsigned char saved = save_next != 0xFF, lines = saved ? 4 : 3;       /* START, CONTINUE with a save, PUZZLE, OPTIONS */
 	picked = 0;
 	last_keys = 0xFF;
 	cheat_at = !cheat_on;
@@ -803,10 +845,10 @@ unsigned char pictures_opening(unsigned char title) __banked
 			sound_sega();
 			wait_frames(20);
 		}
-		fade_out();
+		fade_out(LINES, 0);
 		put_picture(SPLASH, FIRST_LINES, 0);
 		wait_frames(150);
-		fade_out();
+		fade_out(LINES, 0);
 	}
 	put_picture(RING, FIRST_LINES, RING_SCROLL);
 	OBJECT_SOUND(0x83);
@@ -834,10 +876,12 @@ unsigned char pictures_opening(unsigned char title) __banked
 	}
 	cheat_at = 0;
 	OBJECT_SOUND(0x80);
-	at = lines - 2;                             /* (CONTINUE, when there is) */
+	at = saved;                                 /* (CONTINUE, when there is) */
+	SMS_useFirstHalfTilesforSprites(1);
 	for (;;)
 	{
-		title_text((lines == 3 ? 5 : 3) + at);
+		title_text(3 + saved);
+		title_arrow(tops[saved][at]);
 		for (;;)
 		{
 			title_wait();
@@ -866,6 +910,13 @@ unsigned char pictures_opening(unsigned char title) __banked
 				i = options();
 				save_write();
 			}
+			else if (at == lines - 2)
+			{
+				sound_song = SOUND_FADE;
+				song_late = 32;
+				puzzle_room();
+				i = 0;
+			}
 			else                                /* START; or CONTINUE, which with no act ended is the same */
 				i = !at || !save_cleared || zones();
 			song_late = 0;
@@ -882,12 +933,14 @@ unsigned char pictures_opening(unsigned char title) __banked
 	}
 	SMS_waitForVBlank();
 	SMS_displayOff();
+	SMS_useFirstHalfTilesforSprites(0);
 	picture_shown = 0;
 	return 0;
 
 demo:
+	SMS_useFirstHalfTilesforSprites(0);
 	sound_song = SOUND_NO_SONG;
-	fade_out();
+	fade_out(LINES, 0);
 	return demo_start();
 }
 
@@ -904,8 +957,11 @@ static const unsigned char *pose_from;          /* what is left to send of pose_
 static unsigned int pose_to, sonic_x;           /* (his X by 16) */
 static unsigned char sonic_y, strip_row, strip_due;
 static const unsigned int *strip_from;
-static unsigned char shown_pieces[80], shown_count, next_pieces[80];
+static unsigned char shown_count;
+#define next_pieces screens_ram[0]              /* (80 bytes: some of [1] too) */
+#define shown_pieces screen_buffer
 
+/* Another pose for Sonic: send_pose is to bring its tiles to the buffer that is not shown. The same as the last asked for: nothing */
 static void ask_pose(unsigned char pose)
 {
 	const unsigned char *entry;
@@ -946,6 +1002,7 @@ static void send_pose(unsigned char chunks)
 	}
 }
 
+/* Three rows of the continue's cells for the screen's row: continue_step sends them in its next VBLANK, before any tiles */
 static void put_strip(unsigned int at, unsigned char row)
 {
 	strip_from = MAPS + at;
@@ -982,6 +1039,8 @@ static unsigned char continue_step(void)
 	return keys | pressed;
 }
 
+/* The continue screen: nine numbers of 32 steps each, one less for each press of 2. Sonic taps his foot, then worries; with 1
+   or START he runs off and it is 1; when the time is out he lies down and it is 0 */
 unsigned char pictures_continue(unsigned char left) __banked
 {
 	static const unsigned char feet_steps[4] = { 6, 3, 6, 3 }, feet[4] = { 0, 1, 2, 1 };
@@ -1005,7 +1064,7 @@ unsigned char pictures_continue(unsigned char left) __banked
 	{
 		ask_pose(0);
 		SMS_mapROMBank(picture_first_bank + CONTINUE);
-		darken(level * 3);
+		shade(LINES, level * 3, 0);
 		continue_step();
 		continue_step();
 		GG_loadBGPalette(dark);
@@ -1100,7 +1159,7 @@ unsigned char pictures_continue(unsigned char left) __banked
 	continue_step();
 	sound_song = SOUND_NO_SONG;
 	SMS_mapROMBank(picture_first_bank + CONTINUE);
-	fade_out();
+	fade_out(LINES, 0);
 	SMS_waitForVBlank();
 	SMS_displayOff();
 	picture_shown = 0;
@@ -1117,6 +1176,7 @@ unsigned char pictures_continue(unsigned char left) __banked
 
 static unsigned char card_bank, card_number, card_pose, card_x, sonic_card_x, act_card_x;   /* (card_x: how far to the right the name is) */
 
+/* A picture of the cards' sprites at the screen's (x, y), y down, into the SAT: its pieces are X, Y and tile. Their bank is mapped */
 static void card_image(unsigned char image, unsigned char x, unsigned char y)
 {
 	const unsigned char *piece = (const unsigned char *)CARD_SPRITES + 4 + image * 3;
@@ -1170,6 +1230,7 @@ static void put_card(unsigned char act, unsigned char coming)
 	show_picture(LINES);
 }
 
+/* The act START goes to (pictures.h): what was picked in the menu; or, the cheat in and 2 held, the acts' cards one by one; or the first act */
 unsigned char pictures_select(void) __banked
 {
 	unsigned char act = 0, was = 0xFF, now;
@@ -1203,6 +1264,8 @@ static unsigned char act_song_number(void)      /* (pictures_card's act is a num
 	return act.song;
 }
 
+/* An act's card, 67 steps: the name slides in, the song starts, ACT n comes, Sonic takes his pose and all goes out. The screen is left off, and
+   act_fade set: the act comes in from white */
 void pictures_card(unsigned char act) __banked
 {
 	unsigned char step;
@@ -1253,6 +1316,8 @@ void pictures_card(unsigned char act) __banked
 	picture_shown = 0;
 }
 
+/* A step of the fade from white: act_fade less one, and the act's 32 colours that much of the way to white, through the text's colours
+   (level.h). If the VBLANK has not taken the last ones it waits for the next step */
 void pictures_fade(void) __banked
 {
 	unsigned char part[16], n;
@@ -1279,6 +1344,8 @@ void pictures_fade(void) __banked
 
 __sfr __at 0xBE vram_data;
 __sfr __at 0xBF vram_control;
+/* The pause's band: on, three rows of the name table are kept in level_text_tiles and written over, with PAUSE in the middle of the screen;
+   off, they are put back. It waits for a VBLANK and holds the interrupts off meanwhile */
 void pictures_pause(unsigned char on) __banked
 {
 	static unsigned char first_row, letters;

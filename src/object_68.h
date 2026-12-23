@@ -8,6 +8,7 @@
 
 #define MOVING_SPIKES 0x68
 
+/* its list point is the first spike's: x goes to the row's middle, for its boxes */
 static void moving_spikes_start(Object *o)
 {
 	o->a = ARG(o, 1);
@@ -15,6 +16,8 @@ static void moving_spikes_start(Object *o)
 	o->x += o->b - 6;                           /* its middle */
 }
 
+/* Its step: the cycle goes on wherever the screen is. Out or half out it is shown spike by spike, its points hurt and its body is solid
+   at its sides */
 static void moving_spikes(Object *o)
 {
 	Box box;

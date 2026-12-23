@@ -42,6 +42,7 @@ typedef char fits[CC_ZONE_RAM + sizeof(BossRam) + sizeof(BossKeep) <= ZONE_RAM ?
 
 static const Box body_box = { -16, -11, 34, 33 }, point_box = { -13, -19, 28, 8 }, floor_box = { -40, 0, 80, 16 };
 
+/* Eggman's face from this step on (NO_FACE to LOOK), from its first frame */
 static void face(uint8_t to)
 {
 	fight.face = to;
@@ -78,8 +79,8 @@ static uint8_t bounced(uint8_t angle)
 	return angle + (object_random() & 3) - 1;
 }
 
-/* 1 when the level is there, 4 pixels deep in the side of BodyBox (-18, -18, 38, 42) it goes to. (Obj_HbWallChk and Obj_HbFloorChk look
-   at all the sides: the others change nothing) */
+/* 1 when the level is there, 4 pixels deep in the side of BodyBox (-18, -18, 38, 42) it goes to, looked at from that side's two corners.
+   (Obj_HbWallChk and Obj_HbFloorChk look at all the sides: the others change nothing) */
 static uint8_t wall(const Object *o, uint8_t left)
 {
 	const uint16_t x = left ? o->x - 18 : o->x + 19;
@@ -94,6 +95,7 @@ static uint8_t wall(const Object *o, uint8_t left)
 	return 0;
 }
 
+/* as wall, for the floor (under) or the ceiling */
 static uint8_t ground(const Object *o, uint8_t under)
 {
 	const uint16_t y = under ? o->y - 18 : o->y + 23;
@@ -111,6 +113,7 @@ static uint8_t ground(const Object *o, uint8_t under)
 	return 0;
 }
 
+/* its speed from now on, also the one it goes back to after a hit, and its band's (what band_step goes up by each step) */
 static void fastest(uint16_t speed, uint8_t band)
 {
 	fight.base = fight.move = speed;
@@ -125,6 +128,7 @@ static void stop(uint8_t steps)
 	face(LOOK);
 }
 
+/* it touched the player: Eggman laughs, and it does not stop to go for him for another CHARGE_EVERY steps */
 static void laughs(void)
 {
 	fight.charge = CHARGE_EVERY;
@@ -204,6 +208,8 @@ again:
 	return 0;
 }
 
+/* the BOSS object's step, by its state: the trigger (TOUCH) until he touches it, then the boss from its entry to its escape (GONE);
+   timer: the steps left of the state */
 static void boss(Object *o)
 {
 	if (o->state == TOUCH)
@@ -323,6 +329,7 @@ static void boss_floor(Object *o)
 		solid(o, &floor_box, 1);
 }
 
+/* a step of the boss, its floor or an explosion: zone_cosmic_casino.c's steps[] has it for the three types */
 void cosmic_casino_boss(Object *o) __banked
 {
 	if (o->type == BOSS)
@@ -333,13 +340,14 @@ void cosmic_casino_boss(Object *o) __banked
 		boss_boom_step(o);
 }
 
-/* after all the objects: spa's explosions go over the body */
+/* after all the objects: spa's explosions go over the body. Its three frames, or the escape's one, and the lost rings */
 void cosmic_casino_boss_show(void) __banked
 {
 	Object *o = fight.at;
 	uint16_t top = FRAME_CCBossTop;
 	uint8_t step;
-	const uint8_t lit = (zone_ram[0] & 15) < 4; /* Boss2_PalScr's lights: 2 steps blue, 2 cyan, 2 blue, 10 dark; here only the cyan */
+	/* Boss2_PalScr's lights, by the zone's cycle: 2 steps blue, 2 cyan, 2 blue, 10 dark; here 4 cyan and 12 dark */
+	const uint8_t lit = (zone_ram[0] & 15) < 4;
 
 	if (o->state >= HOLD)
 	{

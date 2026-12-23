@@ -1,13 +1,13 @@
-/* spa-gg's main loop. The game steps every 2 VBLANKs as spa does (system.c's Gbl_FrameLoop and WaitSomeFrames):
-   VRAM is sent at a step's VBLANK, then the step runs, with 2 frames for it; the next flush waits for the second
-   VBLANK since this one. A step that takes longer waits for the next VBLANK (the game slows down; spa's
-   WaitSomeFrames would go on at once, and the flush would come in the middle of a screen, where the VDP loses
-   writes). The frame interrupt sends tiles in the other VBLANKs (count_vblank).
+/* spa-gg's main loop. The game steps every 2 VBLANKs as spa does (system.c's Gbl_FrameLoop and WaitSomeFrames).
+   A step leaves what it shows (level_commit, sprites_commit) and the next one runs at once; the frame interrupt sends it to
+   VRAM in the second VBLANK since the last one sent, or in the first after it that finds it ready (count_vblank). Never
+   out of a VBLANK: spa's WaitSomeFrames, late, goes on at once, and that would be in the middle of a screen,
+   where the VDP loses writes. The frame interrupt sends tiles in the other VBLANKs.
 
    What a step does is the build's (tools/build.py):
    - PLAY (the default): the player from spa's first dump of the act, on the pad; the camera follows him and the
      sprites show his frame (stage 4).
-   - SPA (with PLAY, tools/build.py --spa): spa's decompiled C is the game (src/spa_play.c), from the act's full dump
+   - SPA (with PLAY, tools/build.py --spa): spa's decompiled C is the game (src/spa/spa_play.c), from the act's full dump
      on the pad; its waits are play_frame, which flushes, raises spa's VBlank interrupt and moves the screen to spa's
      camera. The main loop below is not reached.
    - TEST: the player from tools/make_test.py's or make_chain_test.py's records, pads and cameras; tools/
@@ -103,7 +103,7 @@ unsigned int campath_step;                      /* the path's steps made (tools/
 #ifndef SPA
 __sfr __at 0x7E vdp_line;                       /* the V counter: VBLANK is its C0 to DA, D5 to FF */
 #endif
-volatile unsigned char step_running;            /* the step has not ended */
+volatile unsigned char step_running;            /* the step has not ended (only --spa's play_frame sets it) */
 volatile unsigned char step_ready;              /* a step has ended and is not on the screen yet */
 volatile unsigned char flushed;                 /* vblanks at the last flush */
 #if defined(PLAY) && !defined(SPA)
@@ -196,6 +196,7 @@ static unsigned char in_act(void)
 	return RAM8(0x6684UL) != 0 && RAM8(0x67D2UL) == cur_level;
 }
 
+/* A frame of spa's: the wait, the flush, spa's VBlank interrupt, and its camera's or its screens' picture (see above) */
 void play_frame(void)
 {
 	unsigned char control, bank, now;
@@ -325,6 +326,7 @@ static unsigned char opening(void)
 	unsigned char act;
 	for (;;)
 	{
+		puzzle_keep(0);                         /* (a demo's, or an act's that was left) */
 		demo = pictures_opening(demo_quit);
 		act = demo ? (demo == 1 ? 0 : 4) : pictures_select();
 		demo_quit = 0;
@@ -343,13 +345,13 @@ static unsigned char opening(void)
 }
 #endif
 
-/* What follows an act's end: after a death the act again, with a life less; with no lives left the continue screen (Game_Continue)
-   and the act from its start; after the signpost the next act, and after the last one its ending; then, or with no continue taken, the title and a new game. DIRECT (tools/build.py --direct, the tests' ROM) has no
-   pictures: the acts go round. The screen is off, and the frame interrupt held off until level_start has the whole window
-   in: it writes to the VDP too */
 #ifdef DIRECT
 unsigned char test_act;                         /* the checks poke it: the act that follows a death, from 1 */
 #endif
+/* What follows an act's end: after a death the act again, with a life less; with no lives left the continue screen (Game_Continue)
+   and the act from its start; after the signpost the next act, and after the last one its ending; then, or with no continue taken, the
+   title and a new game. A demo's end is the title too. DIRECT (tools/build.py --direct, the tests' ROM) has no pictures: the acts go
+   round. The screen is off, and the frame interrupt held off until level_start has the whole window in: it writes to the VDP too */
 static void act_again(void)
 {
 	unsigned char next = act_number, over = 0, more = 0;
@@ -377,7 +379,12 @@ static void act_again(void)
 	if (demo)
 		over = 1;
 	else if (cleared)
+	{
+		puzzle_keep(1);
 		save_act(over ? act_number : next);
+	}
+	else if (over)                              /* (the last life: the parts of this act are lost, as in spa) */
+		puzzle_keep(0);
 	if (over && !demo && !cleared && continue_count && pictures_continue(continue_count))
 	{
 		over = 0;
@@ -457,6 +464,9 @@ static void act_again(void)
 }
 #endif
 
+/* The start (the save, the title and the act picked there, its first screen), then the loop for good, a step each time: it waits for the
+   frame interrupt to have taken the step before the last, leaves it the last one (step_ready) and runs the next. In PLAY's step: the
+   player, the camera, the level, the counters, and last the objects, which act on him for his next step */
 void main(void)
 {
 #if !defined(TEST) && !defined(CAMPATH)

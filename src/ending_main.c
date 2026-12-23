@@ -12,12 +12,14 @@ void save_write(void) __banked
 {
 }
 
+/* the frame interrupt: what these scenes need of main.c's */
 static void count_vblank(void)
 {
 	vblanks++;
 	sound_frame();
 }
 
+/* ENDING_FIRST: 0 the bad ending, 1 the good one, 2 and 3 the same after the ruin's scene and Chaotic Space's, each time */
 void main(void)
 {
 	sound_stop();

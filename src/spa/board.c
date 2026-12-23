@@ -1,4 +1,4 @@
-/* spa-gg: the ROM's board under spa's decompiled C (src/board.h, plan stage 5).
+/* spa-gg: the ROM's board under spa's decompiled C (src/spa/board.h, plan stage 5).
 
    What spa writes to its video chip is kept as it is in the cartridge's RAM, bank 1, for the port's drawing to turn
    into the Game Gear's. The I/O (80-BF) is kept as spa last wrote it, from the dump spa's game starts from (src/
@@ -6,7 +6,7 @@
    A wait is the port's frame (main.c's play_frame: the Game Gear's VBlank, the flush to VRAM, spa's VBlank interrupt,
    the next screen); of spa's interrupts only the K2GE's VBlank (INT4) is taken: the HBLANKs' raster (Timer0) has no
    Game Gear counterpart and the sound CPU's (INT5) comes with the sound (stage 9). The test ROM's board
-   (src/spa_test/board.c) is spa's runtime as it comes. */
+   (src/spa/test/board.c) is spa's runtime as it comes. */
 #include <string.h>
 #include "ngp/game.h"
 #include "board.h"

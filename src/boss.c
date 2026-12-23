@@ -82,7 +82,9 @@ static uint8_t over(int16_t at_x, int16_t at_y, const Box *box, int8_t low, int8
 	return d <= high && d + box->h >= low;
 }
 
-static uint8_t touched(int16_t at_x, int16_t at_y, const Box *box)          /* Coll_AtkPlrHurt's */
+/* Coll_AtkPlrHurt's look: 1 when the box of the point is over the player's body, 13 pixels up and down from his point with the body box
+   39939Eh, 10 with the others */
+static uint8_t touched(int16_t at_x, int16_t at_y, const Box *box)
 {
 	const uint8_t half = player.body_box == 0x39939EUL ? 13 : 10;
 	return player.body_box && !death_mode && over(at_x, at_y, box, -(int8_t)half, half);
@@ -98,12 +100,14 @@ static void hurt(void)
 	}
 }
 
+/* A random byte, moved on by the player's place too: for the explosions */
 static uint8_t random_byte(void)
 {
 	random_state = random_state * 5 + 0x35 + (uint8_t)player.x;
 	return random_state ^ random_state >> 3;
 }
 
+/* A frame of object_sprites.h at a point of the level (Y bottom-up), if it is near the screen; turn: 80h mirrored, 40h upside down */
 static void draw(uint16_t frame, uint8_t turn, int16_t at_x, int16_t at_y, uint8_t *held)
 {
 	const int16_t sx = at_x - cam.pos_x, sy = cam.pos_y + 0x97 - at_y;
@@ -111,6 +115,8 @@ static void draw(uint16_t frame, uint8_t turn, int16_t at_x, int16_t at_y, uint8
 		sprites_draw(frame * 4 + (turn >> 6), sx, sy, held);
 }
 
+/* The trigger's step, Obj12 at (at_x, at_y) (zone_neo_south_island.c's): 1 when the player is within 17 pixels to its sides, from 15 under it to
+   163 over it. The fight is then set up: the camera's limits, the song, plane 1's cells in the arena away, the boss's two colours */
 uint8_t boss_touch(int16_t at_x, int16_t at_y) __banked
 {
 	const int16_t dx = player.x - at_x, dy = player.y - at_y;
@@ -167,24 +173,26 @@ static void limits(void)
 	cam.max_x = cam.pos_x - 4 > right_limit ? cam.pos_x - 4 : right_limit;
 }
 
-/* A row of the body over the act's cells at `to` (~80 cycles a cell; in C the body took ~50,000 a step), run_cells of
-   them: run_on from the entry at map on, run_back from its high byte back, each flipped */
-static uint8_t run_cells;
+/* A row of the body over the act's cells, run_on or run_back by its side: ~80 cycles a cell (in C the body took ~50,000 a step) */
+static uint8_t run_cells;                       /* how many cells of it */
+
+/* The body facing left: its entries from the one at map on, over the cells at to; where the body has none the act's stays */
 static void run_on(const uint8_t *map, uint16_t *to) __naked
 {
 	(void)map;
 	(void)to;
 	__asm
+		; at the entry HL: the body map, at an entry of its row; DE: the patch cell it goes to
 		ld	a, (_run_cells)
-		ld	b, a
+		ld	b, a                        ; B: the cells left
 	00001$:
-		ld	c, (hl)
+		ld	c, (hl)                     ; the entry of the body, low byte in C, high in A
 		inc	hl
 		ld	a, (hl)
 		inc	hl
-		or	a, a
+		or	a, a                        ; a high byte of 0: the body has nothing in this cell
 		jr	Z, 00002$
-		ex	de, hl
+		ex	de, hl                      ; the entry over the one of the act
 		ld	(hl), c
 		inc	hl
 		ld	(hl), a
@@ -193,29 +201,31 @@ static void run_on(const uint8_t *map, uint16_t *to) __naked
 		djnz	00001$
 		ret
 	00002$:
-		inc	de
+		inc	de                          ; the cell of the act stays
 		inc	de
 		djnz	00001$
 		ret
 	__endasm;
 }
 
+/* The same for the body facing right: map is at an entry's high byte, the entries are taken from there back, and each tile is flipped */
 static void run_back(const uint8_t *map, uint16_t *to) __naked
 {
 	(void)map;
 	(void)to;
 	__asm
+		; at the entry HL: the high byte of an entry of the body map; DE: the patch cell it goes to
 		ld	a, (_run_cells)
-		ld	b, a
+		ld	b, a                        ; B: the cells left
 	00011$:
-		ld	a, (hl)
+		ld	a, (hl)                     ; the entry, backwards: high byte in A, low in C
 		dec	hl
 		ld	c, (hl)
 		dec	hl
-		or	a, a
+		or	a, a                        ; 0: nothing of the body here
 		jr	Z, 00012$
-		xor	a, #0x02
-		ex	de, hl
+		xor	a, #0x02                    ; the bit that flips a tile left to right
+		ex	de, hl                      ; the entry over the one of the act
 		ld	(hl), c
 		inc	hl
 		ld	(hl), a
@@ -224,7 +234,7 @@ static void run_back(const uint8_t *map, uint16_t *to) __naked
 		djnz	00011$
 		ret
 	00012$:
-		inc	de
+		inc	de                          ; the cell of the act stays
 		inc	de
 		djnz	00011$
 		ret
@@ -373,6 +383,7 @@ static uint8_t swing(void)
 	return 1;
 }
 
+/* The hammer's step, on the boss or, once he is beaten, flying off up and forward, 3 pixels a step each way, until it is off the screen */
 static void hammer(void)
 {
 	/* HmrFly: the pose and the turn */
@@ -403,6 +414,7 @@ static void hammer(void)
 
 /* ---- the face and the explosions ---- */
 
+/* Eggman's face over the body: a sprite but for the still one; the laugh lasts 36 steps, the hurt one 15 */
 static void draw_face(void)
 {
 	uint8_t frame = 0;
@@ -430,6 +442,7 @@ static void draw_face(void)
 	draw(FRAME_BossFace_0 + frame, flip, x & ~1, y + lift, &held_face);
 }
 
+/* The explosions' step: 4 frames of 2 steps each */
 static void explosions(void)
 {
 	Boom *boom = booms;
@@ -448,7 +461,8 @@ static void explosions(void)
 		}
 }
 
-static void explosion(void)                     /* BossExplodeLd */
+/* BossExplodeLd: a new explosion around the boss, up to 16 pixels each way, if one of the BOOMS is free; not all of them sound */
+static void explosion(void)
 {
 	Boom *boom = booms;
 	uint8_t n;
@@ -466,6 +480,7 @@ static void explosion(void)                     /* BossExplodeLd */
 
 /* ---- the fight ---- */
 
+/* The last hit: the hammer flies off, the tracks fall, and explosions for 75 steps */
 static void beaten(void)
 {
 	sound_song = SOUND_NO_SONG;
@@ -503,7 +518,8 @@ static void go(void)
 		tracks_step = 0;
 }
 
-static void fight(void)                         /* boss0_main */
+/* boss0_main: a step of the fight: the player's hits, the body's on him, the hammer's blow and the way on, which stops for the great blow */
+static void fight(void)
 {
 	const uint8_t attacks = player.atk_box != 0 && !death_mode;
 
@@ -537,7 +553,8 @@ static void fight(void)                         /* boss0_main */
 		go();
 }
 
-static void leave(void)                         /* BossEscapeEnd, BossFreeCamera, Boss0_EndCamX */
+/* BossEscapeEnd, BossFreeCamera, Boss0_EndCamX: it is over: the act's camera limits, colours and song again */
+static void leave(void)
 {
 	boss_on = 0;
 	cam.min_x = was_min_x;
@@ -550,6 +567,8 @@ static void leave(void)                         /* BossEscapeEnd, BossFreeCamera
 	game_song_back();
 }
 
+/* The boss's step (main.c's, with boss_on 1): the arena's limits, the shake and the flash, the phase's work and last what is shown: the
+   sprites, and the body into level.c's patch. Its hits are looked for in it, after the player's step */
 void boss_step(void) __banked
 {
 	uint8_t n;

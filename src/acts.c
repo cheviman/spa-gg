@@ -14,6 +14,7 @@ unsigned int slot_first[256];
 extern uint8_t player_timer;
 extern int16_t water_level;
 
+/* The act's own data into RAM: act and slot_first; with Tails, the objects' frames in his colours. Its first bank stays in slot 2 */
 void act_load(uint8_t number)
 {
 	act_number = number;
@@ -36,6 +37,7 @@ typedef struct
 	uint8_t limit_enable, two_way_y, two_way_x, level, death, timer;
 } Start;
 
+/* After act_load: the player, his camera and his timer as in that dump; Tails with his own waiting animation */
 void play_start(void)
 {
 	const Start *start = (const Start *)START_AT;

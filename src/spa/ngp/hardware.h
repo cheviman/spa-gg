@@ -1,7 +1,7 @@
 /**
  *    Name:        hardware.h
  *    Description: the console's hardware as a Neo Geo Pocket Color game's decompiled C reaches it: what the
- *                 functions that do the game's work call. This is the interface; src/hardware.c is the Pocket's
+ *                 functions that do the game's work call. This is the interface; src/spa/hardware.c is the Pocket's
  *                 side of it, and a port to another machine writes its own
  *    Version:     0.1.0
  *    Created:     14-12-2026

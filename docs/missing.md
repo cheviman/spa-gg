@@ -43,7 +43,8 @@ From an audit of the original's code against the port's, function by function (2
 ## Outside the acts
 - [x] CONTINUE's act choice: its own screen, music and sounds, B back to the title
 - [x] Special stage results: the count's end sound (A6h)
-- [x] OPTIONS: SOUND TEST
+- [x] OPTIONS: SOUND TEST (always there: spa opens it with the puzzles)
+- [x] The PUZZLE ROOM and its 96 parts
 - [x] Credits skipped only once seen; EXIT's sound; the title menu's cursor stops at the ends
 
 ## Zones 1 to 4 (every object type and subtype they place is handled)

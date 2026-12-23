@@ -19,7 +19,7 @@ extern volatile uint8_t sound_song;     /* a song to start in the next VBLANK, o
 #define SOUND_FADE 2                    /* the one that plays goes lower until it ends (spa's PlaySound(0)) */
 extern volatile uint8_t sound_fast;     /* spa's PlaySound(1) and (2): the Speed Shoes' tempo */
 
-void sound_hold(uint8_t held);          /* the pause: the song stops where it is, then goes on; the effects end */
+void sound_hold(uint8_t held);          /* the pause: the song stops where it is, then goes on; the effects play to their end */
 void sound_stop(void);                  /* silence, now */
 void sound_frame(void);                 /* a VBLANK of it (the frame interrupt) */
 void sound_poll(void);                  /* with the interrupts off, often: the VBLANK's when one has come */

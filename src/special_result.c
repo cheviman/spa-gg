@@ -34,17 +34,18 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 {
 	(void)address; (void)from; (void)count;
 	__asm
+		; hl: the address, de: from; the count is on the stack, after the return address
 		ld	a, l
 		out	(0xBF), a
 		ld	a, h
-		or	a, #0x40
+		or	a, #0x40            ; a write
 		out	(0xBF), a
 		pop	hl
 		dec	sp
 		pop	af                  ; a: count
 		push	hl
 		push	de
-		add	a, a
+		add	a, a                ; an OUTI is 2 bytes: hl: so many before 1$
 		ld	e, a
 		ld	d, #0
 		ld	hl, #1$
@@ -52,7 +53,8 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 		sbc	hl, de
 		ex	(sp), hl            ; from; the first OUTI
 		ld	c, #0xBE
-		ret
+		ret                         ; to that OUTI; the return address is under it
+		outi                        ; 40 from here on
 		outi
 		outi
 		outi
@@ -62,6 +64,7 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 		outi
 		outi
 		outi
+		outi                        ; 30
 		outi
 		outi
 		outi
@@ -71,6 +74,7 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 		outi
 		outi
 		outi
+		outi                        ; 20
 		outi
 		outi
 		outi
@@ -80,10 +84,7 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 		outi
 		outi
 		outi
-		outi
-		outi
-		outi
-		outi
+		outi                        ; 10
 		outi
 		outi
 		outi
@@ -98,6 +99,7 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 	__endasm;
 }
 
+/* a step is 2 VBLANKs */
 static void wait_step(void)
 {
 	SMS_waitForVBlank();
@@ -139,6 +141,7 @@ static void set_number(uint16_t *to, const uint8_t *digits)
 	}
 }
 
+/* the same for a count of hundreds */
 static void set_hundreds(uint16_t *to, uint8_t hundreds)
 {
 	number[5] = hundreds % 10;
@@ -160,6 +163,7 @@ static void put_numbers(uint8_t rings, uint8_t clear)
 	vram_out(CELL(13, NUMBER_X), numbers + 16, 16);
 }
 
+/* the rest of a count into the score at once, 9 hundreds at a time at most */
 static void add_hundreds(uint8_t hundreds)
 {
 	for (; hundreds > 9; hundreds -= 9)
@@ -167,6 +171,8 @@ static void add_hundreds(uint8_t hundreds)
 	game_score(5, hundreds);
 }
 
+/* (special_stage.h) The tiles and a white screen; the strips come in; the counts go to the score, a part a step or all with a button; the
+   continue, if there is one; to black */
 void special_result(uint8_t flags, uint8_t emeralds, uint8_t tails) __banked
 {
 	const uint8_t bank = ROM_BANK;

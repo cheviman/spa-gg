@@ -20,12 +20,14 @@ void game_score(uint8_t digit, uint8_t count)   /* game.c's */
 	}
 }
 
+/* the frame interrupt: what the stage and its results need of main.c's */
 static void count_vblank(void)
 {
 	vblanks++;
 	sound_frame();
 }
 
+/* the 8 stages by turns, each with its results; in those the odd ones are Tails's */
 void main(void)
 {
 	sound_stop();

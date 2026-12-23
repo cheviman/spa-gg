@@ -1,4 +1,4 @@
-/* spa-gg: the PC's spa_program.h for src/spa_hand.c (tools/check_hand.py): spa-decomp's program.h, with its
+/* spa-gg: the PC's spa_program.h for src/spa/spa_hand.c (tools/check_hand.py): spa-decomp's program.h, with its
    declarations of the hand functions under spa's names (check_hand.py renames the hand's hand_Name only for
    spa_hand.c, whose definitions take the Game Gear's out pointers where spa's give back a struct), the Game Gear's
    banked calls nothing, and spa's own functions under the names the Game Gear's build keeps them by (tools/host/hand.c

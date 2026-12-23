@@ -13,7 +13,7 @@
      pointer into the ROM is left while spa's RAM is written (an expression may take both).
    - The BIOS's space, FF0000-FFFFFF, is the BIOS's tables spa's table.c gives (ngp_code_tables: its vectors, its
      calls' table, ...); a read anywhere else there stops.
-   - Anything else (the TMP95C061's registers, the I/O, the K2GE's space) is the board's (src/board.h).
+   - Anything else (the TMP95C061's registers, the I/O, the K2GE's space) is the board's (src/spa/board.h).
    TO IMPROVE (plan stage 5): two mapper writes on every read of the ROM.
 
    The object loop: call_code runs the routine at an address (tools/extract_spa_objects.py's ngp_game_call) under a

@@ -15,6 +15,7 @@
 #define ST_CSCREW_RIGHT 0x39A18EUL
 #define ST_CSCREW_LEFT 0x39A23FUL
 
+/* The value without its sign (player.c's own is in another bank) */
 static int16_t magnitude(int16_t value)
 {
 	return value < 0 ? -value : value;
@@ -70,6 +71,8 @@ void player_boost(uint8_t to_left) __banked
 	player.spr_flags = to_left ? player.spr_flags | 0x80 : player.spr_flags & 0x7F;
 }
 
+/* Plr_CScrewStart: on the ground at 7 pixels a step or more he goes round the corkscrew; (x, y) is its object's place, which lvl_data
+   keeps for player.c's cscrew_height */
 void player_corkscrew(int16_t x, int16_t y) __banked
 {
 	if (death_mode || (player.flags & 2) || (uint16_t)magnitude(player.speed_x) < 0x700)
@@ -79,6 +82,7 @@ void player_corkscrew(int16_t x, int16_t y) __banked
 	player.coll_plane = 0;
 }
 
+/* Past the corkscrew's object without going round it, or out of it: he walks or rolls on at the speed he has in X */
 void player_corkscrew_end(void) __banked
 {
 	if (death_mode)
@@ -88,6 +92,7 @@ void player_corkscrew_end(void) __banked
 }
 
 
+/* The standing box and radius, if he has not got them: his middle goes up 3 pixels, what the radius grows (player.c's hbox_unroll) */
 static void unroll(void)                        /* Plr_HBox_Unroll */
 {
 	if (player.body_box == BOX_STAND)

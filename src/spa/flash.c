@@ -1,17 +1,51 @@
-/* spa-gg: the test ROM's flash cartridge, MAME's flash_w as spa's runtime has it (ngp/runtime machine.c: id_places,
-   id_index, erase_bounds, erase_block, flash_write, the ID read), for spa's one chip (Toshiba 98, device 2F, 2 MB).
-   The board keeps only the parts of the save area the program writes in the frames checked (SPA_TEST_SAVE_KEPT,
-   tools/make_spa_test.py: SaveBlock1 and SaveBlock2's 3 KB each), in the Game Gear's RAM; the rest of the save area
-   is the ROM's (all FF there). A program or an erase that would change a byte the board does not keep stops the
-   run (SPA_STOP_FLASH), so nothing goes wrong unseen. The layer reads the cartridge through board_flash_read first
-   and writes it through board_flash_write (src/layer.c). It has a code bank of its own (tools/build.py), its
-   tables with it. First draft by the local worker, reviewed. */
-#include <stdint.h>
-#include "board.h"
-#include "spa_test.h"
-#include "spa_test_data.h"
+/* spa-gg: the playable ROM's flash cartridge (tools/build.py --spa), the test ROM's (src/spa/test/flash.c: MAME's
+   flash_w as spa's runtime has it, for spa's one chip, Toshiba 98, device 2F, 2 MB) with the save kept where it lasts:
+   the cartridge's battery RAM, in four pieces (kept_pieces). spa writes the
+   same data to its two blocks, SaveBlock1 (3F8000) and SaveBlock2 (3FA000), one after the other and checks each
+   right after it: both are these 3 KB. The rest of the save area is the ROM's; a program or an erase outside them
+   is lost. The layer reads the cartridge through board_flash_read first and writes it through board_flash_write
+   (src/spa/layer.c), with the work RAM paged in slot 2.
 
-uint8_t gg_cartridge_rom8(uint32_t offset);   /* the ROM's byte (src/layer.c) */
+   The battery RAM's bank 0 past spa's work RAM is the Z80's (the Pocket's 7000-7FFF), whose program nothing runs while
+   the sound is the board's answers (board.c); layer.c's ngp_write8 loses what spa writes there from 7100 on. Who has it,
+   by the Pocket's address (the GG's is 4000h more):
+     7000-70FF  the driver's variables board.c answers with
+     7100-71FF  the hand functions' variables (spa_hand.h's HAND_RAM)
+     7200-73FF  the collision cells kept (spa_hand.c's cell_kept_rec)
+     7400-7B0F  the save's first 710h bytes
+     7B10-7C9F  the palettes kept (spa_hand.c's pal_kept_rec)
+     7CA0-7DFF  what the sprites showed (screen.c's act_shown, act_map)
+     7E00-7FFF  the routines found last (spa_routines.c's routine_found)
+   and the save's other 4F0h bytes are in bank 1 (board.h's SAVE_1 to 3) */
+#include <stdint.h>
+#include <string.h>
+#include "ngp/game.h"
+#include "board.h"
+#include "play_spa.h"
+
+#define TARGET_GG
+#include "SMSlib.h"
+
+uint8_t gg_cartridge_rom8(uint32_t offset);   /* the ROM's byte (src/spa/layer.c) */
+
+#define SAVE_FIRST 0x1F8000ul                   /* SaveBlock1's offset in the cartridge, SaveBlock2's 2000h later */
+#define SAVE_BLOCK 0x0C00u                      /* what spa writes of a block (12 pages of 256 bytes) */
+#define SAVE_0 0x3400u                          /* spa's 7400h */
+#define SAVE_0_SIZE (SAVE_BLOCK - SAVE_1_SIZE - SAVE_2_SIZE - SAVE_3_SIZE)
+
+/* where the kept block is, in its order */
+static const struct
+{
+	uint16_t at, size;              /* in the RAM's bank */
+	uint8_t bank;
+} kept_pieces[4] =
+{
+	{ SAVE_0, SAVE_0_SIZE, WORK_RAM_BANK },
+	{ SAVE_1, SAVE_1_SIZE, VIDEO_BANK },
+	{ SAVE_2, SAVE_2_SIZE, VIDEO_BANK },
+	{ SAVE_3, SAVE_3_SIZE, VIDEO_BANK },
+};
+_Static_assert(SAVE_0 + SAVE_0_SIZE == 0x3B10u, "the save's first piece ends where spa_hand.c's pal_kept_rec starts");
 
 /* The four places in a chip where the flash ID bytes live (MAME's flash_w overwrites these 16 bytes) */
 static const uint32_t id_places[4] = { 0x000000ul, 0x07C000ul, 0x0FC000ul, 0x1FC000ul };
@@ -29,12 +63,6 @@ enum
 	NGP_FLASH_AUTO_BLOCK_ERASE,     /* 5555 AA 2AAA 55 5555 80 5555 AA 2AAA 55 block_address 30 */
 	NGP_FLASH_BLOCK_PROTECT         /* 5555 AA 2AAA 55 5555 9A 5555 AA 2AAA 55 5555 9A */
 };
-
-/* The parts of the save area the board keeps, from spa_test_data.h */
-static const struct { uint32_t first; uint16_t size; } kept_parts[SPA_TEST_SAVE_PARTS] = SPA_TEST_SAVE_KEPT;
-
-/* The kept parts one after the other, all 0xFF until flash_start */
-static uint8_t kept[SPA_TEST_SAVE_BYTES];
 
 /* Whether the chip reads as the ROM outside the save area (board.h): in its reading state, the ID bytes put back */
 uint8_t board_flash_reading = 1;
@@ -62,18 +90,24 @@ static int id_index(uint32_t o)
 	return -1;
 }
 
-/* The place of that offset in kept[], or 0 if no part has it */
+/* The kept block's byte, its bank paged in slot 2: the caller puts the work RAM's back */
+static uint8_t *kept_at(uint16_t at)
+{
+	uint8_t piece = 0;
+
+	while (at >= kept_pieces[piece].size)
+		at -= kept_pieces[piece++].size;
+	SMS_enableSRAMBank(kept_pieces[piece].bank);
+	return SLOT2 + kept_pieces[piece].at + at;
+}
+
+/* The place of that offset in the kept block (either save block's), as kept_at gives it, or 0 */
 static uint8_t *kept_byte(uint32_t offset)
 {
-	int i;
-	uint32_t acc = 0;
+	const uint32_t inside = offset - SAVE_FIRST;
 
-	for (i = 0; i < SPA_TEST_SAVE_PARTS; i++)
-	{
-		if (offset >= kept_parts[i].first && offset - kept_parts[i].first < kept_parts[i].size)
-			return &kept[acc + (offset - kept_parts[i].first)];
-		acc += kept_parts[i].size;
-	}
+	if (inside < 0x2000ul + SAVE_BLOCK && (uint16_t)inside % 0x2000u < SAVE_BLOCK)
+		return kept_at((uint16_t)inside % 0x2000u);
 	return 0;
 }
 
@@ -122,29 +156,15 @@ static void erase_block(uint32_t start, uint32_t size)
 			id_data[i] = 0xFF;
 	}
 
-	/* The kept bytes that lie in the block read FF */
+	/* the kept block reads FF when the erase takes either save block */
+	if (block_start <= SAVE_FIRST + 0x2000ul && block_end > SAVE_FIRST)
 	{
-		uint32_t lo = block_start > SPA_TEST_SAVE_FIRST ? block_start : SPA_TEST_SAVE_FIRST;
-		uint32_t hi = block_end < SPA_TEST_SAVE_LAST + 1ul ? block_end : SPA_TEST_SAVE_LAST + 1ul;
+		uint16_t i;
 
-		if (lo < hi)
-		{
-			uint32_t o;
-
-			for (o = lo; o < hi; o++)
-			{
-				uint8_t *p = kept_byte(o);
-
-				if (p)
-					*p = 0xFF;
-			}
-		}
+		for (i = 0; i < SAVE_BLOCK; i++)
+			*kept_at(i) = 0xFF;
+		SMS_enableSRAMBank(WORK_RAM_BANK);
 	}
-
-	/* A block that reaches outside the save area the board keeps: MAME's flash would have changed bytes the board
-	   does not keep, so the board stops */
-	if (block_start < SPA_TEST_SAVE_FIRST || block_end > SPA_TEST_SAVE_LAST + 1ul)
-		spa_stop(SPA_STOP_FLASH, 0x200000ul + start);
 }
 
 /* MAME's flash_w: the command sequence, the program, the erase, and the ID bytes (chip 0, device 0x2F) */
@@ -245,13 +265,9 @@ static void flash_write(uint32_t o, uint8_t data)
 			uint8_t *p = kept_byte(o);
 
 			if (p)
-				*p &= data;
-			else
 			{
-				const uint8_t current = gg_cartridge_rom8(o);
-
-				if ((current & data) != current)
-					spa_stop(SPA_STOP_FLASH, 0x200000ul + o);
+				*p &= data;
+				SMS_enableSRAMBank(WORK_RAM_BANK);
 			}
 		}
 		state = NGP_FLASH_READ;
@@ -279,13 +295,11 @@ static void flash_write(uint32_t o, uint8_t data)
 	board_flash_reading = state == NGP_FLASH_READ;
 }
 
-/* Fills kept[] with 0xFF, reads the ID bytes from the ROM, and puts the chip in reading (spa_test_start) */
+/* Reads the ID bytes from the ROM and puts the chip in reading; the kept block is the battery RAM's as it is */
 void flash_start(void) __banked
 {
 	int i;
 
-	for (i = 0; i < SPA_TEST_SAVE_BYTES; i++)
-		kept[i] = 0xFF;
 	for (i = 0; i < 16; i++)
 	{
 		org_data[i] = gg_cartridge_rom8(id_places[i >> 2] + (i & 3));
@@ -302,7 +316,7 @@ uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked
 	int idx;
 	uint8_t *p;
 
-	if (!started)                         /* (kept[] is not the save's until flash_start) */
+	if (!started)                         /* (the ID bytes are not read until flash_start) */
 		return 0;
 	idx = id_index(offset);
 	if (idx >= 0)
@@ -313,7 +327,10 @@ uint8_t board_flash_read(uint32_t offset, uint8_t *byte) __banked
 	p = kept_byte(offset);
 	if (p)
 	{
-		*byte = *p;
+		const uint8_t kept = *p;        /* (byte may be anywhere) */
+
+		SMS_enableSRAMBank(WORK_RAM_BANK);
+		*byte = kept;
 		return 1;
 	}
 	return 0;
@@ -327,4 +344,31 @@ void board_flash_write(uint32_t offset, uint8_t data) __banked
 	if (!started)
 		flash_start();
 	flash_write(offset & 0x1FFFFFul, data);
+}
+
+/* bytes first to past - 1 of a bank of the dump to a bank of the cartridge's RAM, through the system's RAM (both are slot 2's) */
+static void load_bank(uint8_t rom_bank, const uint8_t *data, uint8_t ram_bank, uint16_t first, uint16_t past)
+{
+	uint8_t piece[256];                 /* on the stack: it runs once, at the start, when the stack is shallow, and
+	                                       spa's typed C needs the RAM for its deeper frames */
+	uint16_t offset, size;
+
+	for (offset = first; offset < past; offset += size)
+	{
+		size = past - offset < sizeof(piece) ? past - offset : sizeof(piece);
+		gg_rom_copy(rom_bank, (uint16_t)data - 0x8000 + offset, piece, size);
+		SMS_enableSRAMBank(ram_bank);
+		memcpy(SLOT2 + offset, piece, size);
+	}
+	SMS_enableSRAMBank(WORK_RAM_BANK);
+}
+
+/* spa's work RAM, what the Z80's has before the save, and the K2GE's, as the dump has them; the save stays */
+void memories_load(void) __banked
+{
+	load_bank(PLAY_MEMORY_BANK, play_memory, WORK_RAM_BANK, 0, 0x3400);   /* (from 7400 the flash's kept save) */
+	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, 0, SAVE_3);      /* all but the save's other pieces */
+	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, SAVE_3 + SAVE_3_SIZE, SAVE_2);
+	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, SAVE_2 + SAVE_2_SIZE, SAVE_1);
+	load_bank(PLAY_VIDEO_BANK, play_video, VIDEO_BANK, SAVE_1 + SAVE_1_SIZE, 0x4000);
 }

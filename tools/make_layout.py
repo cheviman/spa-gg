@@ -32,7 +32,8 @@ def main():
         return int(re.search(rf"#define {name} (\d+)", (gen / header).read_text())[1])
     first = {"player": option("convert_player", "--first-bank"), "tails": option("convert_player", "--first-bank", 1),
              "pictures": option("convert_pictures", "--first-bank"), "sound": option("convert_sound", "--first-bank"),
-             "special": last("sound_data.h", "SOUND_LAST_BANK") + 1, "ending": last("special_data.h", "SS_LAST_BANK") + 1,
+             "special": last("sound_data.h", "SOUND_LAST_BANK") + 1, "puzzle": last("special_data.h", "SS_LAST_BANK") + 1,
+             "ending": last("puzzle_data.h", "PUZZLE_LAST_BANK") + 1,
              "acts": option("pack_acts", "--first-bank"), "text": option("pack_acts", "--text-bank"), "frames": option("pack_acts", "--frames-first"),
              "boss": option("convert_boss", "--bank")}
     acts = list(build.GAME_ACTS)

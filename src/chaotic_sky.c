@@ -38,8 +38,8 @@ static void sky_lines(void) __naked
 		jr	C, 3$
 		ret	NZ                  ; (left over: the end of the frame is near)
 		ld	a, (_gone + 1)      ; sky.first
-		ld	b, a
-		ld	a, #4
+		ld	b, a                ; b: the line the horizon begins at
+		ld	a, #4               ; (a wait of 66 cycles)
 	1$:
 		dec	a
 		jr	NZ, 1$
@@ -48,7 +48,7 @@ static void sky_lines(void) __naked
 		jr	C, 7$
 		cp	a, #SKY_LINES
 		jr	NC, 8$
-		add	a, a
+		add	a, a                ; hl: the colour of the line there is, b: the bytes from it to the last
 		ld	e, a
 		ld	d, #0
 		ld	hl, #_gone + 29     ; sky.lines
@@ -101,13 +101,15 @@ static void sky_lines(void) __naked
 		ld	a, #193             ; the second: the one after the horizon
 		sub	a, b
 	4$:
-		out	(_sky_control), a
+		out	(_sky_control), a   ; register 10: the count that comes after the one that runs now
 		ld	a, #0x8A
 		out	(_sky_control), a
 		ret
 	__endasm;
 }
 
+/* The frame interrupt while there is a sky: the horizon's line if a new step is to be seen, the first count of the line interrupts, the
+   colours over the horizon; then main.c's. Once the act has ended it takes itself out, with the line interrupts */
 static void sky_frame(void)
 {
 	const uint16_t *colour = sky.colours;
@@ -145,6 +147,7 @@ static void sky_frame(void)
 	frame_handler();
 }
 
+/* The act begins: both interrupts are the sky's, until sky_frame sees that it is over */
 void sky_start(void)
 {
 	__asm__("di");

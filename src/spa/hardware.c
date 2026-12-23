@@ -1,8 +1,8 @@
 /* spa-gg: ngp/hardware.h, the console's hardware as spa's typed C reaches it (spa-decomp's rounds 3-5, 15-12-2026).
 
-   Each call is the console's own (console-decomp's runtime, src/hardware.c): a read or a write at the Pocket's
-   address of that register, which the layer's bus takes (src/layer.c: the work RAM in the cartridge's RAM, the K2GE's
-   space in its second bank, the I/O on the board, src/board.c), so spa's C does the same as before the typed C. The
+   Each call is the console's own (console-decomp's runtime, src/spa/hardware.c): a read or a write at the Pocket's
+   address of that register, which the layer's bus takes (src/spa/layer.c: the work RAM in the cartridge's RAM, the K2GE's
+   space in its second bank, the I/O on the board, src/spa/board.c), so spa's C does the same as before the typed C. The
    interrupt levels are the runtime's (board.c's ngp_ei and its checks, the VBlank only). Fixed code: spa's banked code
    calls these. */
 #include "ngp/game.h"

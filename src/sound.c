@@ -38,33 +38,34 @@ static uint8_t held;                    /* sound_hold's */
 static uint8_t fading;                  /* what the song's volumes are lower by, while it fades out */
 #define FADE_FRAMES 5                   /* a step of it */
 
-/* a frame of a stream */
+/* a frame of a stream (convert_sound.py's top has its bytes): the PSG gets the ones up to the frame's end, but a song's for the channels
+   that an effect has are only kept */
 static void run(Stream *stream) __naked
 {
 	(void)stream;
 	__asm
-		push	ix
+		push	ix                      ; IX: the stream (Stream: on 0, wait 1, bank 2, at 3, left 5, back 6, channels 8)
 		push	hl
 		pop	ix
-		ld	a, 1 (ix)
+		ld	a, 1 (ix)               ; it waits: a frame less, and nothing else
 		or	a
 		jr	z, 1$
 		dec	1 (ix)
 		pop	ix
 		ret
 	1$:
-		ld	a, 2 (ix)
+		ld	a, 2 (ix)               ; its bank at 0x8000
 		ld	(0xFFFF), a
 		ld	l, 3 (ix)
 		ld	h, 4 (ix)
 		ld	b, 5 (ix)
-		ld	a, 8 (ix)
+		ld	a, 8 (ix)               ; an effect (it has channels) or a song
 		or	a
 		jr	nz, 5$
 	2$:                                     ; a song: hl = where it reads, b = the bytes left of a repeat
 		ld	a, (hl)
 		inc	hl
-		cp	#0x40
+		cp	#0x40                   ; under 40h, a command; else a byte for the PSG, in C
 		jp	c, 10$
 		ex	de, hl
 		ld	c, a
@@ -82,7 +83,7 @@ static void run(Stream *stream) __naked
 		sub	a, l
 		ld	h, a
 		ld	(hl), c
-		ld	a, (_effect_sides)
+		ld	a, (_effect_sides)      ; no effect plays: no channel is taken
 		or	a
 		jr	z, 4$
 		push	de
@@ -97,26 +98,26 @@ static void run(Stream *stream) __naked
 		sub	a, l
 		ld	h, a
 		ld	(hl), c
-		ld	a, (_effect_sides)
+		ld	a, (_effect_sides)      ; the same
 		or	a
 		jr	z, 4$
 		push	de
 		ld	de, #8
 	8$:
 		add	hl, de
-		ld	a, (hl)
+		ld	a, (hl)                 ; an effect has the channel: it is only kept
 		pop	de
 		or	a
 		jr	nz, 9$
 	4$:
-		ld	a, (_fading)
+		ld	a, (_fading)            ; the byte to the PSG, a volume lower while it fades
 		or	a
 		jr	nz, 20$
 	21$:
 		ld	a, c
 		out	(0x7F), a
 	9$:
-		ex	de, hl
+		ex	de, hl                  ; a byte less of the repeat, if there is one: at its end, on from back
 		ld	a, b
 		or	a
 		jp	z, 2$
@@ -136,10 +137,10 @@ static void run(Stream *stream) __naked
 		add	a, l
 		cp	#0x10
 		jr	c, 22$
-		ld	a, #0x0F
+		ld	a, #0x0F                ; (15 is silence)
 	22$:
 		ld	l, a
-		ld	a, c
+		ld	a, c                    ; the volume put in the byte
 		and	#0xF0
 		or	l
 		ld	c, a
@@ -151,7 +152,7 @@ static void run(Stream *stream) __naked
 		cp	#0x40
 		jr	c, 10$
 		out	(0x7F), a
-		ld	a, b
+		ld	a, b                    ; the repeat, as in a song
 		or	a
 		jr	z, 5$
 		djnz	5$
@@ -166,24 +167,24 @@ static void run(Stream *stream) __naked
 		jp	2$
 
 	10$:
-		sub	#0x30
+		sub	#0x30                   ; a command: 30h or more is the end of a frame
 		jr	c, 12$
 		ld	1 (ix), a               ; the end of a frame
-		ld	a, b
+		ld	a, b                    ; (that byte is of the repeat too)
 		or	a
 		jr	z, 11$
 		djnz	11$
 		ld	l, 6 (ix)
 		ld	h, 7 (ix)
 	11$:
-		ld	3 (ix), l
+		ld	3 (ix), l               ; where it goes on in the next one
 		ld	4 (ix), h
 		ld	5 (ix), b
 		pop	ix
 		ret
 
 	12$:
-		add	a, #0x30 - 8
+		add	a, #0x30 - 8            ; A: the command, less 8
 		jr	nz, 13$
 		ld	b, (hl)                 ; 8 COUNT ADDRESS: again
 		inc	hl
@@ -191,7 +192,7 @@ static void run(Stream *stream) __naked
 		inc	hl
 		ld	d, (hl)
 		inc	hl
-		ld	6 (ix), l
+		ld	6 (ix), l               ; back: what follows the command
 		ld	7 (ix), h
 		ex	de, hl
 		jp	7$
@@ -217,7 +218,7 @@ static void run(Stream *stream) __naked
 		ld	(0xFFFF), a
 		jp	7$
 	16$:
-		ld	0 (ix), #0
+		ld	0 (ix), #0              ; it has ended
 		pop	ix
 		ret
 	17$:
@@ -229,7 +230,7 @@ static void run(Stream *stream) __naked
 		ld	a, c
 		ld	(_song_sides), a
 		push	hl
-		ld	hl, #_effect_sides
+		ld	hl, #_effect_sides      ; to the chip, with the effects
 		or	a, (hl)
 		pop	hl
 		out	(0x06), a
@@ -267,6 +268,7 @@ static void give(uint8_t channels, uint8_t to_effect)
 	psg_sides = song_sides | effect_sides;
 }
 
+/* The stream takes the sound's place in the table (SOUND_BANK mapped), to start in this same frame */
 static void begin(Stream *stream, uint8_t entry)
 {
 	const Sound *sound = (const Sound *)0x8000 + entry;
@@ -292,6 +294,8 @@ static void silence(void)               /* the song's channels */
 	psg_sides = 0xFF;
 }
 
+/* An effect (80h on) starts, and the ones that share a channel with it end; unless one of them has a better priority (a lower number):
+   then it is not heard. Of the two streams one is then free: any three of spa's effects have two that share a channel */
 static void start_effect(uint8_t number)
 {
 	const uint8_t entry = number - 0x80 + SOUND_EFFECTS;
@@ -354,11 +358,14 @@ static void start(void)                 /* what was asked for since the last VBL
 	}
 }
 
+/* The effect has ended: its channels go back to the song */
 static void ended(Stream *effect)
 {
 	give(effect->channels, 0);
 }
 
+/* A VBLANK's sound: what was asked for starts, and the song and the effects go on a frame. The frame interrupt calls it (main.c's
+   and those of the other screens), or sound_poll. The mapped bank is kept */
 void sound_frame(void)
 {
 	static uint8_t bank, before;
@@ -410,12 +417,14 @@ void sound_frame(void)
 }
 
 __sfr __at 0xBF vdp_status;
+/* For a long work with the interrupts off (level_bring_all): the VDP's status says whether a VBLANK has begun since it was last read */
 void sound_poll(void)
 {
 	if (vdp_status & 0x80)
 		sound_frame();
 }
 
+/* The pause (1) and its end (0): the song's channels are silent, then as they were. The effects that play go on to their end */
 void sound_hold(uint8_t on)
 {
 	uint8_t r, bit = 1, channels = 0;
@@ -428,6 +437,7 @@ void sound_hold(uint8_t on)
 	__asm__("ei");
 }
 
+/* Silence at once: the song, the effects and what was asked for */
 void sound_stop(void)
 {
 	uint8_t i;
@@ -482,6 +492,8 @@ static void voice(void) __naked
 	__endasm;
 }
 
+/* The SEGA voice, with the interrupts off until it ends (1.6 seconds): the three tones with a period of 0, then voice(), then all
+   the channels silent */
 void sound_sega(void)
 {
 	const uint8_t bank = ROM_BANK;

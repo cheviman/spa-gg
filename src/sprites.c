@@ -3,8 +3,8 @@
 
    The frames are in the ROM's banks as tools/convert_player.py wrote them, each flip apart (the Game Gear's sprites
    do not flip): a frame's tiles, then its pieces (two signed bytes each, from the point spa draws at). VRAM's tiles
-   256 to 447 are the sprites' (the level's cache stops at 254, level.c's SLOTS); the player has two buffers of 16
-   tiles there, 384 and 400 (sprite tiles 128 and 144: the sprites' tiles start at 256). The SAT shows one buffer;
+   256 to 447 are the sprites' (the level's slots stop at 254: tools/slots.py); the player has two buffers of 16
+   tiles there, 384 and 400 (sprite tiles 128 and 144: the sprites' tiles start at 256); the HUD's are from 416 on. The SAT shows one buffer;
    a new frame goes into the other.
 
    A frame's tiles (15 at most, 480 bytes) do not fit in the step's VBLANK after the level's flush, so they go in the
@@ -21,8 +21,13 @@
    frame drawn that is in none is given units no frame of the last steps holds, and its tiles go in the middle
    VBLANKs after the player's (send_objects), before the level's.
 
-   player_frames is in PLAYER_DATA_BANK, each frame's tiles in a bank of the ones after it. The Pocket's screen point (x, y) is the Game Gear's display point (48 + x, 24 + y - 4): the same
-   X, and the middle 144 of the Pocket's 152 lines (main.c's GG_CAMERA_Y). */
+   player_frames is in PLAYER_DATA_BANK (Tails' in TAILS_DATA_BANK), each frame's tiles in a bank of the ones after it.
+
+   The Pocket's screen point (x, y) is the Game Gear's display point (48 + x, 24 + y - 4): the same X, and the middle 144
+   of the Pocket's 152 lines (main.c's GG_CAMERA_Y).
+
+   The assembly sends to the VDP by its two ports: 0xBF takes an address, 0xBE the bytes for it, one after another.
+   0xFFFF is the mapper's: the bank seen at 0x8000. */
 #define TARGET_GG
 #include "SMSlib.h"
 #include <string.h>
@@ -77,8 +82,9 @@ static void send_tiles(const unsigned char *src, unsigned int count) __naked
 	(void)src;
 	(void)count;
 	__asm
-		ld	c, #0xBE
+		ld	c, #0xBE            ; HL: the bytes, E: the tiles left, C: the port for the data
 	00110$:
+		outi                    ; rows 0 and 1 of the tile, 4 bytes each
 		outi
 		outi
 		outi
@@ -86,6 +92,7 @@ static void send_tiles(const unsigned char *src, unsigned int count) __naked
 		outi
 		outi
 		outi
+		outi                    ; rows 2 and 3 of the tile, 4 bytes each
 		outi
 		outi
 		outi
@@ -93,6 +100,7 @@ static void send_tiles(const unsigned char *src, unsigned int count) __naked
 		outi
 		outi
 		outi
+		outi                    ; rows 4 and 5 of the tile, 4 bytes each
 		outi
 		outi
 		outi
@@ -100,6 +108,7 @@ static void send_tiles(const unsigned char *src, unsigned int count) __naked
 		outi
 		outi
 		outi
+		outi                    ; rows 6 and 7 of the tile, 4 bytes each
 		outi
 		outi
 		outi
@@ -107,11 +116,7 @@ static void send_tiles(const unsigned char *src, unsigned int count) __naked
 		outi
 		outi
 		outi
-		outi
-		outi
-		outi
-		outi
-		dec	e
+		dec	e                   ; the next tile
 		jr	NZ, 00110$
 		ret
 	__endasm;
@@ -130,7 +135,7 @@ static void send_bytes(const unsigned char *src, unsigned int count) __naked
 		ld	a, #0
 		adc	a, a
 		ld	d, a
-		push	hl
+		push	hl                  ; the first OUTI to run is what the ret takes, and HL the bytes again
 		ld	hl, #_OUTI128
 		add	hl, de
 		ex	(sp), hl
@@ -150,21 +155,21 @@ static void place_pieces(const signed char *piece, unsigned int count) __naked
 	(void)piece;
 	(void)count;
 	__asm
-		ld	a, (_place_x)
+		ld	a, (_place_x)       ; B: the X, C: the tile, HL: the pieces, DE: where the pairs go
 		ld	b, a
 		ld	a, (_place_tile)
 		ld	c, a
 		ld	a, e
 		ld	de, (_place_xn)
-		exx
+		exx                         ; the others: B how many, C the Y, DE where the Ys go
 		ld	b, a
 		ld	de, (_place_ys)
 		ld	a, (_place_y)
 		ld	c, a
-		cp	a, #0xA0
+		cp	a, #0xA0            ; so low that a piece could be at D0h: the other loop
 		jr	NC, 00123$
 	00120$:
-		exx
+		exx                         ; a piece: its X, and its tile
 		ld	a, (hl)
 		inc	hl
 		add	a, b
@@ -174,7 +179,7 @@ static void place_pieces(const signed char *piece, unsigned int count) __naked
 		ld	(de), a
 		inc	de
 		inc	c
-		ld	a, (hl)
+		ld	a, (hl)             ; its Y
 		inc	hl
 		exx
 		add	a, c
@@ -182,12 +187,12 @@ static void place_pieces(const signed char *piece, unsigned int count) __naked
 		inc	de
 		djnz	00120$
 	00124$:
-		ld	(_place_ys), de
+		ld	(_place_ys), de     ; where the next sprite goes
 		exx
 		ld	(_place_xn), de
 		ret
 	00123$:
-		exx
+		exx                         ; the same, and D0h goes to E0h
 		ld	a, (hl)
 		inc	hl
 		add	a, b
@@ -197,7 +202,7 @@ static void place_pieces(const signed char *piece, unsigned int count) __naked
 		ld	(de), a
 		inc	de
 		inc	c
-		ld	a, (hl)
+		ld	a, (hl)             ; its Y
 		inc	hl
 		exx
 		add	a, c
@@ -260,6 +265,7 @@ static unsigned char send_held[SENDS];
 static volatile unsigned char send_head, send_end;
 static unsigned char send_done;                 /* the tiles of the first one already sent */
 
+/* The HUD's sprites at their places on the screen (their tiles are HUD_TILE's) */
 void hud_shown(void)
 {
 	unsigned char i;
@@ -270,6 +276,7 @@ void hud_shown(void)
 	}
 }
 
+/* An act's start, the display off: the HUD's tiles to VRAM, the ones that never change put in place, and no object's frame in VRAM */
 void hud_start(void)
 {
 	unsigned char i;
@@ -292,6 +299,8 @@ void hud_start(void)
 	send_head = send_end = send_done = 0;
 }
 
+/* 1: the rings go down to the lives' line, 96 pixels to the right, and the time out of the screen: a boss as wide as the 8 sprites a line
+   has leaves none for them above. 0: back to their places */
 void hud_low(unsigned char on)
 {
 	unsigned char i, y;
@@ -303,27 +312,26 @@ void hud_low(unsigned char on)
 	}
 }
 
+/* All of it under the display, until hud_start or hud_shown */
 void hud_gone(void)
 {
 	memset(hud_y, 0xE0, sizeof hud_y);
 }
 
-/* A place for the frame, of count tiles: units in a row that no frame of this step or the last one holds; its tiles are
-   queued. SPRITE_NONE when there is no room (the frame is asked again next step) */
-static unsigned char hold_place, hold_units;    /* free_units' */
+static unsigned char hold_place, hold_units;    /* free_units': the place that wants them, and how many */
 
 /* A place no frame has, or one not drawn for hold_unseen steps, from the one after held_next on; or NONE */
 static unsigned char free_place(void) __naked
 {
 	__asm
-		ld	a, (_held_next)
+		ld	a, (_held_next)     ; DE: the place looked at, B: how many are left to look at
 		ld	e, a
 		ld	d, #0
 		ld	b, #HELD
 	00150$:
 		inc	e
 		ld	a, e
-		cp	a, #HELD
+		cp	a, #HELD            ; after the last one, the first
 		jr	C, 00151$
 		ld	e, d
 	00151$:
@@ -342,13 +350,13 @@ static unsigned char free_place(void) __naked
 		ret
 	; no carry: the place DE is ready and has not been drawn for hold_unseen steps
 	old_place:
-		ld	hl, #_held_ready
+		ld	hl, #_held_ready    ; its tiles are still to be sent: carry, it is not free
 		add	hl, de
 		ld	a, (hl)
 		or	a, a
 		scf
 		ret	Z
-		ld	hl, #_held_step
+		ld	hl, #_held_step     ; the steps since it was drawn, less hold_unseen
 		add	hl, de
 		ld	a, (_draw_step)
 		sub	a, (hl)
@@ -362,29 +370,29 @@ static unsigned char free_place(void) __naked
 static unsigned char free_units(void) __naked
 {
 	__asm
-		ld	hl, #_unit_held
+		ld	hl, #_unit_held     ; HL: the unit looked at, B: how many are left
 		ld	d, #0
 		ld	bc, #(UNITS * 256)  ; C: the ones found so far
 	00160$:
-		ld	e, (hl)
+		ld	e, (hl)             ; E: the frame it is of
 		inc	hl
 		ld	a, e
 		inc	a                   ; FREE
 		jr	Z, 00162$
-		ld	a, (_hold_place)
+		ld	a, (_hold_place)    ; its own old one
 		cp	a, e
 		jr	Z, 00162$
-		push	hl
+		push	hl                  ; a frame not drawn for long
 		call	old_place
 		pop	hl
 		jr	NC, 00162$
-		ld	c, d
+		ld	c, d                ; it is in use: the count starts again
 		djnz	00160$
 	00161$:
 		ld	a, #NONE
 		ret
 	00162$:
-		inc	c
+		inc	c                   ; one more in a row: are they enough
 		ld	a, (_hold_units)
 		cp	a, c
 		jr	Z, 00163$
@@ -398,6 +406,9 @@ static unsigned char free_units(void) __naked
 	__endasm;
 }
 
+/* A place for a frame that has none (object_frames' bank mapped): one of the HELD, and units in a row for its tiles that no frame drawn
+   in the last hold_unseen steps has; the frames that had them lose their place. Its tiles are queued for the middle VBLANKs. SPRITE_NONE
+   when there is no room (the frame is asked again in another step) */
 static unsigned char hold(unsigned int frame)
 {
 	const ObjectFrame *entry = object_frames + frame;
@@ -447,12 +458,12 @@ static unsigned char place_of(unsigned int frame) __naked
 {
 	(void)frame;
 	__asm
-	ex	de, hl
-	ld	hl, #_held_low
+	ex	de, hl                  ; DE: the frame
+	ld	hl, #_held_low          ; HL: the low bytes, BC: how many are left
 	ld	bc, #HELD
 1$:
 	ld	a, e
-	cpir
+	cpir                            ; the next place with its low byte (HL: one after it)
 	jr	NZ, 2$
 	push	hl
 	ld	a, l                    ; its high byte
@@ -465,20 +476,22 @@ static unsigned char place_of(unsigned int frame) __naked
 	pop	hl
 	cp	a, d
 	jr	Z, 4$
-	ld	a, b
+	ld	a, b                    ; it was another frame: on, while there are places
 	or	a, c
 	jr	NZ, 1$
 2$:
 	ld	a, #SPRITE_NONE
 	ret
 4$:
-	ld	a, #HELD - 1
+	ld	a, #HELD - 1            ; the place, from how many were left
 	sub	a, c
 	ret
 	__endasm;
 }
 
-/* (a new frame a step: a place is looked for in ~5,000 cycles) */
+/* sprites_draw's other cases: the frame is not the one its object had, or its tiles are not in VRAM yet. It is looked for among the ones
+   in VRAM, or a place is found for it (one a step: that is ~5,000 cycles), and until its tiles are there the object's last frame is
+   shown, if it still is in VRAM and was drawn in the last step (or this one) */
 static void draw_other(unsigned int frame, int x, int y, unsigned char *held)
 {
 	unsigned char place = *held, last;
@@ -528,7 +541,7 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	(void)object;
 	(void)frame;
 	__asm
-	push	de
+	push	de                      ; the frame, for later; HL: the object
 	ld	bc, #4                  ; its x
 	add	hl, bc
 	ld	e, (hl)
@@ -537,11 +550,11 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	inc	hl
 	ld	c, l                    ; BC: its y
 	ld	b, h
-	ld	hl, (_cam)
+	ld	hl, (_cam)              ; HL: its x from the left side of the screen
 	ex	de, hl
 	or	a, a
 	sbc	hl, de
-	ld	de, #40
+	ld	de, #40                 ; -40 to 199: it may be seen
 	add	hl, de
 	ld	a, h
 	or	a, a
@@ -549,14 +562,14 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	ld	a, l
 	cp	a, #240
 	jp	NC, 1$
-	add	a, #48 - 40
+	add	a, #48 - 40             ; in the display, where the screen begins at 48
 	ld	(_place_x), a
-	ld	a, (bc)
+	ld	a, (bc)                 ; DE: its y
 	ld	e, a
 	inc	bc
 	ld	a, (bc)
 	ld	d, a
-	ld	hl, (_cam + 2)
+	ld	hl, (_cam + 2)          ; HL: its line on the screen (the Pocket has 0x98)
 	or	a, a
 	sbc	hl, de
 	ld	de, #0x97 + 40
@@ -564,10 +577,10 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	ld	a, h
 	or	a, a
 	jp	NZ, 1$
-	ld	a, l
+	ld	a, l                    ; -40 to 191
 	cp	a, #232
 	jp	NC, 1$
-	add	a, #24 - 4 - 1 - 40
+	add	a, #24 - 4 - 1 - 40     ; in the display, a line up as the VDP wants it
 	ld	(_place_y), a
 	ld	hl, #20 - 7             ; its flip
 	add	hl, bc
@@ -584,34 +597,34 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	rl	d
 	or	a, e
 	ld	e, a                    ; DE: the frame * 4 + its flips
-	ld	a, (hl)
+	ld	a, (hl)                 ; A: the place its last frame has
 	cp	a, #HELD
 	jp	NC, 2$
 	ld	c, a                    ; BC: the place
-	ld	hl, #_held_low
+	ld	hl, #_held_low          ; is it still of this frame: its low byte,
 	add	hl, bc
 	ld	a, (hl)
 	cp	a, e
 	jp	NZ, 2$
-	ld	hl, #_held_low + HELD
+	ld	hl, #_held_low + HELD   ; its high one
 	add	hl, bc
 	ld	a, (hl)
 	cp	a, d
 	jp	NZ, 2$
-	ld	hl, #_held_ready
+	ld	hl, #_held_ready        ; and its tiles are there (A 0: they are not)
 	add	hl, bc
 	ld	a, (hl)
 	or	a, a
 	ret	Z
-	ld	hl, #_held_step
+	ld	hl, #_held_step         ; drawn in this step
 	add	hl, bc
 	ld	a, (_draw_step)
 	ld	(hl), a
-	ld	hl, #_held_bank
+	ld	hl, #_held_bank         ; the bank of its pieces
 	add	hl, bc
 	ld	a, (hl)
 	ld	(#0xFFFF), a
-	ld	hl, #_held_tile
+	ld	hl, #_held_tile         ; its first tile
 	add	hl, bc
 	ld	a, (hl)
 	ld	(_place_tile), a
@@ -619,13 +632,13 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	add	hl, bc
 	ld	e, (hl)                 ; DE: its pieces
 	ld	d, b
-	ld	hl, #_held_pieces
+	ld	hl, #_held_pieces       ; HL: where the address of its pieces is
 	add	hl, bc
 	add	hl, bc
 	ld	a, e
 	or	a, a
 	jr	Z, 3$
-	ld	a, (_sat_count)
+	ld	a, (_sat_count)         ; how many sprites there are with them
 	ld	c, a
 	add	a, e
 	cp	a, #SPRITES + 1
@@ -636,21 +649,21 @@ unsigned char sprites_show(const void *object, unsigned int frame) __naked
 	ld	e, a
 	ld	a, #SPRITES
 4$:
-	ld	(_sat_count), a
+	ld	(_sat_count), a         ; HL: its pieces, E: how many
 	ld	a, (hl)
 	inc	hl
 	ld	h, (hl)
 	ld	l, a
 	call	_place_pieces
 3$:
-	ld	a, #1
+	ld	a, #1                   ; done
 	ret
 1$:
-	pop	de
+	pop	de                      ; off the screen: nothing to draw
 	ld	a, #1
 	ret
 2$:
-	xor	a, a
+	xor	a, a                    ; sprites_draw is to do it
 	ret
 	__endasm;
 }
@@ -666,46 +679,46 @@ void sprites_draw(unsigned int frame, int x, int y, unsigned char *held) __naked
 	__asm
 		ld	c, l                    ; the frame
 		ld	b, h
-		ld	hl, #4
+		ld	hl, #4                  ; the caller put y and held in the stack: HL, held
 		add	hl, sp
 		ld	a, (hl)
 		inc	hl
 		ld	h, (hl)
 		ld	l, a
-		ld	a, (hl)
+		ld	a, (hl)                 ; A: the place its last frame has
 		cp	a, #HELD
 		jp	NC, 1$
 		push	de                      ; X
 		ld	e, a
 		ld	d, #0
-		ld	hl, #_held_low
+		ld	hl, #_held_low          ; DE: the place. Is it still of this frame: its low byte,
 		add	hl, de
 		ld	a, (hl)
 		cp	a, c
 		jp	NZ, 2$
-		ld	hl, #_held_low + HELD
+		ld	hl, #_held_low + HELD   ; its high one,
 		add	hl, de
 		ld	a, (hl)
 		cp	a, b
 		jp	NZ, 2$
-		ld	hl, #_held_ready
+		ld	hl, #_held_ready        ; and its tiles are there
 		add	hl, de
 		ld	a, (hl)
 		or	a, a
 		jp	Z, 2$
-		ld	hl, #_held_step
+		ld	hl, #_held_step         ; drawn in this step
 		add	hl, de
 		ld	a, (_draw_step)
 		ld	(hl), a
-		ld	hl, #_held_tile
+		ld	hl, #_held_tile         ; its first tile
 		add	hl, de
 		ld	a, (hl)
 		ld	(_place_tile), a
-		ld	hl, #_held_bank
+		ld	hl, #_held_bank         ; the bank of its pieces
 		add	hl, de
 		ld	a, (hl)
 		ld	(_ROM_bank_to_be_mapped_on_slot2), a
-		ld	hl, #_held_count
+		ld	hl, #_held_count        ; B: how many
 		add	hl, de
 		ld	b, (hl)
 		ld	a, (_sat_count)
@@ -716,27 +729,27 @@ void sprites_draw(unsigned int frame, int x, int y, unsigned char *held) __naked
 		jr	NC, 3$
 		ld	b, a
 	3$:
-		ld	hl, #_held_pieces
+		ld	hl, #_held_pieces       ; HL: its pieces
 		add	hl, de
 		add	hl, de
 		ld	a, (hl)
 		inc	hl
 		ld	h, (hl)
 		ld	l, a
-		pop	de
+		pop	de                      ; DE: X again; no pieces: nothing
 		inc	b
 		dec	b
 		jp	Z, 4$
 		ld	a, e
-		add	a, #48
+		add	a, #48                  ; in the display, where the screen begins at 48
 		ld	(_place_x), a
-		push	hl
+		push	hl                      ; y, from the stack
 		ld	hl, #4
 		add	hl, sp
 		ld	a, (hl)
 		add	a, #24 - 4 - 1
 		ld	(_place_y), a
-		ld	a, c
+		ld	a, c                    ; so many sprites now
 		add	a, b
 		ld	(_sat_count), a
 		pop	hl
@@ -744,19 +757,21 @@ void sprites_draw(unsigned int frame, int x, int y, unsigned char *held) __naked
 		ld	d, #0
 		call	_place_pieces
 	4$:
-		pop	hl
+		pop	hl                      ; out, with y and held off the stack
 		pop	af
 		pop	af
 		jp	(hl)
 	2$:
 		pop	de
 	1$:
-		ld	l, c
+		ld	l, c                    ; not so: draw_other, with the same arguments
 		ld	h, b
 		jp	_draw_other
 	__endasm;
 }
 
+/* The frame is brought to VRAM, or stays there, without being drawn: the caller will want it soon. As in draw_other, a place is looked
+   for once a step */
 void sprites_keep(unsigned int frame)
 {
 	unsigned char place = place_of(frame);
@@ -806,9 +821,6 @@ static void send_objects(unsigned char room)
 }
 #endif
 
-/* The step's sprites begin: the HUD's; then the player's: the buffer a sent frame is in becomes the shown one, the
-   step's frame is asked of the middle VBLANK when it is not the shown one, and the SAT is the shown frame's pieces at
-   the step's place */
 static unsigned char place_bank;                /* where player_frames is */
 
 /* The player's frame, player_frames[n], at place_x, place_y and from place_tile */
@@ -818,13 +830,13 @@ static void player_pieces(unsigned int n) __naked
 	__asm
 		add	hl, hl
 		add	hl, hl              ; (a PlayerFrame: its bank, its tiles, how many)
-		ld	de, #_player_frames
+		ld	de, #_player_frames ; HL: its entry
 		add	hl, de
-		ld	a, (_ROM_bank_to_be_mapped_on_slot2)
+		ld	a, (_ROM_bank_to_be_mapped_on_slot2) ; the bank that was mapped is put back at the end
 		push	af
 		ld	a, (_place_bank)
 		ld	(_ROM_bank_to_be_mapped_on_slot2), a
-		ld	a, (hl)
+		ld	a, (hl)             ; A: its bank, DE: its tiles, C: how many
 		inc	hl
 		ld	e, (hl)
 		inc	hl
@@ -849,10 +861,10 @@ static void player_pieces(unsigned int n) __naked
 		jr	NC, 00140$
 		ld	c, a
 	00140$:
-		ld	a, b
+		ld	a, b                ; so many sprites now
 		add	a, c
 		ld	(de), a
-		ld	a, c
+		ld	a, c                ; HL: the pieces, E: how many
 		ld	e, a
 		or	a, a
 		call	NZ, _place_pieces
@@ -862,6 +874,9 @@ static void player_pieces(unsigned int n) __naked
 	__endasm;
 }
 
+/* The step's sprites begin: the HUD's; then the player's: the buffer a sent frame is in becomes the shown one, the
+   step's frame is asked of the middle VBLANK when it is not the shown one, and the SAT is the shown frame's pieces at
+   the step's place. The objects' are added after it, by sprites_show and sprites_draw */
 void sprites_prepare(void)
 {
 	static unsigned int wanted;
@@ -910,12 +925,15 @@ void sprites_prepare(void)
 	}
 }
 
+/* No more sprites in this step: the VDP stops at the SAT_END after the last one's Y */
 void sprites_end(void)
 {
 	*place_ys = SAT_END;
 }
 
 #ifndef SPA
+/* The step is to be shown (main.c, once the one before is on the screen): the HUD's sprites are put at the start of its SAT, which
+   changes places with the one the flush sends. level_shake moves all but the HUD down as the level */
 void sprites_commit(void)
 {
 	Sat *const sat = step_sat;

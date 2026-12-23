@@ -79,7 +79,7 @@ static void prop_platform(Object *o)
 	}
 }
 
-/* Obj_PltfrmMain: up and down, or left and right, between two places, three steps still at each end */
+/* Obj_PltfrmMain: up and down, or left and right, between two places, two steps still at each end */
 static void platform(Object *o)
 {
 	const uint8_t range = ARG(o, 4);
@@ -135,6 +135,7 @@ static void swinging(Object *o)
    in other colours */
 enum { HIDDEN, APPEARS, RUNS, VANISHES };
 
+/* Its step: timer has the steps left of the state */
 static void run_platform(Object *o)
 {
 	uint8_t frame = FRAME_ABPlfrmV_dim;
@@ -279,7 +280,8 @@ static void fan(Object *o)
 	player.speed_x = across;
 }
 
-static void wind_start(void)                    /* Plr_WindStart */
+/* Plr_WindStart: the wind takes him, off what he stood on; from then on blow() gives him his speeds */
+static void wind_start(void)
 {
 	OBJECT_SOUND(0xCC);
 	set_ani_script(ANI_FAN);
@@ -369,6 +371,8 @@ draw:
 		show(o, FRAME_AB2x2Boxes);
 }
 
+/* ABBox_Delay, ABBox_FlyAway: one of the four boxes: it waits its delay (timer), then goes off to the left, faster each step and turning,
+   until it is off the screen */
 static void flying_box(Object *o)
 {
 	static const uint8_t frames[14] = {
@@ -444,6 +448,7 @@ static void turret(Object *o)
 		show(o, FRAME_HideOpen);
 }
 
+/* Its shot: straight on at the speed the turret gave it, until it is off the screen */
 static void turret_shot(Object *o)
 {
 	move_x(o);
@@ -458,7 +463,8 @@ static void turret_shot(Object *o)
 	show(o, FRAME_HideShot_0 + o->ani);
 }
 
-static void propeller(Object *o)                /* Obj77 */
+/* Obj77: it hurts on its 112 pixels of height; it is drawn upright and upside down in turns, and one sound each 60 steps is for all of them */
+static void propeller(Object *o)
 {
 	static const Box box = { -4, -56, 8, 112 };
 
@@ -578,7 +584,7 @@ static void start(Object *o)
 
 typedef struct
 {
-	uint8_t jet;                                /* the flame at his feet (Boss4_FxMain): 1, 2 turned round */
+	uint8_t jet;                                /* (Boss4_FxMain) his flame: 0 none, 1, 2 turned round; 3 the sparks once beaten */
 	uint8_t speed, part;                        /* AniSpeed (0: the whole), and what it has added up to */
 	uint8_t back;                               /* the dash's way back */
 	uint8_t eyes;                               /* 0 off, 1 turning red, 2 in the fight: red and white */
@@ -615,6 +621,7 @@ static const Box bodies[] = { { -10, 0, 19, 35 }, { -13, 0, 19, 32 } },         
 
 static const int8_t shake[] = { 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 1, 0, 1 };
 
+/* One of his animations from its first step (A_...), at its whole speed. ani: the step in ani_steps, c: how long it has left */
 static void silver_animate(Object *o, uint8_t step)
 {
 	o->ani = step;
@@ -686,9 +693,10 @@ static void silver_go(Object *o, int16_t speed)         /* forward */
 	o->speed_x = o->flip ? speed : -speed;
 }
 
-/* Boss4_ShotRing: eight, all around, from the right on: each one's frame (across, slanted, upright) and flip */
+/* silver_shots's eight, from the right on: each one's frame (across, slanted, upright) and flip */
 static const uint8_t shots[8] = { 0x80, 0x81, 0x02, 0x01, 0x00, 0x41, 0x42, 0xC1 };
 
+/* Boss4_ShotRing: eight shots all around, from 10 pixels off his middle, 4 pixels a step outwards */
 static void silver_shots(Object *o)
 {
 	int16_t cosine, sine;
@@ -709,6 +717,7 @@ static void silver_shots(Object *o)
 	} while (angle);
 }
 
+/* Boss4_Shot: straight on until it is off the screen; once he is beaten it hurts no more. a: its shape, in the frames and in shot_boxes */
 static void silver_shot(Object *o)
 {
 	move_x(o);
@@ -1057,6 +1066,9 @@ static uint8_t silver_flees(Object *o)
 	return 1;
 }
 
+/* The boss's step, by its state: the trigger waits for the player, he comes out of the floor in his panel, wakes and fights (silver_move);
+   beaten, he kneels through the tally and flees (silver_flees). timer: the state's steps left; a: the move he is in, b: the next one's
+   place in moves; last_x: the panel (a pointer) as he comes in */
 static void silver_sonic(Object *o)
 {
 	Object *made;
@@ -1182,6 +1194,7 @@ static void silver_sonic(Object *o)
 	silver_show(o);
 }
 
+/* An object's step, by its type (object_loop.h's step_all calls it); one just brought in by the list starts first */
 static void step_one(Object *o)
 {
 	uint8_t type = o->type;
@@ -1269,6 +1282,8 @@ static void step_one(Object *o)
 
 #include "object_loop.h"
 
+/* The zone's step: the level's cycles (by which its things go together), its objects and, once all the winds have looked for him, what
+   the wind does with the player */
 void zone_aerobase(void) __banked
 {
 	zone.steps++;

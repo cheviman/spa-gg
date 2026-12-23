@@ -16,10 +16,12 @@ void level_border(void);             /* level_black's colour, the act's again: i
 extern unsigned char act_fade;      /* not 0: the act comes in from white (its steps left: pictures.c's pictures_fade), and level_black is white */
 extern unsigned int level_own_colour;            /* line 1's last entry, the player's (game.c), sent once level_own_due is set */
 extern unsigned char level_own_due;
-void level_start(int x, int y);
-void level_move(int x, int y);
-void level_scroll(int dx, int dy);
-void level_commit(void);
+/* the camera's points are the act's pixels, y down; it is kept in the act */
+void level_start(int x, int y);     /* an act on the screen, which has to be off */
+void level_move(int x, int y);      /* in the step: the camera there, and what VRAM has to change is queued */
+void level_scroll(int dx, int dy);  /* the same, by so many pixels */
+void level_commit(void);            /* the step's scroll and patch are the next flush's */
+/* in the frame interrupt: a step's VBLANK (its scroll, cells and patch; after the sprites' table, some tiles), and the others' tiles */
 void level_flush(void);
 void level_flush_rest(void);
 void level_flush_isr(void);
@@ -34,7 +36,7 @@ extern unsigned int level_patch_cells[PATCH_CELLS];
 extern unsigned int level_patch_x, level_patch_y, level_window_x, level_window_y;
 extern unsigned int level_patch_colours[2];     /* line 1's entries BOSS_SKIN and BOSS_OUTLINE */
 extern unsigned char level_patch_on;             /* the step's flush has them to send */
-extern unsigned char level_tiles_wait;
+extern unsigned char level_tiles_wait;          /* 1: the queued tiles go only in a step's own VBLANK, with its patch */
 extern unsigned char level_patch_rows, level_patch_columns, level_shake;
 /* Text over the level (tally.c), while it stays still: the tiles, their slots, their cells' places in the name table and
    entries, and the 32 colours, sent in a VBLANK once level_text_on is set, which it clears */
@@ -51,9 +53,10 @@ void level_queue_tile(unsigned int tile, unsigned char slot);       /* a tile by
 extern unsigned char blocks_bank, map_row_bank[];                   /* the act's map: a row of blocks' bank and place in slot 2 */
 extern const unsigned char *map_row_at[];
 
-void level_rings_start(void);
+/* the act's rings and breakable walls, by the 16x16 cell a point of the act is in (pixels, y down) */
+void level_rings_start(void);       /* all of them back */
 void level_take_wall(unsigned int x, unsigned int y);
-unsigned char level_take_ring(unsigned int x, unsigned int y);
-void level_turn_rings(unsigned char timer);
+unsigned char level_take_ring(unsigned int x, unsigned int y);      /* 1 when there was one */
+void level_turn_rings(unsigned char timer);     /* their animation, every 4 steps */
 
 #endif

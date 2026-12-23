@@ -1,7 +1,7 @@
 /* spa-gg: spa's game in the playable ROM (plan stage 5, tools/build.py --spa).
 
    spa's decompiled C runs the act from one of spa's dumps (tools/make_play.py --spa: its work RAM and the Z80's,
-   the K2GE's and the I/O at a frame's VBLANK), on the layer (src/layer.c) and the ROM's board (src/board.c); the
+   the K2GE's and the I/O at a frame's VBLANK), on the layer (src/spa/layer.c) and the ROM's board (src/spa/board.c); the
    port draws what it leaves in spa's RAM (main.c's play_frame). At a dump's VBLANK spa waits in its frame loop: the
    object loop's first record (RootObject, the global object's Gbl_SegaScreen) is in Gbl_FrameLoop's WaitSomeFrames,
    so the game goes on from there, and then the object loop goes on with the next record (EntryPoint's last loop).
@@ -34,7 +34,7 @@ void spa_play_start(void)
 }
 
 #if PLAY_BOOT
-/* The registers at the cartridge's entry, as spa's runtime's bios.c gives the BIOS's boot (src/spa_test/main.c's):
+/* The registers at the cartridge's entry, as spa's runtime's bios.c gives the BIOS's boot (src/spa/test/main.c's):
    the system mode with IFF 7 in the SR, XHL3 5040, XIX FF23C3, XIY FF23DF, XIZ 6480 and the stack at 6C00 */
 #define ENTRY_SR    0xF842u
 #define ENTRY_XHL3  0x5040u

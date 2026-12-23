@@ -6,7 +6,7 @@ the BIOS's boot, the frame waits' table, the sound CPU) and build/decompiled_sou
   include/ngp/*.h, include/sound/support.h   the runtime's headers, every function the files below define __banked
   src/<file>.c                               a file each, in a code bank of its own (tools/build.py); the driver's
                                              sound_00.c cut into SOUND_PIECES files at its functions' boundaries
-The layer (src/layer.c, src/spa_test/host.c) takes the place of machine.c and game.c, which are not carried.
+The layer (src/spa/layer.c, src/spa/test/host.c) takes the place of machine.c and game.c, which are not carried.
 
     py tools/extract_spa_runtime.py -o build/spa_rt
 """

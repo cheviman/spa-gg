@@ -9,7 +9,7 @@
    in full it hands to spa's own. tools/check_hand.py runs each against spa's on the PC from the act's states and
    compares the RAM, the result and those registers.
 
-   The sprites, the HUD and the animations are src/spa_sprites.c's.
+   The sprites, the HUD and the animations are src/spa/spa_sprites.c's.
 
    (Written again for the typed C on 15-12-2026: the one before it, for the C whose functions took and gave back the
    TLCS-900's registers, is in the history.) */

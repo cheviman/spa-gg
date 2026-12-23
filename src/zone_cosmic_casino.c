@@ -37,15 +37,16 @@ typedef char zone_fits[sizeof(Zone) <= CC_ZONE_RAM ? 1 : -1];
 
 extern uint8_t player_timer;        /* GlobalTimer */
 
-/* is_far and the first part of over() in one, ~250 cycles: 0 when the object is far off the screen, else 1, and 3 when it is within
-   64 pixels of the player: only then can he touch it */
 #define REACH 2
 #define CLOSE 4                                 /* 24 pixels across, 40 up or down: what the small boxes need */
+
+/* is_far and the first part of over() in one, ~250 cycles: 0 when the object is far off the screen, else 1; with REACH too (3) when it is
+   within 64 pixels of the player: only then can he touch it; and with CLOSE too (7) when it is that near */
 static uint8_t where(const Object *o) __naked
 {
 	(void)o;
 	__asm
-	inc	hl
+	inc	hl                      ; HL: the object, then its x and y
 	inc	hl
 	inc	hl
 	inc	hl
@@ -56,33 +57,33 @@ static uint8_t where(const Object *o) __naked
 	ld	c, (hl)
 	inc	hl
 	ld	b, (hl)                 ; BC: its y
-	ld	hl, (_far_x)
+	ld	hl, (_far_x)            ; its x from 64 pixels left of the screen: 0 to 287, or it is far
 	ld	a, e
 	sub	a, l
 	ld	l, a
 	ld	a, d
 	sbc	a, h
 	jr	Z, 1$
-	dec	a
+	dec	a                       ; (the high byte 1: 256 and more)
 	jr	NZ, 4$
 	ld	a, l
 	cp	a, #288 - 256
 	jr	NC, 4$
 1$:
-	ld	hl, (_far_y)
+	ld	hl, (_far_y)            ; and its y from 64 under it: 0 to 279
 	ld	a, c
 	sub	a, l
 	ld	l, a
 	ld	a, b
 	sbc	a, h
 	jr	Z, 2$
-	dec	a
+	dec	a                       ; (as before)
 	jr	NZ, 4$
 	ld	a, l
 	cp	a, #280 - 256
 	jr	NC, 4$
 2$:
-	ld	hl, (_near_x)
+	ld	hl, (_near_x)           ; its x from 64 pixels left of the player: 0 to 127, or he cannot reach it
 	ld	a, e
 	sub	a, l
 	ld	l, a
@@ -91,8 +92,8 @@ static uint8_t where(const Object *o) __naked
 	jr	NZ, 3$
 	bit	7, l
 	jr	NZ, 3$
-	ld	e, l
-	ld	hl, (_near_y)
+	ld	e, l                    ; E: that x
+	ld	hl, (_near_y)           ; and its y from 64 under him, the same, in L
 	ld	a, c
 	sub	a, l
 	ld	l, a
@@ -101,7 +102,7 @@ static uint8_t where(const Object *o) __naked
 	jr	NZ, 3$
 	bit	7, l
 	jr	NZ, 3$
-	ld	a, l
+	ld	a, l                    ; CLOSE: 40 pixels up or down, 24 to a side
 	sub	a, #64 - 40
 	cp	a, #81
 	jr	NC, 5$
@@ -109,16 +110,16 @@ static uint8_t where(const Object *o) __naked
 	sub	a, #64 - 24
 	cp	a, #49
 	jr	NC, 5$
-	ld	a, #7
+	ld	a, #7                   ; near the screen, REACH and CLOSE
 	ret
 5$:
-	ld	a, #3
+	ld	a, #3                   ; near the screen and REACH
 	ret
 3$:
-	ld	a, #1
+	ld	a, #1                   ; near the screen
 	ret
 4$:
-	xor	a, a
+	xor	a, a                    ; far
 	ret
 	__endasm;
 }
@@ -131,6 +132,7 @@ static void set_speeds(int16_t x, int16_t y)
 	player.speed_y = y;
 }
 
+/* he is rolled up: its boxes, and 3 pixels less to his feet, which stay where they are */
 static void roll(void)              /* Plr_HBox_Roll */
 {
 	if (player.body_box == BOX_ROLL)
@@ -156,6 +158,7 @@ static void hold_player(void)
 	player.state = ST_HELD;
 }
 
+/* what held him throws him into the air at a speed; his sprites, which the machines hide, are shown again */
 static void let_go(int16_t speed_x, int16_t speed_y)
 {
 	player.spr_flags &= ~2;
@@ -186,6 +189,7 @@ static uint8_t bump(int16_t scale, int16_t push, uint8_t face, uint8_t contact)
 
 static const Box block_box = { -16, -16, 32, 40 }, elevator_box = { -9, -8, 18, 16 };
 
+/* the end of every moving block's step: shown, and solid on its four sides, unless it is far off the screen */
 static void block_draw(Object *o)
 {
 	if (!where(o))
@@ -207,6 +211,7 @@ static uint8_t block_turns(Object *o, int16_t at)       /* 1 when it is still */
 	return 1;
 }
 
+/* Obj30: the block that goes left and right */
 static void block_x(Object *o)
 {
 	if (!block_turns(o, o->x))
@@ -214,6 +219,7 @@ static void block_x(Object *o)
 	block_draw(o);
 }
 
+/* Obj2F: the one that goes up and down */
 static void block_y(Object *o)
 {
 	if (!block_turns(o, o->y))
@@ -406,6 +412,8 @@ static void square_bounce(Object *o)
 	OBJECT_SOUND(0x94);
 }
 
+/* it bounces him, and shakes: it is shown twice its speeds' pixels off its place, where its boxes stay. timer: the steps until it can be
+   touched again */
 static void square_busy(Object *o)              /* the player is near, or it shakes */
 {
 	int16_t x;
@@ -422,7 +430,7 @@ static void square_busy(Object *o)              /* the player is near, or it sha
 	o->x = x;
 }
 
-/* (each bumper's, flipper's and machine's own function only draws it, in ~300 cycles: what is long is in another) */
+/* Obj33, a square bumper. (Each bumper's, flipper's and machine's own function only draws it, in ~300 cycles: what is long is in another) */
 static void square(Object *o)
 {
 	const uint8_t at = where(o);
@@ -469,6 +477,7 @@ static int16_t rect_bounce(int16_t speed, int16_t push)
 	return speed < -0x800 ? -0x800 : speed;
 }
 
+/* 100 points, and their sprite over what gave them */
 static void points_at(const Object *o)
 {
 	Object *points = make(POINTS_SPRITE, o->x, o->y + 0x10);
@@ -477,6 +486,8 @@ static void points_at(const Object *o)
 	game_score(5, 1);
 }
 
+/* a step of touching Obj36: 100 points; the first step of each touch is one of its hits too, and throws him off: a flat one up or down, a
+   slanted one along both, by which side of its slope he was on. With one hit left it shows its next frame (d) */
 static void rect_hit(Object *o)
 {
 	const uint8_t kind = ARG(o, 1);
@@ -534,6 +545,7 @@ static void rect_busy(Object *o)
 		o->x -= off;
 }
 
+/* Obj36's step: the long part is rect_busy's, only with the player near or while it shakes */
 static void rectangle(Object *o)
 {
 	const uint8_t at = where(o);
@@ -595,6 +607,8 @@ static void pinball(Object *o)
 
 static const Box flipper_boxes[3] = { { -4, -4, 8, 8 }, { -12, -7, 8, 8 }, { -20, -10, 8, 8 } };
 
+/* 1 when he comes onto it from above. From under it he is thrown back the way he came, at twice his speed if it was under 3 pixels a step.
+   timer: the steps until it looks at him again */
 static uint8_t flipper_takes(Object *o)         /* Obj4C_ChkPlr */
 {
 	uint8_t from;
@@ -616,8 +630,7 @@ static uint8_t flipper_takes(Object *o)         /* Obj4C_ChkPlr */
 	return 0;
 }
 
-/* Obj4C: he slides down it, until its end or until A or B throws him up, further to the side the further he is along it.
-   state: 1 he is on it, 2 it flips; a: the flip's steps; speed_x, speed_y: the push down its slope */
+/* state 0: if he comes onto it he is put on its slope, facing down it, and held from there on */
 static void flipper_waits(Object *o)
 {
 	int16_t along;
@@ -641,6 +654,8 @@ static void flipper_waits(Object *o)
 	o->state = 1;
 }
 
+/* state 1: he slides, pushed down the slope each step, to its end, 40 pixels along, or until A or B. state 2: its flip, five frames of two
+   steps, the 2nd and the 4th upside down */
 static void flipper_busy(Object *o)
 {
 	static const uint8_t frames[5] = { FRAME_CCFlipper_f1, FRAME_CCFlipper_f0, FRAME_CCFlipper_f2, FRAME_CCFlipper_f0, FRAME_CCFlipper_f1 };
@@ -683,6 +698,8 @@ static void flipper_busy(Object *o)
 	}
 }
 
+/* Obj4C: he slides down it, until its end or until A or B throws him up, further to the side the further he is along it.
+   state: 1 he is on it, 2 it flips; a: the flip's steps; speed_x, speed_y: the push down its slope */
 static void flipper(Object *o)
 {
 	const uint8_t at = where(o);
@@ -710,6 +727,7 @@ static uint8_t on_path(void)                    /* Obj4A_PlrOnPath */
 	return player.state == ST_PATH || player.state == ST_PATH_MOVING;
 }
 
+/* half a pixel a step less, along its way: what stops its flight and brings it back */
 static void spring_slows(Object *o)             /* Obj4A_SlowDown */
 {
 	int16_t x, y;
@@ -820,6 +838,7 @@ static void spring_busy(Object *o)
 	}
 }
 
+/* Obj4A's step: until he touches it (SPRING_WAIT) it is only drawn; the rest is spring_busy's. d: its frame, by its way */
 static void charge_spring(Object *o)
 {
 	uint8_t at;
@@ -865,13 +884,13 @@ static void put_three(uint16_t place, uint16_t entry) __naked
 	(void)place;
 	(void)entry;
 	__asm
-	ld	c, l
+	ld	c, l                    ; BC: the place, DE: the entry
 	ld	b, h
-	ld	hl, (_queue_end)
+	ld	hl, (_queue_end)        ; HL: where the queue goes on
 	push	hl
-	ld	a, #3
+	ld	a, #3                   ; A: the cells left
 1$:
-	ld	(hl), c
+	ld	(hl), c                 ; a cell: its place, its entry
 	inc	hl
 	ld	(hl), b
 	inc	hl
@@ -879,10 +898,10 @@ static void put_three(uint16_t place, uint16_t entry) __naked
 	inc	hl
 	ld	(hl), d
 	inc	hl
-	inc	de
+	inc	de                      ; the next tile, the next column
 	inc	c
-	ex	af, af'
-	ld	a, c
+	ex	af, af'                 ; (the count waits in the other AF)
+	ld	a, c                    ; past the 32nd column: the first one of the same row
 	and	a, #31
 	jr	NZ, 2$
 	ld	a, c
@@ -892,8 +911,8 @@ static void put_three(uint16_t place, uint16_t entry) __naked
 	ex	af, af'
 	dec	a
 	jr	NZ, 1$
-	ld	(_queue_end), hl
-	pop	hl
+	ld	(_queue_end), hl        ; the queue has the three
+	pop	hl                      ; (nobody uses it)
 	ret
 	__endasm;
 }
@@ -1021,6 +1040,7 @@ static int16_t reels_prize(void)                /* Obj4E_ChkTriple, Obj4E_ChkPai
 	return b == c ? pairs[b] : 2;
 }
 
+/* a frame dx to the right of the object's point and dy over it */
 static void sprite_near(Object *o, uint8_t frame, int16_t dx, int16_t dy, uint8_t *held)
 {
 	const int16_t x = o->x;
@@ -1157,6 +1177,8 @@ static void machine_busy(Object *o)
 	o->state = MACHINE_LEFT;
 }
 
+/* Obj4E's step: with argument 1 its reels' cells, only when the window has moved since the last ones; the rest is machine_busy's, with the
+   player near or held */
 static void machine(Object *o)
 {
 	if (ARG(o, 1) && ((uint16_t)o->last_x != level_window_x || (uint16_t)o->last_y != level_window_y))
@@ -1257,27 +1279,27 @@ static void (*const steps[])(Object *) = {
 	moving_spikes, block_swing, points_sprite, cosmic_casino_boss_part };
 
 /* The step of each object that IS_ZONE, started first when FRESH; always in spa's order: of two bumpers he touches at once the
-   first one throws him */
+   first one throws him. Its type gives its place in steps[], and the function there is jumped to */
 static void step_all(void) __naked
 {
 	__asm
-	ld	b, #OBJECTS
-	ld	hl, #_objects
+	ld	b, #OBJECTS             ; B: the ones left
+	ld	hl, #_objects           ; HL: the object
 1$:
-	ld	a, (hl)
+	ld	a, (hl)                 ; its type (0: a free place)
 	or	a, a
 	call	NZ, 3$
-	ld	de, #32
+	ld	de, #32                 ; the next one: an object has 32 bytes
 	add	hl, de
 	djnz	1$
 	ret
-3$:
+3$:                             ; one object: back at once if it is not one of the zone
 	cp	a, #ZONE_FIRST
 	jr	NC, 4$
 	cp	a, #0x12                ; BOSS
 	ret	NZ
 4$:
-	ld	c, a
+	ld	c, a                    ; C: its type
 	sub	a, #0x80                ; SPARKLE to ZONE_MADE
 	cp	a, #0x90 - 0x80
 	ret	C
@@ -1288,21 +1310,21 @@ static void step_all(void) __naked
 	ld	a, (hl)                 ; its state
 	dec	hl
 	dec	hl
-	inc	a
+	inc	a                       ; FRESH: it is started first (its type is 0 after it if it is not ported)
 	jr	NZ, 5$
 	push	hl
 	call	_start
 	pop	hl
 	ld	c, (hl)
 5$:
-	ld	a, c
+	ld	a, c                    ; A: its place in steps[]: 0 to 7, BLOCK_Y to RECTANGLE
 	sub	a, #0x2F
 	cp	a, #8
 	jr	C, 7$
-	sub	a, #0x4A - 0x2F
+	sub	a, #0x4A - 0x2F         ; 8 to 12, CHARGE_SPRING to POINTS
 	cp	a, #5
 	jr	C, 6$
-	ld	b, #16
+	ld	b, #16                  ; and the others one by one, B from the last place down
 	cp	a, #0x112 - 0x4A        ; BOSS
 	jr	Z, 61$
 	cp	a, #0x91 - 0x4A         ; CC_BOSS_FLOOR
@@ -1317,14 +1339,14 @@ static void step_all(void) __naked
 	jr	Z, 61$
 	dec	b
 	cp	a, #0x68 - 0x4A         ; MOVING_SPIKES
-	jr	NZ, 8$
+	jr	NZ, 8$                  ; none of them
 61$:
 	ld	a, b
 	jr	7$
 6$:
 	add	a, #8
 7$:
-	ex	de, hl
+	ex	de, hl                  ; DE: the object; BC: the function at that place
 	add	a, a
 	ld	c, a
 	ld	b, #0
@@ -1333,8 +1355,8 @@ static void step_all(void) __naked
 	ld	c, (hl)
 	inc	hl
 	ld	b, (hl)
-	ex	de, hl
-	ld	de, #8$
+	ex	de, hl                  ; HL: the object, as a call has it
+	ld	de, #8$                 ; the function will come back to 8$, and this ret goes to it
 	push	de
 	push	bc
 	ret
@@ -1345,6 +1367,7 @@ static void step_all(void) __naked
 	__endasm;
 }
 
+/* the zone's step: its cycle (the swinging blocks' and the boss's lights), its objects, and the boss's sprites after all the others' */
 void zone_cosmic_casino(void) __banked
 {
 	if (++zone.cycle == 160)                    /* CC_CycleTimer */

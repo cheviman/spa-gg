@@ -9,6 +9,8 @@
 #include "sound.h"
 #include "sprites.h"
 
+/* A new object at (x, y) in the first free place; 0 when there is none. Its variables are 0, but home, last_x, last_y and arg, which keep
+   what the one before left there */
 static Object *make(uint8_t type, int16_t x, int16_t y)
 {
 	Object *o = objects;
@@ -30,6 +32,7 @@ static Object *make(uint8_t type, int16_t x, int16_t y)
 	return 0;
 }
 
+/* It is out of play; one of the act's list comes again when the screen is near it (destroy: it does not) */
 static void remove(Object *o)
 {
 	if (o->slot != NO_SLOT)
@@ -47,14 +50,14 @@ static void destroy(Object *o)
 	}
 }
 
-/* o->x and x_frac += speed_x, o->y and y_frac += speed_y (in C they were ~1,200 cycles) */
+/* o->x and x_frac += speed_x, 8.8 (in C it was ~1,200 cycles) */
 static void move_x(Object *o) __naked
 {
 	(void)o;
 	__asm
 	ld	bc, #10                 ; speed_x
 	add	hl, bc
-	ld	c, (hl)
+	ld	c, (hl)                 ; BC: the speed; HL, from here on: what it is added to
 	inc	hl
 	ld	b, (hl)
 	dec	hl
@@ -64,7 +67,7 @@ static void move_x(Object *o) __naked
 	rlca
 	sbc	a, a
 	ld	d, a                    ; its sign
-	ld	a, (hl)
+	ld	a, (hl)                 ; the fraction and C
 	add	a, c
 	ld	(hl), a
 	ld	c, l
@@ -73,7 +76,7 @@ static void move_x(Object *o) __naked
 	dec	hl
 	dec	hl
 	dec	hl                      ; x
-	ld	a, (hl)
+	ld	a, (hl)                 ; x and B with its sign, and what is carried
 	adc	a, b
 	ld	(hl), a
 	inc	hl
@@ -84,13 +87,14 @@ static void move_x(Object *o) __naked
 	__endasm;
 }
 
+/* the same with y: o->y and y_frac += speed_y */
 static void move_y(Object *o) __naked
 {
 	(void)o;
 	__asm
 	ld	bc, #12                 ; speed_y
 	add	hl, bc
-	ld	c, (hl)
+	ld	c, (hl)                 ; BC: the speed; HL, from here on: what it is added to
 	inc	hl
 	ld	b, (hl)
 	dec	hl
@@ -100,14 +104,14 @@ static void move_y(Object *o) __naked
 	ld	a, b
 	rlca
 	sbc	a, a
-	ld	d, a
-	ld	a, (hl)
+	ld	d, a                    ; its sign
+	ld	a, (hl)                 ; the fraction and C
 	add	a, c
 	ld	(hl), a
 	dec	hl
 	dec	hl
 	dec	hl                      ; y
-	ld	a, (hl)
+	ld	a, (hl)                 ; y and B with its sign, and what is carried
 	adc	a, b
 	ld	(hl), a
 	inc	hl
@@ -155,7 +159,7 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	inc	hl
 	inc	hl
 	push	hl                      ; the owner: its x
-	ld	bc, (_push_x)
+	ld	bc, (_push_x)           ; A: how far its x is from push_x
 	ld	a, (hl)
 	sub	a, c
 	ld	c, a
@@ -165,7 +169,7 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	sbc	a, b
 	jr	NZ, 1$                  ; (256 or more)
 	push	bc
-	ld	bc, (_push_y)
+	ld	bc, (_push_y)           ; the same with y
 	ld	a, (hl)
 	sub	a, c
 	ld	c, a
@@ -176,7 +180,7 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	pop	bc
 	jr	NZ, 1$
 	ld	b, a                    ; C, B: its x and y from push_x, push_y
-	ex	de, hl
+	ex	de, hl                  ; HL: the box, its x, y, width, height
 	ld	a, (hl)
 	inc	hl
 	add	a, c
@@ -202,19 +206,19 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	sub	a, #173
 	cp	a, #223 - 172
 	jr	C, 1$
-	ld	a, e
+	ld	a, e                    ; right: 84 or more; left: 172 at most
 	cp	a, #84
 	jr	C, 1$
 	ld	a, #172
 	cp	a, c
 	jr	C, 1$
-	ld	a, (_push_count)
+	ld	a, (_push_count)        ; is there room for one more
 	cp	a, #PUSH_BOXES
 	jr	NC, 1$
 	ld	l, a                    ; its 7 bytes of push_boxes
 	inc	a
 	ld	(_push_count), a
-	ld	a, l
+	ld	a, l                    ; 7 times the number
 	add	a, a
 	add	a, l
 	add	a, a
@@ -227,7 +231,7 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	ex	de, hl                  ; DE: there; H: top, L: right
 	ex	(sp), hl
 	ex	de, hl                  ; DE: the owner
-	ld	(hl), e
+	ld	(hl), e                 ; the owner, then its sides
 	inc	hl
 	ld	(hl), d
 	inc	hl
@@ -238,7 +242,7 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 	ex	de, hl
 	ld	(hl), a
 	inc	hl
-	ld	(hl), c
+	ld	(hl), c                 ; left, right, top, bottom
 	inc	hl
 	pop	de
 	ld	(hl), e
@@ -250,20 +254,21 @@ static uint8_t solid_near(const Object *o, const Box *box, uint8_t sides) __nake
 1$:
 	pop	hl
 3$:
-	ld	a, #1
+	ld	a, #1                   ; out, with sides (a byte) off the stack: 1, it is done or too far to matter
 4$:
 	pop	hl
 	inc	sp
 	jp	(hl)
 2$:
-	pop	hl
+	pop	hl                      ; 0: the C does it
 	xor	a, a
 	jr	4$
 	__endasm;
 }
 
-/* PushPlrOutOfBox: the box is solid for the player's next step, by its sides (SIDE_*). push_boxes has its edges from
-   push_x, push_y, which is 128 pixels left of and under the player; the last pixel's as GetHitBoxCoords has them */
+/* PushPlrOutOfBox: the box is solid for the player's next step, by its sides (collision.h's: 1 top, 2 bottom, 4 left,
+   8 right). push_boxes has its edges from push_x, push_y, which is 128 pixels left of and under the player; the last pixel's as
+   GetHitBoxCoords has them */
 static void solid(Object *o, const Box *box, uint8_t sides)
 {
 	PushBox *push;
@@ -333,6 +338,7 @@ static void show_at(Object *o, uint16_t frame, int16_t dy, uint8_t *held)
 		sprites_draw(frame * 4 + (o->flip >> 6), x, y, held);
 }
 
+/* the object's frame at its point: sprites_show does nearly all of them */
 static void show(Object *o, uint16_t frame)
 {
 	if (!sprites_show(o, frame))

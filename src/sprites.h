@@ -38,9 +38,9 @@ void sprites_keep(unsigned int frame);          /* the frame is brought to VRAM,
 #endif
 
 void sprites_prepare(void);         /* a step's sprites begin: the HUD, the player */
-void sprites_end(void);
+void sprites_end(void);             /* and there are no more */
 void sprites_commit(void);          /* the step's SAT is the next flush's */
-void sprites_flush(void);
-void sprites_flush_isr(void);
+void sprites_flush(void);           /* in the frame interrupt: the SAT, in a step's VBLANK; */
+void sprites_flush_isr(void);       /* the tiles of new frames, in the others */
 
 #endif

@@ -43,12 +43,14 @@ typedef struct
 Part goal_parts[PARTS];             /* (Last Utopia, which has no goal, makes tiles in them: level.h's LEVEL_MADE) */
 #define parts goal_parts
 
+/* A random byte, moved on by the player's place and the steps */
 static uint8_t random_byte(void)
 {
 	random_state = random_state * 5 + 0x35 + (uint8_t)player.x + player_steps;
 	return random_state ^ random_state >> 3;
 }
 
+/* A piece (it goes up at once) or an animal (it waits 15 steps) from the point; speeds in 256ths of a pixel, Y up. 0: no place is free */
 static Part *add(uint8_t kind, int16_t x, int16_t y, int16_t speed_x, int16_t speed_y)
 {
 	Part *p = parts;
@@ -84,7 +86,8 @@ static void add_animal(int16_t x, uint8_t from)
 	add(ANIMAL + (bits >> 1 & 1), x, ground + 0x0F, speed, HOP_SPEED);
 }
 
-static void move(Part *p)                       /* Obj10_PartMove */
+/* Obj10_PartMove: on by its speeds, and the pull: 40h a step for the lock, 80h for the rest */
+static void move(Part *p)
 {
 	uint8_t low = (uint8_t)p->speed_x, frac = p->x_frac + low;
 	p->x += (int8_t)(p->speed_x >> 8) + (frac < low);
@@ -96,6 +99,8 @@ static void move(Part *p)                       /* Obj10_PartMove */
 	p->speed_y -= p->kind == LOCK ? 0x40 : 0x80;
 }
 
+/* A piece's or an animal's step, Obj10_PartWait to Obj10_PartFade, and its sprite: a piece flickers out as soon as it falls; an animal falls
+   to the capsule's height, hops and flickers out in the air */
 static void step_part(Part *p)
 {
 	int16_t sx, sy;
@@ -159,11 +164,14 @@ static void step_part(Part *p)
 		sprites_draw(frame * 4, sx, sy, &p->held);
 }
 
+/* A 16x16 cell of the capsule gone, by its column and row from the top left one: what is under it is then seen */
 static void take(uint8_t column, uint8_t at_row)
 {
 	level_take_wall(place_x + column * 16, (unsigned int)(place_y + at_row) << 4);
 }
 
+/* Obj10_Main to Obj10_Done, by goal_state: closed until he stands on the button; 18 steps later it bursts; for 90 more animals come out and
+   its rows go; then act_cleared is 2 and the tally begins (tally.c) */
 uint8_t goal_step(int16_t x, int16_t y, uint8_t standing) __banked
 {
 	Part *p;

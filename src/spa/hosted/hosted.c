@@ -1,4 +1,4 @@
-/* spa-gg: what spa's runtime asks of a hosted C library besides SDCC's (src/hosted/stdio.h, stdlib.h;
+/* spa-gg: what spa's runtime asks of a hosted C library besides SDCC's (src/spa/hosted/stdio.h, stdlib.h;
    docs/spa_decomp_notes.md, 10). The runtime reaches these only on its fault paths, after its host's fault (the
    board's spa_stop, which never comes back): they write nothing, and _Exit stops where it is */
 #include <stdio.h>

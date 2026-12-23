@@ -207,7 +207,7 @@ static void splash(Object *o)
 static const Box grounder_box = { -6, 1, 14, 22 }, chop_box = { -12, -8, 24, 16 }, whisp_box = { -12, -7, 24, 14 },
                  arrow_box = { -7, 2, 14, 5 };
 
-/* Obj39_Init: a: how far it walks from its start (home); b: it is one of the water's; timer: TurnTmr */
+/* Obj39_Init: a: how far it walks from its start (home); b: it is one of the water's */
 static void grounder_start(Object *o, uint8_t right)
 {
 	o->home = o->x;
@@ -218,6 +218,7 @@ static void grounder_start(Object *o, uint8_t right)
 	o->flip = right ? 0x80 : 0;
 }
 
+/* Obj39_Walk: from its start to a side, a turn of 30 steps in its place, back and to the other; timer: TurnTmr */
 static void grounder(Object *o)
 {
 	const uint8_t far = is_far(o);
@@ -256,7 +257,7 @@ static void grounder(Object *o)
 	show(o, (o->b ? FRAME_WaterGrounder_f0 : FRAME_Grounder_f0) + (o->ani >> 2));
 }
 
-/* two of the wall's bricks (Obj41_Bricks), a pixel more apart at each side each step */
+/* two of the wall's bricks, one object, thrown up at a speed */
 static void bricks_of(Object *o, int16_t dx, int16_t dy, int16_t speed)
 {
 	Object *made = make(BRICKS, o->x + dx, o->y + dy);
@@ -267,6 +268,7 @@ static void bricks_of(Object *o, int16_t dx, int16_t dy, int16_t speed)
 	}
 }
 
+/* Obj41_Bricks: they fall, two pixels more apart at each side each step (a), for 15 steps */
 static void bricks(Object *o)
 {
 	const int16_t x = o->x;
@@ -355,7 +357,7 @@ static void chop_chop(Object *o)
 	show(o, FRAME_ChopChop_f0);
 }
 
-/* Obj3B: state 0 waits, 1 swoops, 2 rests, 3 goes for good; a: SwoopsLeft, b: its angle, c: the player's, last_x: SwoopSpd */
+/* Obj3B_Aim: a swoop begins, for 45 steps, 59 degrees off the player's way */
 static void whisp_aim(Object *o)
 {
 	const uint8_t angle = coll_atan(player.x - o->x, player.y - o->y);
@@ -365,6 +367,8 @@ static void whisp_aim(Object *o)
 	o->state = 1;
 }
 
+/* Obj3B: state 0 waits, 1 swoops, 2 rests, 3 goes for good; a: SwoopsLeft, b: its angle, c: the player's, last_x: SwoopSpd. In a swoop it
+   turns toward the player, faster while it goes his way */
 static void whisp(Object *o)
 {
 	if (is_far(o))
@@ -467,6 +471,7 @@ static void launcher(Object *o)
 	show(o, FRAME_ArrowLnch_f0 + three_and_three(o));
 }
 
+/* the launcher's: straight to the right for 60 steps, or until it is far off the screen */
 static void arrow(Object *o)
 {
 	move_x(o);
@@ -519,9 +524,9 @@ static void spout(Object *o)
 	show(o, FRAME_Bubble_f0 + (o->ani >> 3));
 }
 
-/* Obj3C_Bubble: it grows in 48 steps (timer, ani) and goes up, 8 pixels from side to side; state 1: breathed, 2: it bursts */
 static const Box bubble_box = { -5, -7, 11, 2 };
 
+/* Obj3C_Bubble: it grows in 48 steps (timer, ani) and goes up, 8 pixels to each side; state 1: breathed, 2: it bursts */
 static void bubble(Object *o)
 {
 	static const int8_t sway[32] = { 0, 1, 3, 4, 5, 6, 7, 7, 8, 7, 7, 6, 5, 4, 3, 1, 0, -2, -4, -5, -6, -7, -8, -8,
@@ -595,6 +600,7 @@ static const int8_t thirds[81] = { 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 
 
 static int8_t bead_part;                        /* part's: the third of what it gives */
 
+/* the angle's sine times the table's radius (on_64, on_80), and in bead_part a third of it */
 static int8_t part(const int8_t *table, uint8_t angle)
 {
 	uint8_t at = angle & 0x3F;
@@ -657,6 +663,8 @@ static void swing_step(void)
 	zone.swing_angle = zone.swing >= 58 ? -angle : angle;
 }
 
+/* Obj3E_Main: a platform that hangs from (last_x, last_y) by a chain of three beads; a: its length. All of them have the zone's angle, or
+   the opposite one with their argument 2. It is shown where the last step left it, and then moved */
 static void swing(Object *o)
 {
 	int16_t dx, dy;
@@ -988,6 +996,7 @@ static void spring_board(Object *o)
 
 /* ---- the step ---- */
 
+/* one of a circle's three platforms at its angle, with what the list's one has: its centre, radius, speed and colours */
 static void circle_place(Object *o, uint8_t angle, const Object *list)
 {
 	o->last_x = list->last_x;                   /* the centre */
@@ -1086,6 +1095,7 @@ static void (*const list_handlers[])(Object *) = {
 	grounder, chop_chop, whisp, spout, circle, swing, pillar, launcher, grounder_wall, falling, block, spring_board, platform, platform,
 	platform, platform, crumbling
 };
+/* the boss's emerald: its step is in the boss's file, in another bank */
 static void emerald(Object *o)
 {
 	knuckles_emerald(o);
@@ -1093,6 +1103,7 @@ static void emerald(Object *o)
 
 static void (*const made_handlers[])(Object *) = { circle, bricks, arrow, bubble, splash, emerald };
 
+/* a step of one of the zone's objects, by its type, started first if the list has just brought it in: each calls it */
 static void step_of(Object *o)
 {
 	uint8_t type = o->type;
@@ -1114,34 +1125,35 @@ static void step_of(Object *o)
 static void each(void) __naked
 {
 	__asm
-	ld	hl, #_objects
-	ld	b, #OBJECTS
+	ld	hl, #_objects           ; HL: the object
+	ld	b, #OBJECTS             ; B: the ones left
 1$:
-	ld	a, (hl)
+	ld	a, (hl)                 ; its type: is it one of the zone?
 	cp	a, #ZONE_FIRST
 	jr	C, 3$
-	cp	a, #0x80                ; SPARKLE
+	cp	a, #0x80                ; SPARKLE: from here they are the common ones made in play
 	jr	C, 2$
-	cp	a, #0x90                ; ZONE_MADE
+	cp	a, #0x90                ; ZONE_MADE: and from here the ones the zone makes
 	jr	C, 4$
 2$:
-	push	bc
+	push	bc                      ; its step, with the object in HL
 	push	hl
 	call	_step_of
 	pop	hl
 	pop	bc
 4$:
-	ld	de, #32                 ; an object
+	ld	de, #32                 ; the next one: an object has 32 bytes
 	add	hl, de
 	djnz	1$
 	ret
 3$:
-	cp	a, #0x12                ; BOSS
+	cp	a, #0x12                ; BOSS: under ZONE_FIRST, but the zone has it too
 	jr	Z, 2$
 	jr	4$
 	__endasm;
 }
 
+/* the zone's step: the player's air and splash, the swinging platforms' angle, then its objects */
 void zone_aquatic_relix(void) __banked
 {
 	water();

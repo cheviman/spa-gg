@@ -3,11 +3,11 @@
 static void step_all(void) __naked
 {
 	__asm
-	ld	hl, #_objects
+	ld	hl, #_objects           ; HL: the object, B: how many are left
 	ld	de, #32                 ; an object's size
 	ld	b, #OBJECTS
 1$:
-	ld	a, (hl)
+	ld	a, (hl)                 ; its type: ZONE_FIRST to SPARKLE, from ZONE_MADE on, BOSS
 	cp	a, #ZONE_FIRST
 	jr	C, 3$
 	cp	a, #0x80                ; SPARKLE
@@ -15,14 +15,14 @@ static void step_all(void) __naked
 	cp	a, #0x90                ; ZONE_MADE
 	jr	C, 4$
 2$:
-	push	hl
+	push	hl                      ; step_one keeps no register; HL is its argument
 	push	bc
 	call	_step_one
 	pop	bc
 	pop	hl
 	ld	de, #32
 4$:
-	add	hl, de
+	add	hl, de                  ; the next one
 	djnz	1$
 	ret
 3$:

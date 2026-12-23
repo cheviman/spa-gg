@@ -10,7 +10,7 @@ extern uint8_t continue_count;      /* ContinueCount */
 extern uint16_t level_time;         /* LevelTime, in steps */
 
 void game_start(void);              /* a new game's act: option_lives lives */
-void game_restart(void);            /* the act again after a death: the life less, no rings, the lamppost's time */
+void game_restart(void);            /* the act again after a death: a life less, no rings, the lamppost's time; or the next act after a clear */
 void game_continue(void);           /* the act from its start with a continue: option_lives lives */
 void game_special(uint8_t won);     /* after a special stage: 1, a continue more */
 void game_step(void);
@@ -18,7 +18,7 @@ void game_add_rings(int16_t rings);
 void game_add_life(void);
 extern uint8_t score_digits[8];      /* spa's score, a digit each: shown at an act's end (tally.c) */
 void game_score(uint8_t digit, uint8_t count);      /* AddScore: count (up to 9) more in the digit: 5 the hundreds, 4 the thousands */
-void game_song_back(void);          /* RestoreBGM: the act's song, after a boss's */
+void game_song_back(void);          /* RestoreBGM: the act's song, after a boss's or the drowning's */
 void game_sounds(void);             /* the act's song, each step */
 
 /* the title's OPTIONS (pictures.c), as spa's GAME OPTION */

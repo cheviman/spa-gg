@@ -551,7 +551,7 @@ def routines_source(routines):
               "\treturn routine_address[number];", "}", "",
               "/* the rows found last, by a byte of the address: a row is used only if its address is the one asked",
               "   for, so what is there before the first is no matter. On the Game Gear in the cartridge's RAM, at the",
-              "   Pocket's 7E00-7FFF (the Z80's RAM past its sound driver, which nothing reaches here: src/flash.c's table)",
+              "   Pocket's 7E00-7FFF (the Z80's RAM past its sound driver, which nothing reaches here: src/spa/flash.c's table)",
               "   (most of the calls are an object's state, the same few each frame) */",
               "#ifdef __SDCC", "static __at(0xBE00u) uint16_t routine_found[0x100];", "#else",
               "static uint16_t routine_found[0x100];", "#endif", "",
@@ -818,6 +818,8 @@ def main():
         header += ["", f"/* spa's functions the port writes, kept under their names with {args.renamed} "
                    "(extract_spa_objects.py --renamed) */", *renamed]
     (out / "spa_program.h").write_text("\n".join(header) + "\n", encoding="utf-8", newline="\n")
+    if (DECOMPILED / "enums.h").exists():       # (spa-decomp's names of numbers, since 12-2026)
+        (out / "enums.h").write_bytes((DECOMPILED / "enums.h").read_bytes())
     (out / "program.h").write_text("/* tools/extract_spa_objects.py: spa's program.h, its prototypes __banked */\n"
                                    '#include "spa_program.h"\n', encoding="utf-8", newline="\n")
     # program.h's headers: ref.h's prototypes __banked (ram.c's functions), rom_refs.h as it comes, rom_data.h the

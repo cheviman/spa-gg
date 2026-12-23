@@ -36,7 +36,7 @@ static uint8_t is_place_far(int16_t x, int16_t y)
 	return (uint16_t)(x - far_x) >= 288 || (uint16_t)(y - far_y) >= 280;
 }
 
-/* the second and later blocks of a pair or a row: b is their first one's place in objects, c its number. 1 when it is gone */
+/* one of the second and later blocks of a pair or a row: b is their first one's place in objects, c its number */
 static Object *make_second(Object *first, uint8_t type)
 {
 	Object *o = make(type, first->x, first->y);
@@ -50,12 +50,14 @@ static Object *make_second(Object *first, uint8_t type)
 	return o;
 }
 
+/* 1 when a second block's first one (of that type) is gone: its place in objects is free, or another's, which has another number */
 static uint8_t first_gone(const Object *o, uint8_t type)
 {
 	const Object *first = objects + o->b;
 	return first->type != type || first->c != o->c;
 }
 
+/* a pair's or row's first block takes its number, 1 to 255 by turns: what its second ones know it by */
 static void number_first(Object *o)
 {
 	if (!++zone.born)
@@ -65,8 +67,7 @@ static void number_first(Object *o)
 
 /* ---- the badniks ---- */
 
-/* Obj1E on the floor or the ceiling (its argument 3), Obj1F on a wall: it crawls its range each way; with the player near for a
-   while it throws a shot. home: where from, timer: PauseTmr, a: ShotTmr, b: MoveRight, MoveDir, c: the steps left of its throw's frame */
+/* its shot, to the player's side: straight off a wall, up in an arc from the floor, down from the ceiling. The shot's home is its gravity */
 static void spiny_shoot(Object *o, uint8_t right)
 {
 	Object *made;
@@ -102,6 +103,8 @@ static void spiny_shoot(Object *o, uint8_t right)
 	}
 }
 
+/* Obj1E on the floor or the ceiling (its argument 3), Obj1F on a wall: it crawls its range each way; with the player near for a
+   while it throws a shot. home: where from, timer: PauseTmr, a: ShotTmr, b: MoveRight, MoveDir, c: the steps left of its throw's frame */
 static void spiny(Object *o)
 {
 	const uint8_t wall = o->type == WALL_SPINY;
@@ -154,7 +157,7 @@ static void spiny(Object *o)
 	show(o, (wall ? FRAME_SpinyV_f0 : FRAME_SpinyH_f0) + (o->ani >= 10));
 }
 
-/* home: its gravity */
+/* until it leaves the screen; home: its gravity */
 static void spiny_shot(Object *o)
 {
 	o->speed_y += o->home;
@@ -243,11 +246,12 @@ static void swinging(Object *o)
 	solid(o, &platform_box, 1);
 }
 
-/* Obj29: a row of its argument 1 of platforms, 24 pixels apart, each 5 steps behind the one before; it holds in the first 30 of
-   the 78 steps, then its tiles turn over. a: CycleFrame, b: VANISH_KINDS in the water, where its colours are others. The Game Gear shows 8 sprites a line and each platform is 3: the row is
-   drawn from one end and the other in turn, so that the ones left out are not always the same */
 static const Box vanishing_box = { -7, 0, 24, 8 };
 
+/* Obj29: a row of its argument 1 of platforms, 24 pixels apart, each 5 steps behind the one before; it holds in the first 30 of
+   the 78 steps, then its tiles turn over. a: CycleFrame, b: VANISH_KINDS in the water, where its colours are others. The Game Gear shows
+   8 sprites a line and each platform is 3: the row is drawn from one end and the other in turn, so that the ones left out are not always
+   the same */
 static void vanishing(Object *o)
 {
 	static const uint8_t frames[78] = {
@@ -297,10 +301,10 @@ static void vanishing(Object *o)
 
 /* ---- the blocks ---- */
 
-/* Obj26: two blocks go round a square of 48x56, one opposite the other, about their centre (last_x, home); a: PathPhase. The first
-   one steps both (d: the second's place in objects, OBJECTS without one) */
 static const Box block_box = { -11, -13, 24, 28 };
 
+/* Obj26: two blocks go round a square of 48x56, one opposite the other, about their centre (last_x, home); a: PathPhase. The first
+   one steps both (d: the second's place in objects, OBJECTS without one) */
 static void blocks(Object *o)
 {
 	uint8_t at;
@@ -361,10 +365,10 @@ static void blocks(Object *o)
 	solid(o, &block_box, 0x0F);
 }
 
-/* Obj28: four blocks in a row; 10 steps after he stands on one they sink for 53, each its place in the row (a) deeper than the one
-   before: steps down */
 static const Box small_box = { -7, -7, 16, 16 };
 
+/* Obj28: four blocks in a row; 10 steps after he stands on one they sink for 53, each its place in the row (a) deeper than the one
+   before: steps down. All of them go by zone.sink, which zone_secret_plant counts */
 static void sinking(Object *o)
 {
 	if (o->type == SINKING_2 && first_gone(o, SINKING))
@@ -457,8 +461,8 @@ static void stream(Object *o)
 	move_y(o);
 }
 
-/* Obj2E: 6 bullets a pixel apart along an arch of 48 pixels, every second. timer: WaitTmr, last_x: HomeX, last_y: EndX. Where they
-   are nearly level most are hidden by the others: only the ones 4 lines apart are drawn, and the first */
+/* Obj2E: 6 bullets a pixel apart along an arch of 48 pixels, 60 steps (two seconds) from one time to the next. timer: WaitTmr,
+   last_x: HomeX. Where they are nearly level most are hidden by the others: only the ones 4 lines apart are drawn, and the first */
 static void arch(Object *o)
 {
 	static const uint8_t heights[49] = {        /* Obj2E_ArchY */
@@ -506,7 +510,7 @@ static void arch(Object *o)
 
 /* ---- the booster and the pipes ---- */
 
-/* Obj2A */
+/* Obj2A: touched on the ground, it sends him off at full speed, to the left with its argument 1; its two frames by turns, a step each */
 static void booster(Object *o)
 {
 	static const Box box = { -12, -8, 24, 4 };
@@ -536,7 +540,7 @@ static void pipe_cover(Object *o)
 		{
 			show_at(o, FRAME_SPPipe_f0, 0, &o->held);
 			show_at(o, FRAME_SPPipe_f1, 0, &o->held2);
-			if (!attacks || player.atk_box == 0x39C206UL || !(player.flags & 2))
+			if (!attacks || player.atk_box == 0x39C206UL || !(player.flags & 2))    /* (39C206h: the invincible one's box, no attack) */
 				solid(o, &body, 0x0D);
 			return;
 		}
@@ -561,7 +565,8 @@ static void pipe_cover(Object *o)
 		o->timer = 0x3C;
 }
 
-/* Obj37_DebrisFly: home: CenterX */
+/* Obj37_DebrisFly: a cover's two halves, one object: x is the right one's, and the left one is as far on the other side of home (CenterX).
+   Until they are under the screen */
 static void cover_halves(Object *o)
 {
 	int16_t at;
@@ -656,6 +661,7 @@ typedef struct
 static const Box boss_body = { -13, 10, 28, 14 }, boss_whole = { -17, -14, 36, 34 },
                  plate_box = { -16, -5, 32, 14 }, plate_spikes = { -13, -7, 26, 8 }, boss_shot_box = { -2, -3, 6, 6 };
 
+/* Eggman's face from this step on (NO_FACE to LOST), from its first frame */
 static void face(uint8_t to)
 {
 	fight.face = to;
@@ -738,18 +744,20 @@ static void swing(const Object *o)
 	fight.plate[1]->y = fight.stop_y - y;
 }
 
+/* the platforms' step (o: the boss): they come out of the arena's middle a pixel a step, to RADIUS, then swing; their spikes hurt only
+   in the fight. Once it is beaten they fall, each until it is 64 pixels under the screen */
 static void step_plates(const Object *o)
 {
 	uint8_t n;
 	Object *p;
 
-	if (!fight.plate[0] || !fight.plate[1])
-		return;
 	if (o->state >= FALL)                       /* Boss1_PltfmFall */
 	{
 		for (n = 0; n < 2; n++)
 		{
 			p = fight.plate[n];
+			if (!p)
+				continue;
 			move_y(p);
 			p->speed_y -= 0x40;
 			if ((uint16_t)(p->y - cam.pos_y + 0x40) >= 0x118)
@@ -760,6 +768,8 @@ static void step_plates(const Object *o)
 		}
 		return;
 	}
+	if (!fight.plate[0] || !fight.plate[1])
+		return;
 	if (fight.out < RADIUS)                     /* Boss1_PltfmOut */
 	{
 		fight.out++;
@@ -786,6 +796,7 @@ static void boss_shoot(const Object *o)
 	OBJECT_SOUND(0xBD);
 }
 
+/* a shot of the boss's, straight on until it is 64 pixels off the screen */
 static void boss_shot(Object *o)
 {
 	move_x(o);
@@ -860,6 +871,8 @@ static void boss_sway(Object *o)
 	o->y = fight.stop_y + sway[fight.sway];
 }
 
+/* the BOSS object's step, by its state: the trigger (TOUCH) until he touches it, then the boss from its entry to its escape (GONE).
+   home: the X of the arena's middle, timer: the steps left of the state */
 static void boss(Object *o)
 {
 	int16_t dx, dy;
@@ -1135,6 +1148,8 @@ static void start(Object *o)
 	}
 }
 
+/* a step of one of the zone's objects, started first if the list has just brought it in: step_all calls it. (The boss's platforms have
+   none here: step_plates moves them) */
 static void step_one(Object *o)
 {
 	if (o->state == FRESH)
@@ -1216,33 +1231,34 @@ static void step_one(Object *o)
 static void step_all(void) __naked
 {
 	__asm
-	ld	hl, #_objects
-	ld	b, #OBJECTS
+	ld	hl, #_objects           ; HL: the object
+	ld	b, #OBJECTS             ; B: the ones left
 1$:
-	ld	a, (hl)
+	ld	a, (hl)                 ; its type: is it one of the zone?
 	cp	a, #ZONE_FIRST
 	jr	C, 3$
-	cp	a, #0x80
+	cp	a, #0x80                ; SPARKLE: from here they are the common ones made in play
 	jr	C, 2$
-	cp	a, #0x90
+	cp	a, #0x90                ; ZONE_MADE: and from here the ones the zone makes
 	jr	NC, 2$
 3$:
-	cp	a, #0x12
+	cp	a, #0x12                ; BOSS: under ZONE_FIRST, but the zone has it too
 	jr	NZ, 4$
 2$:
-	push	hl
+	push	hl                      ; its step, with the object in HL
 	push	bc
 	call	_step_one
 	pop	bc
 	pop	hl
 4$:
-	ld	de, #32
+	ld	de, #32                 ; the next one: an object has 32 bytes
 	add	hl, de
 	djnz	1$
 	ret
 	__endasm;
 }
 
+/* the zone's step: its counters, its objects, and the boss's sprites after all the others' */
 void zone_secret_plant(void) __banked
 {
 	zone.steps++;

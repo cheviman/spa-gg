@@ -1,4 +1,4 @@
-/* spa-gg: what the files of spa's functions written by hand share (src/spa_hand.c, src/spa_sprites.c: a bank each) */
+/* spa-gg: what the files of spa's functions written by hand share (src/spa/spa_hand.c, src/spa/spa_sprites.c: a bank each) */
 #ifndef SPA_HAND_H
 #define SPA_HAND_H
 #include <string.h>
@@ -11,7 +11,7 @@
    again), and a field of a struct or union by copying it whole (ldir). On the Game Gear they are in the cartridge's
    RAM, not the GG's (whose last bytes the stack needs): at the Pocket's 7100-71FF, the Z80's sound driver, which
    does not run here (layer.c's ngp_write8 loses spa's copies of it), and the cartridge's RAM is paged in wherever
-   spa's variables are. The rest of the Z80's RAM: src/flash.c's table. spa_hand.c has 00-18, 41-58, 63-AC and B0-CD,
+   spa's variables are. The rest of the Z80's RAM: src/spa/flash.c's table. spa_hand.c has 00-18, 41-58, 63-AC and B0-CD,
    spa_sprites.c 19-40, 59-62, AD-AF and CE-EF */
 #ifdef __SDCC
 #define HAND_RAM(offset) __at(0xB100u + (offset))

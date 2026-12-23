@@ -9,8 +9,9 @@
    and after the tally all falls (zone_last_utopia_end.c) and the bad ending comes (ending.c).
 
    The body is in the name table (tools/convert_boss_last_utopia.py) by 4 pixels, through level.c's patch, as boss.c's;
-   the rest are sprites. The tiles of its edge have behind them what the act has there, the sky or a cloud (look_behind). As it waits it bobs by 4 lines (spa's goes 4 up and 4 down by 1); its spin has spa's 8 turns, at
-   spa's speeds. The shake of a line before it shoots its fist is only its sprites'. */
+   the rest are sprites. The tiles of its edge have behind them what the act has there, the sky or a cloud (look_behind). As it waits
+   it bobs by 4 lines (spa's goes 4 up and 4 down by 1); its spin has spa's 8 turns, at spa's speeds. The shake of a line
+   before it shoots its fist is only its sprites'. */
 #include "object_code.h"
 #define TARGET_GG
 #include "SMSlib.h"
@@ -38,9 +39,9 @@
 
 enum { INTRO_NEW, INTRO_EGGMAN, INTRO_RUN, INTRO_SLOW, INTRO_DONE };
 enum { OFF, LOCK, APPEAR, RISE, PART_ON, GEM_COMES, DROP, RISE_MORE, START, PICK,
-       DASH_PREP, DASH, DASH_BACK,
-       SHAKE, RECOIL, RETURN,
-       SPIN_UP, SPIN, SPIN_MOVE, SPIN_DOWN, SPIN_END,
+       DASH_PREP, DASH, DASH_BACK,              /* off the screen and back in */
+       SHAKE, RECOIL, RETURN,                   /* it shoots its fist, is pushed back by it, comes back */
+       SPIN_UP, SPIN, SPIN_MOVE, SPIN_DOWN, SPIN_END,       /* it turns faster, across the screen, slower */
        GRAB_PREP, GRAB_WAIT, GRAB_LUNGE, GRAB_TRY, GRAB_MISS, GRAB_HOLD, GRAB_THROW, GRAB_DASH, GRAB_BACK,
        BEATEN, BEATEN_WAIT, BEATEN_STILL,
        EGGMAN_UP, EGGMAN_FLY, EGGMAN_LEAD, EGGMAN_WAIT, EGGMAN_HIT, OVER, EGGMAN_AWAY,
@@ -144,6 +145,8 @@ static uint8_t meets(int16_t x, int16_t y, const WideBox *box, uint8_t turned, i
 #define TOUCHES(x, y, box, turned) (has_body && !death_mode && meets(x, y, box, turned, plr_bottom, plr_top))
 #define ATTACKS(x, y, box, turned) (attacks && !death_mode && meets(x, y, box, turned, atk_bottom, atk_top))
 
+/* A sprite frame at the act's point x, y, unless it is off the screen. turn: 80h mirrored, 40h upside down; held: the caller's, the place
+   its tiles have in VRAM (sprites.h) */
 static void draw(uint16_t frame, uint8_t turn, int16_t x, int16_t y, uint8_t *held)
 {
 	const int16_t sx = x - cam.pos_x, sy = cam.pos_y + 0x97 - y;
@@ -151,6 +154,7 @@ static void draw(uint16_t frame, uint8_t turn, int16_t x, int16_t y, uint8_t *he
 		sprites_draw(frame * 4 + (turn >> 6), sx, sy, held);
 }
 
+/* its x by its speed for a step, a pixel each 100h */
 static void go_x(void)
 {
 	const uint8_t low = (uint8_t)lu.speed_x, frac = lu.x_frac + low;
@@ -158,6 +162,7 @@ static void go_x(void)
 	lu.x_frac = frac;
 }
 
+/* the same up and down */
 static void go_y(void)
 {
 	const uint8_t low = (uint8_t)lu.speed_y, frac = lu.y_frac + low;
@@ -187,17 +192,17 @@ static void run_on(const uint8_t *map, uint16_t *to) __naked
 	(void)map;
 	(void)to;
 	__asm
-		ld	a, (_run_cells)
+		ld	a, (_run_cells)         ; HL: the map, DE: the patch, B: the cells left
 		ld	b, a
 	00001$:
-		ld	c, (hl)
+		ld	c, (hl)                 ; its entry: C the tile, A the rest
 		inc	hl
 		ld	a, (hl)
 		inc	hl
 		or	a, a
-		jr	Z, 00002$
+		jr	Z, 00002$               ; (no 80h: none here)
 		ex	de, hl
-		ld	(hl), c
+		ld	(hl), c                 ; over the act cell that was there
 		inc	hl
 		ld	(hl), a
 		inc	hl
@@ -205,28 +210,29 @@ static void run_on(const uint8_t *map, uint16_t *to) __naked
 		djnz	00001$
 		ret
 	00002$:
-		inc	de
+		inc	de                      ; the act cell stays
 		inc	de
 		djnz	00001$
 		ret
 	__endasm;
 }
 
+/* The same for a turned body: map is at the high byte of the row's last entry, and goes back */
 static void run_back(const uint8_t *map, uint16_t *to) __naked
 {
 	(void)map;
 	(void)to;
 	__asm
-		ld	a, (_run_cells)
+		ld	a, (_run_cells)         ; HL: the map, DE: the patch, B: the cells left
 		ld	b, a
 	00011$:
-		ld	a, (hl)
+		ld	a, (hl)                 ; its entry, from its end: A the high byte, C the tile
 		dec	hl
 		ld	c, (hl)
 		dec	hl
 		or	a, a
 		jr	Z, 00012$
-		xor	a, #0x02
+		xor	a, #0x02                ; mirrored, as the body is
 		ex	de, hl
 		ld	(hl), c
 		inc	hl
@@ -236,7 +242,7 @@ static void run_back(const uint8_t *map, uint16_t *to) __naked
 		djnz	00011$
 		ret
 	00012$:
-		inc	de
+		inc	de                      ; none here: the act cell stays
 		inc	de
 		djnz	00011$
 		ret
@@ -266,39 +272,39 @@ static uint8_t *make_to;
 static void fill_holes(void) __naked
 {
 	__asm
-		ld	iy, (_make_tile)
-		ld	hl, (_make_cell)
-		ld	de, (_make_to)
-		ld	b, #8
+		ld	iy, (_make_tile)        ; IY: the tile with a cloud in its holes (0 there); 32 bytes on, with the sky
+		ld	hl, (_make_cell)        ; HL: the act cell that is behind
+		ld	de, (_make_to)          ; DE: where the made one goes
+		ld	b, #8                   ; B: the lines left, of 4 bytes, one a plane
 	01701$:
 		ld	a, BOSS6_HOLE_PLANE (iy)
 		xor	a, BOSS6_HOLE_PLANE + 32 (iy)
-		ld	c, a
-		ld	a, (hl)
+		ld	c, a                    ; C: the line has a hole where the two are different
+		ld	a, (hl)                 ; the first plane: the cell in the holes, the tile in the rest
 		inc	hl
 		and	a, c
 		or	a, 0 (iy)
 		ld	(de), a
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)                 ; the second
 		inc	hl
 		and	a, c
 		or	a, 1 (iy)
 		ld	(de), a
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)                 ; the third
 		inc	hl
 		and	a, c
 		or	a, 2 (iy)
 		ld	(de), a
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)                 ; the fourth
 		inc	hl
 		and	a, c
 		or	a, 3 (iy)
 		ld	(de), a
 		inc	de
-		push	de
+		push	de                  ; the next line of the tile
 		ld	de, #4
 		add	iy, de
 		pop	de
@@ -310,57 +316,57 @@ static void fill_holes(void) __naked
 #define TILE_OF_BANK ((unsigned int)(BOSS6_BANK - act.tiles_bank) << 9)
 #define QUEUE_ROOM ((uint16_t)(tile_queue_end - tile_queue_head) < 24 * 4)
 
-/* What the act has behind the pose's holes with its first cell at column, row: the tiles that change go to VRAM, the ones over a cell
-   of both colours made (until then, the version of the one it has more of). With none of them there yet, only behind changes.
-   0 when some are left for the next step */
-/* From the edge scan_edge points at (its `at`, or the mirrored one) on, the next whose cell is not what its hole holds: 1, and
-   what it is in scan_now. About 170 cycles an edge */
-static const uint8_t *scan_edge, *scan_cells;
-static uint16_t scan_to_hole, scan_to_next;
+static const uint8_t *scan_edge, *scan_cells;    /* (scan_cells: what is behind the pose's first cell) */
+static uint16_t scan_to_hole, scan_to_next;     /* from the at's second byte to the edge's hole; from there to the next one's at */
 static uint8_t scan_left, scan_now;
+/* From the edge scan_edge points at (its `at`, or the mirrored one) on, the next whose cell is not what its hole holds: 1, and
+   what it is in scan_now; 0 when there are no more. About 170 cycles an edge */
 static uint8_t next_edge(void) __naked
 {
 	__asm
 	ld	a, (_scan_left)
 	or	a, a
 	ret	Z
-	ld	b, a
-	ld	hl, (_scan_edge)
+	ld	b, a                    ; B: the edges left
+	ld	hl, (_scan_edge)        ; HL: the edge
 01711$:
-	ld	e, (hl)
+	ld	e, (hl)                 ; DE: how far its cell is from the first one
 	inc	hl
 	ld	d, (hl)
 	push	hl
-	ld	hl, (_scan_cells)
+	ld	hl, (_scan_cells)       ; C: what the act has in that cell
 	add	hl, de
 	ld	c, (hl)
 	pop	hl
-	ld	de, (_scan_to_hole)
+	ld	de, (_scan_to_hole)     ; HL: the number of its hole
 	add	hl, de
 	ld	e, (hl)
-	ld	d, #0xDE
+	ld	d, #0xDE                ; A: what the hole holds (behind is at DE00)
 	ld	a, (de)
-	ld	de, (_scan_to_next)
+	ld	de, (_scan_to_next)     ; HL: the next edge
 	add	hl, de
 	cp	a, c
 	jr	NZ, 01712$
 	djnz	01711$
-	xor	a, a
+	xor	a, a                    ; none is left: 0
 	ld	(_scan_left), a
 	ret
 01712$:
-	dec	b
+	dec	b                       ; this one: the next call goes on after it
 	ld	a, b
 	ld	(_scan_left), a
 	ld	(_scan_edge), hl
 	ld	a, c
-	ld	(_scan_now), a
+	ld	(_scan_now), a          ; what the hole is to have
 	ld	a, #1
 	ret
 	__endasm;
 }
 
 extern volatile uint8_t step_ready;             /* main.c's */
+/* What the act has behind the pose's holes with its first cell at column, row: the tiles that change go to VRAM, the ones over a cell
+   of both colours made (until then, the version of the one it has more of). With there 0 none of its tiles are in VRAM yet: only
+   behind changes. 0 when some are left for the next step */
 static uint8_t look_behind(uint8_t pose, uint8_t turned, uint8_t column, uint8_t row, uint8_t there)
 {
 	const uint8_t *const cells = (const uint8_t *)BOSS6_BEHIND_AT + (int16_t)((int8_t)(row - BOSS6_BEHIND_Y) * BOSS6_BEHIND_WIDE + (int8_t)(column - BOSS6_BEHIND_X));
@@ -423,6 +429,7 @@ static uint8_t look_behind(uint8_t pose, uint8_t turned, uint8_t column, uint8_t
 	return all;
 }
 
+/* the act's column that the pose's first one is at, by show_x; the pictures at 4 pixels begin 4 pixels further out */
 static uint8_t column_of(uint8_t pose, uint8_t turned)
 {
 	const uint8_t n = pose <= HALF_DOWN && pose & 1 ? 4 : 0;
@@ -540,6 +547,7 @@ static void draw_body(uint8_t pose, uint8_t turned)
 typedef struct { uint16_t at; uint8_t count; } List;
 static const List lists[] = { BOSS6_COMING, BOSS6_HALF, BOSS6_DOWN, BOSS6_HALF_DOWN, BOSS6_SPIN, BOSS6_TURNING };
 
+/* The list's tiles are to go to VRAM, from the next step but one on (send_tiles) */
 static void send(uint8_t list)
 {
 	lu.list = list;
@@ -547,6 +555,8 @@ static void send(uint8_t list)
 	lu.send_wait = 1;
 }
 
+/* The step's tiles of the list, up to 8, to the level's queue; the ones with a hole over the sky, in their version with it, which is the
+   next tile. lu.there: how many are in VRAM for sure, counted when the queue is empty */
 static void send_tiles(void)
 {
 	const List *const list = &lists[lu.list];
@@ -579,6 +589,7 @@ static void send_tiles(void)
 	}
 }
 
+/* 1 when the whole list is in VRAM */
 static uint8_t all_sent(void)
 {
 	return lu.there == lists[lu.list].count;
@@ -586,12 +597,14 @@ static uint8_t all_sent(void)
 
 /* ---- the arm ---- */
 
+/* the arm goes on with this script, from the next step_script on */
 static void load_script(const uint8_t *script)
 {
 	lu.script = script;
 	lu.script_timer = 1;
 }
 
+/* The arm's script: when the steps of its entry are over, the commands (80h on) up to the next one, and that one */
 static void step_script(void)                   /* DoBoss6Script */
 {
 	uint8_t byte;
@@ -618,11 +631,13 @@ static void step_script(void)                   /* DoBoss6Script */
 	lu.fist = *lu.script++;
 }
 
+/* an X from the boss's point, given as it faces left, by the way it faces */
 static int16_t turned_x(int8_t x)
 {
 	return lu.flip ? -(int16_t)x : x;
 }
 
+/* it hurts the player; if that took, Eggman laughs */
 static void hurt(void)
 {
 	if (objects_hurt())
@@ -632,6 +647,8 @@ static void hurt(void)
 	}
 }
 
+/* The arm and its fist: where they are, the fist's way out and back, its hit on the player, and both on the screen. Once the boss is
+   beaten they fall off together */
 static void step_arm(void)
 {
 	/* the arm's frame and its turn, by its angle */
@@ -697,6 +714,8 @@ static void step_arm(void)
 
 /* ---- the player in its hand (Boss6_GrabPlr, Boss6_HoldPlr, Boss6_ThrowPlr) ---- */
 
+/* The player in its hand: where the fist has him, in the script's frame. Thrown, he flies until he is near a side of the screen or the
+   floor, and that hurts him */
 static void step_held(void)
 {
 	if (!lu.player)
@@ -727,6 +746,7 @@ static void step_held(void)
 	hurt();
 }
 
+/* thrown off behind it, turned to it: 8 pixels a step across, 6 up */
 static void throw(void)
 {
 	lu.player = THROWN;
@@ -756,6 +776,7 @@ static void knock_away(void)
 
 /* ---- its Chaos Emerald (Boss6_Emr...) ---- */
 
+/* the emerald by its speeds for a step */
 static void move_gem(void)
 {
 	uint8_t low = (uint8_t)lu.gem_speed_x, frac = lu.gem_x_frac + low;
@@ -767,6 +788,7 @@ static void move_gem(void)
 	lu.gem_y_frac = frac;
 }
 
+/* 1 when the emerald's timer ends: it goes on to its next state, with those speeds and that timer */
 static uint8_t gem_waits(uint8_t next, int16_t speed_x, int16_t speed_y, uint8_t timer)
 {
 	if (--lu.gem_timer)
@@ -778,6 +800,8 @@ static uint8_t gem_waits(uint8_t next, int16_t speed_x, int16_t speed_y, uint8_t
 	return 1;
 }
 
+/* Its emerald, by lu.gem: it comes down onto the boss, which wears it by its picture (pose, turned) and can be hit there; hit enough
+   times it comes loose, and once it has bounced the player can take it (to_space) */
 static void step_gem(uint8_t pose, uint8_t turned)
 {
 	static const int8_t gem_places[7] = { 35, 0, 27, 35, 27, -1, 27 };      /* Boss6_EmrOfs, by the body's picture; all 20 up */
@@ -877,6 +901,7 @@ static void step_gem(uint8_t pose, uint8_t turned)
 
 /* ---- Eggman, the explosions ---- */
 
+/* Eggman in it, by lu.face or by the spin's picture; not while it is still under the floor */
 static void draw_face(uint8_t pose, uint8_t turned)
 {
 	/* the spin's (Boss6_SpinScr), by the body's picture: 1 to 6, the 5th is its back */
@@ -916,6 +941,7 @@ static void draw_face(uint8_t pose, uint8_t turned)
 	draw(frame, turned, lu.show_x, lu.show_y, &lu.held_face);
 }
 
+/* the explosions there are: 8 steps each, a frame each two */
 static void explosions(void)
 {
 	Boom *boom = lu.booms;
@@ -933,6 +959,7 @@ static void explosions(void)
 		}
 }
 
+/* one more, within 16 pixels of the boss's point, if there is a place for it; one in four has its sound */
 static void explode(void)                       /* BossExplodeLd */
 {
 	Boom *boom = lu.booms;
@@ -951,6 +978,7 @@ static void explode(void)                       /* BossExplodeLd */
 
 /* ---- the fight ---- */
 
+/* it stays where it is for 45 steps, and then attacks (PICK) */
 static void pause(void)                         /* Boss6_Pause */
 {
 	lu.speed_x = lu.speed_y = 0;
@@ -1002,11 +1030,13 @@ static void check_hits(void)
 		hurt();
 }
 
+/* 1 when the phase's timer ends */
 static uint8_t waited(void)
 {
 	return !--lu.timer;
 }
 
+/* It begins one of its four attacks, by where the player is (attack_table); once the emerald is out of it, always the dash */
 static void attack(void)                        /* Boss6_PickAtk's choice */
 {
 	const int16_t dx = player.x - lu.x;
@@ -1046,6 +1076,7 @@ static void attack(void)                        /* Boss6_PickAtk's choice */
 	}
 }
 
+/* off the screen: it turns, and comes back in at 2 pixels a step */
 static void turn_round(void)
 {
 	lu.flip ^= 0x80;
@@ -1108,12 +1139,14 @@ static void bob(void)
 	}
 }
 
+/* the camera's limits come to left and right, 4 pixels a step */
 static void hold_camera(int16_t left, int16_t right)
 {
 	cam.min_x = cam.pos_x + 4 < left ? cam.pos_x + 4 : left;
 	cam.max_x = cam.pos_x - 4 > right ? cam.pos_x - 4 : right;
 }
 
+/* A step of the fight, by its phase (PICK to GRAB_BACK), and then the hits */
 static void fight(void)
 {
 	if (lu.phase == GRAB_HOLD || lu.phase == GRAB_THROW)
@@ -1316,6 +1349,7 @@ static void fight(void)
 	check_hits();
 }
 
+/* the boss begins: under the floor at the right of its place, with its tiles on their way to VRAM */
 static void begin(void)                         /* Boss6_Load, Boss6_Init */
 {
 	uint8_t n;
@@ -1386,6 +1420,8 @@ static void place_body(uint8_t *pose, uint8_t *turned)
 	*pose = shown;
 }
 
+/* The boss's step, from LOCK to BEATEN_STILL: the phases before and after the fight are here, up out of the floor with the emerald put on
+   it, and down again when it is beaten; then its script, and all of it on the screen */
 static void step_boss(void)
 {
 	static const int8_t shake[8] = { 1, 0, 2, 0, 3, 0, 2, 0 };
@@ -1662,6 +1698,8 @@ static void step_eggman(void)
 
 /* ---- the act's start (Plr_LUWaitStart, Plr_LURunIn, Plr_LUSlowDown, LUIntro_EggAway) ---- */
 
+/* A step of it: Eggman runs off, 5 pixels a step; then the player runs in at 8, slower from 1A0h on, and has the pad back when he
+   gets to the boss's place */
 static void intro(void)
 {
 	switch (lu.intro)
@@ -1766,6 +1804,8 @@ static void super_bob(void)
 	lu.y = lu.speed_x + sine;
 }
 
+/* The steps after the act is cleared, by lu.super. Without the emeralds the act goes on to its fall (FALLING) once the tally is over; with
+   them the player turns Super, rises, hovers and dashes off the screen, and then the act ends */
 static void super_step(void)
 {
 	/* Boss6_SupBits: SupRisePals, SupFlashPals1, SupFlashPals2; 3 the end */
@@ -1865,6 +1905,7 @@ static void super_step(void)
 	draw(lu.super < SUPER_READY ? FRAME_LUSuper_0 : FRAME_LUSuper_1 + (lu.timer & 1), 0, lu.x, lu.y, &lu.held_face);
 }
 
+/* The act's step: its start, the wait for the boss, the boss, Eggman's way out, and what comes after the tally */
 void zone_last_utopia(void) __banked
 {
 	if (lu.phase == FALLING)

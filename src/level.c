@@ -7,13 +7,20 @@
    (tools/slots.py): two tiles that one window can show never have the same one (the 13 acts take 79 to 174 slots). A cell
    is then 2 bytes of the ROM: the slot, and the name table entry's high byte (its bits 1-4) with the number of its tile
    among its slot's (the variant: bits 5-7, and 0 for its bit 3); bringing it is a copy, and a comparison with the variant
-   its slot holds (variant_in), whose tile is queued when it is another. Nothing is given back when a cell goes out of the window. (Until 21-12-2026 a cache
-   counted the cells that show each tile: ~700 cycles a cell in and out, and a step that brought two columns and two
-   rows took ~90,000; now ~200 a cell.) VRAM's tiles 256-447 are the sprites'.
+   its slot holds (variant_in), whose tile is queued when it is another. Nothing is given back when a cell goes out of
+   the window. (Until 21-12-2026 a cache counted the cells that show each tile: ~700 cycles a cell in and out, and a
+   step that brought two columns and two rows took ~90,000; now ~200 a cell.) VRAM's tiles 256-447 are the sprites'.
 
    level_column_run and level_row_run are Z80 assembly; the map's rows' banks and places are counted once in
    level_start (no division in a step). level_move() runs in the step and queues what VRAM has to change; the frame
-   interrupt sends it (main.c). */
+   interrupt sends it (main.c).
+
+   Also here, for they are the same VRAM and the same VBLANKs: the act's rings and breakable walls, which are cells of its
+   map; the colours that go round; and what others leave to be sent over the act: a boss's body (level_patch_...) and
+   text (level_text_...).
+
+   The assembly sends to the VDP by its two ports: 0xBF takes an address, low byte first (its top bits: 40h to write
+   VRAM, C0h the colours), and 0xBE the bytes for it, one after another. 0xFFFF is the mapper's: the bank seen at 0x8000. */
 #define TARGET_GG
 #include "SMSlib.h"
 #include "anim.h"
@@ -100,17 +107,17 @@ void level_flush_tiles(void) __naked;
 void level_column_run(void) __naked
 {
 	__asm
-		ld	bc, (_run_place)
+		ld	bc, (_run_place)    ; BC, all along: the name table place of the cell
 	00101$:
 		; the next block: its index and bank from the map
 		ld	a, (_run_bank)
 		ld	(0xFFFF), a
 		ld	hl, (_run_map)
-		ld	e, (hl)
+		ld	e, (hl)             ; DE: the number of the block
 		inc	hl
 		ld	d, (hl)
 		push	de
-		ld	de, (_row_step)
+		ld	de, (_row_step)     ; HL: the block under it, a row of the map further
 		add	hl, de
 		ex	de, hl
 		ld	hl, (_rows_past)    ; past the rows of the bank: the next bank
@@ -137,7 +144,7 @@ void level_column_run(void) __naked
 		rrca
 		ld	e, a
 		and	a, #0x1F
-		bit	0, d
+		bit	0, d                ; (8 of the bits are in E, the ninth in D)
 		jr	Z, 00103$
 		or	a, #0x20
 	00103$:
@@ -145,11 +152,11 @@ void level_column_run(void) __naked
 		ld	d, a
 		ld	a, e
 		and	a, #0xE0
-		ld	hl, #_run_offset
+		ld	hl, #_run_offset    ; HL: the first cell the run takes of it
 		add	a, (hl)
 		ld	l, a
 		ld	h, d
-		ld	a, (_run_next)
+		ld	a, (_run_next)      ; the blocks after it are taken from their first cell
 		ld	(_run_offset), a
 		; how many: run_first of them, or the ones left
 		ld	a, (_run_first)
@@ -163,15 +170,15 @@ void level_column_run(void) __naked
 		ld	e, a
 		xor	a, a
 	00105$:
-		ld	(_run_left), a
+		ld	(_run_left), a      ; E: how many of this block, and that less are left
 		ld	a, e
 		exx                         ; the other registers: B how many, H variant_in's page
 		ld	b, a
 		ld	h, #0xDC
 		exx
-		ld	de, (_queue_end)
+		ld	de, (_queue_end)    ; DE: the end of the queue; HL: the cell, in its block
 	00106$:
-		ld	a, c
+		ld	a, c                ; its place, to the queue
 		ld	(de), a
 		inc	de
 		ld	a, b
@@ -182,7 +189,7 @@ void level_column_run(void) __naked
 		inc	de
 		inc	l
 		exx
-		ld	l, a
+		ld	l, a                ; the others: HL, what its slot holds now
 		exx
 		ld	a, (hl)             ; the entry's high byte
 		and	a, #0x1E
@@ -191,7 +198,7 @@ void level_column_run(void) __naked
 		xor	a, (hl)             ; and the variant
 		exx
 		cp	a, (hl)
-		call	NZ, bring_tile
+		call	NZ, bring_tile      ; another tile: this one is queued
 		exx
 		ld	a, l                ; the cell under it: 8 bytes on, in the same 32
 		add	a, #7
@@ -202,7 +209,7 @@ void level_column_run(void) __naked
 		ld	c, a
 		jr	C, 00107$
 		jp	P, 00108$
-		ld	a, b
+		ld	a, b                ; past the last of the rows: from the first on
 		cp	a, #3
 		jr	NZ, 00108$
 		res	7, c
@@ -211,11 +218,11 @@ void level_column_run(void) __naked
 	00107$:
 		inc	b
 	00108$:
-		exx
+		exx                         ; the next cell of the block
 		dec	b
 		exx
 		jp	NZ, 00106$
-		ld	(_queue_end), de
+		ld	(_queue_end), de    ; the block is done: the next one, while the run has cells
 		ld	a, (_run_left)
 		or	a, a
 		jp	NZ, 00101$
@@ -225,14 +232,14 @@ void level_column_run(void) __naked
 	bring_tile:
 		push	bc
 		ld	(hl), a
-		rlca
+		rlca                        ; C: the number of the variant (as VARIANT_TILE)
 		rlca
 		rlca
 		ld	c, a
-		ld	b, l
+		ld	b, l                ; B: the slot
 		ld	h, #0
 		add	hl, hl
-		ld	de, #_slot_first
+		ld	de, #_slot_first    ; DE: the tile, slot_first of the slot and C more
 		add	hl, de
 		ld	a, (hl)
 		inc	hl
@@ -242,7 +249,7 @@ void level_column_run(void) __naked
 		jr	NC, 00110$
 		inc	d
 	00110$:
-		ld	hl, (_tile_queue_end)
+		ld	hl, (_tile_queue_end) ; to the queue: the tile, the slot
 		ld	(hl), e
 		inc	hl
 		ld	(hl), d
@@ -252,22 +259,24 @@ void level_column_run(void) __naked
 		ld	(hl), #0
 		inc	hl
 		ld	(_tile_queue_end), hl
-		pop	bc
+		pop	bc                  ; as they were
 		ld	h, #0xDC
 		ret
 	__endasm;
 }
 
+/* The same for a row of cells: each one is to the right of the last, and so are the blocks, which the map has one after another (a
+   row of it is whole in its bank) */
 void level_row_run(void) __naked
 {
 	__asm
-		ld	bc, (_run_place)
+		ld	bc, (_run_place)    ; BC, all along: the name table place of the cell
 	00401$:
 		; the next block: its index and bank from the map
 		ld	a, (_run_bank)
 		ld	(0xFFFF), a
 		ld	hl, (_run_map)
-		ld	e, (hl)
+		ld	e, (hl)             ; DE: the number of the block
 		inc	hl
 		ld	d, (hl)
 		inc	hl
@@ -284,7 +293,7 @@ void level_row_run(void) __naked
 		rrca
 		ld	e, a
 		and	a, #0x1F
-		bit	0, d
+		bit	0, d                ; (8 of the bits are in E, the ninth in D)
 		jr	Z, 00403$
 		or	a, #0x20
 	00403$:
@@ -292,11 +301,11 @@ void level_row_run(void) __naked
 		ld	d, a
 		ld	a, e
 		and	a, #0xE0
-		ld	hl, #_run_offset
+		ld	hl, #_run_offset    ; HL: the first cell the run takes of it
 		add	a, (hl)
 		ld	l, a
 		ld	h, d
-		ld	a, (_run_next)
+		ld	a, (_run_next)      ; the blocks after it are taken from their first cell
 		ld	(_run_offset), a
 		; how many: run_first of them, or the ones left
 		ld	a, (_run_first)
@@ -310,15 +319,15 @@ void level_row_run(void) __naked
 		ld	e, a
 		xor	a, a
 	00405$:
-		ld	(_run_left), a
+		ld	(_run_left), a      ; E: how many of this block, and that less are left
 		ld	a, e
 		exx                         ; the other registers: B how many, H variant_in's page
 		ld	b, a
 		ld	h, #0xDC
 		exx
-		ld	de, (_queue_end)
+		ld	de, (_queue_end)    ; DE: the end of the queue; HL: the cell, in its block
 	00406$:
-		ld	a, c
+		ld	a, c                ; its place, to the queue
 		ld	(de), a
 		inc	de
 		ld	a, b
@@ -329,7 +338,7 @@ void level_row_run(void) __naked
 		inc	de
 		inc	l
 		exx
-		ld	l, a
+		ld	l, a                ; the others: HL, what its slot holds now
 		exx
 		ld	a, (hl)             ; the entry's high byte
 		and	a, #0x1E
@@ -338,9 +347,9 @@ void level_row_run(void) __naked
 		xor	a, (hl)             ; and the variant
 		exx
 		cp	a, (hl)
-		call	NZ, bring_tile
+		call	NZ, bring_tile      ; another tile: this one is queued
 		exx
-		inc	l
+		inc	l                   ; the cell to its right
 		; the place a column right, modulo 32 columns
 		inc	c
 		ld	a, c
@@ -350,11 +359,11 @@ void level_row_run(void) __naked
 		sub	a, #32              ; (B stays: inc c does not carry into it)
 		ld	c, a
 	00407$:
-		exx
+		exx                         ; the next cell of the block
 		dec	b
 		exx
 		jp	NZ, 00406$
-		ld	(_queue_end), de
+		ld	(_queue_end), de    ; the block is done: the next one, while the run has cells
 		ld	a, (_run_left)
 		or	a, a
 		jp	NZ, 00401$
@@ -380,21 +389,21 @@ static void put_cell(const unsigned char *cell, unsigned int place)
 	}
 }
 
-/* The queued name table entries to VRAM (0x3800 + place * 2), in VBLANK, cell_cap (1 or more) at most */
-unsigned char cell_cap;
+unsigned char cell_cap;                         /* the entries level_flush_cells sends at most */
+/* The queued name table entries to VRAM (0x3800 + place * 2), in VBLANK (or with the screen off), cell_cap (1 or more) at most */
 void level_flush_cells(void) __naked
 {
 	__asm
-		ld	hl, (_queue_end)
+		ld	hl, (_queue_end)    ; HL: the bytes that wait, from DE on
 		ld	de, (_queue_head)
 		or	a, a
 		sbc	hl, de
 		ret	Z
-		srl	h
+		srl	h                   ; 4 each: the entries
 		rr	l
 		srl	h
 		rr	l
-		ld	a, (_cell_cap)
+		ld	a, (_cell_cap)      ; B: how many now, cell_cap or the ones that wait
 		ld	b, a
 		ld	a, h
 		or	a, a
@@ -404,28 +413,28 @@ void level_flush_cells(void) __naked
 		jr	NC, 01302$
 		ld	b, a
 	01302$:
-		ex	de, hl
+		ex	de, hl              ; HL: the queue
 	01301$:
-		ld	e, (hl)
+		ld	e, (hl)             ; the place
 		inc	hl
 		ld	a, (hl)
 		inc	hl
-		sla	e
+		sla	e                   ; DE: 0x3800 + place * 2, and the bit to write (78h)
 		rla
 		or	a, #0x78
 		ld	d, a
-		ld	a, e
+		ld	a, e                ; the address
 		out	(0xBF), a
 		ld	a, d
 		out	(0xBF), a
-		ld	a, (hl)
+		ld	a, (hl)             ; the entry
 		inc	hl
 		out	(0xBE), a
 		ld	a, (hl)
 		inc	hl
 		out	(0xBE), a
 		djnz	01301$
-		ld	(_queue_head), hl
+		ld	(_queue_head), hl   ; the rest waits from there
 		ret
 	__endasm;
 }
@@ -435,12 +444,12 @@ void level_flush_cells(void) __naked
 void level_flush_tiles(void) __naked
 {
 	__asm
-		ld	hl, (_tile_queue_end)
+		ld	hl, (_tile_queue_end) ; HL: the bytes that wait, from DE on
 		ld	de, (_tile_queue_head)
 		or	a, a
 		sbc	hl, de
 		ret	Z
-		srl	h
+		srl	h                   ; 4 each: the tiles
 		rr	l
 		srl	h
 		rr	l
@@ -452,19 +461,19 @@ void level_flush_tiles(void) __naked
 		jr	C, 01603$
 		ld	a, l
 	01603$:
-		ld	b, a
+		ld	b, a                ; B: how many now; HL: the queue
 		ex	de, hl
 	01601$:
 		ld	a, (_flush_lines)   ; past the VBLANK's last lines the rest waits (0: the screen is off)
 		or	a, a
 		jr	Z, 01604$
-		ld	e, a
+		ld	e, a                ; the line, from the first of the VBLANK (C0h)
 		in	a, (0x7E)
 		sub	a, #0xC0
 		cp	a, e
 		jr	NC, 01605$
 	01604$:
-		push	bc
+		push	bc                  ; DE: the tile, BC: its slot
 		ld	e, (hl)
 		inc	hl
 		ld	d, (hl)
@@ -488,7 +497,7 @@ void level_flush_tiles(void) __naked
 		add	hl, hl
 		add	hl, hl
 		add	hl, hl
-		ld	a, l
+		ld	a, l                ; the address, with the bit to write (40h)
 		out	(0xBF), a
 		ld	a, h
 		or	a, #0x40
@@ -507,11 +516,11 @@ void level_flush_tiles(void) __naked
 		add	hl, hl
 		add	hl, hl
 		add	hl, hl
-		ld	a, h
+		ld	a, h                ; HL: the tile in its bank
 		or	a, #0x80
 		ld	h, a
 	01607$:
-		ld	c, #0xBE
+		ld	c, #0xBE            ; its 32 bytes
 		.rept	32
 		outi
 		.endm
@@ -520,7 +529,7 @@ void level_flush_tiles(void) __naked
 		dec	b
 		jp	NZ, 01601$
 	01605$:
-		ld	(_tile_queue_head), hl
+		ld	(_tile_queue_head), hl ; the rest waits from there
 		ret
 #ifdef PLAY
 	01606$:                         ; (LEVEL_MADE: in goal_parts)
@@ -531,7 +540,7 @@ void level_flush_tiles(void) __naked
 		add	hl, hl
 		add	hl, hl
 		add	hl, hl
-		ld	de, #_goal_parts
+		ld	de, #_goal_parts    ; HL: goal_parts + 32 * its number
 		add	hl, de
 		jr	01607$
 #endif
@@ -592,12 +601,12 @@ static unsigned int find_ring(unsigned char column, unsigned char place) __naked
 	(void)column;
 	(void)place;
 	__asm
-		ld	c, a
+		ld	c, a                ; BC: the column
 		ld	a, (_act_bank)
 		ld	(0xFFFF), a
 		ld	b, #0
 		ld	a, l                ; the place
-		ld	hl, #RING_COLUMNS_AT
+		ld	hl, #RING_COLUMNS_AT ; its entry, 2 bytes
 		add	hl, bc
 		add	hl, bc
 		ld	e, (hl)             ; the first of the column
@@ -608,15 +617,15 @@ static unsigned int find_ring(unsigned char column, unsigned char place) __naked
 		ld	a, (hl)             ; and how many (a byte)
 		sub	a, e
 		jr	Z, 02001$
-		ld	hl, #RING_PLACES_AT
+		ld	hl, #RING_PLACES_AT ; HL: the places of its rings
 		add	hl, de
-		ld	e, a
+		ld	e, a                ; A: the place, BC: how many to look at
 		ld	a, c
 		ld	c, e
-		cpir
+		cpir                        ; (it stops one after the place it finds)
 		jr	NZ, 02001$
 		dec	hl
-		ld	de, #RING_PLACES_AT
+		ld	de, #RING_PLACES_AT ; the number: how far from the first of all
 		or	a, a
 		sbc	hl, de
 		ex	de, hl
@@ -697,10 +706,10 @@ static void send_entries(const unsigned int *cells, unsigned int count) __naked
 	(void)cells;
 	(void)count;
 	__asm
-		ld	a, e
+		ld	a, e                ; B: the bytes, 2 an entry
 		add	a, a
 		ld	b, a
-		ld	c, #0xBE
+		ld	c, #0xBE            ; otir: B bytes from HL to the port C
 		otir
 		ret
 	__endasm;
@@ -713,17 +722,17 @@ static void send_rows(const unsigned int *cells) __naked
 {
 	(void)cells;
 	__asm
-		ld	c, #0xBE
+		ld	c, #0xBE            ; HL, all along: the cells; C: the port for the data
 	00001$:
-		ld	de, (_patch_place)
+		ld	de, (_patch_place)  ; DE: the address of the first of the row
 		ld	a, e
 		out	(0xBF), a
 		ld	a, d
 		out	(0xBF), a
-		ld	a, (_patch_first)
+		ld	a, (_patch_first)   ; the run up to the end of the row
 		ld	b, a
 		otir
-		ld	a, (_patch_rest)
+		ld	a, (_patch_rest)    ; and what goes on at its start
 		or	a, a
 		jr	Z, 00002$
 		ld	b, a
@@ -740,12 +749,12 @@ static void send_rows(const unsigned int *cells) __naked
 		jr	NC, 00003$
 		inc	d
 		ld	a, d
-		cp	a, #0x7F
+		cp	a, #0x7F            ; past the last row: the first one, 0x3800
 		jr	NZ, 00003$
 		ld	d, #0x78
 	00003$:
 		ld	(_patch_place), de
-		ld	a, (_patch_rows)
+		ld	a, (_patch_rows)    ; the next, while there are
 		dec	a
 		ld	(_patch_rows), a
 		jr	NZ, 00001$
@@ -754,7 +763,7 @@ static void send_rows(const unsigned int *cells) __naked
 }
 
 #if defined(PLAY) && !defined(SPA)
-/* The level's colours that go round (spa's DoLvlPalAni): line 0's first entries. CYCLES_AT: how many cycles, their entries, then each
+/* The level's colours that go round (spa's DoLvlPalAni): line 0's entries from 1 on. CYCLES_AT: how many cycles, their entries, then each
    one's steps and entries, and for each step its frames and colours */
 #define CYCLES 3
 #define CYCLE_ENTRIES 10
@@ -764,6 +773,7 @@ static const unsigned char *cycle_steps[CYCLES];                /* each one's fi
 static unsigned char *cycle_to[CYCLES];
 static unsigned char cycle_colours[CYCLE_ENTRIES * 2];
 
+/* The cycle n's next step (after the last one, its first): its frames more to wait, and its colours to be sent in the next flush */
 static void cycle_next(unsigned char n)
 {
 	const unsigned char *step = cycle_steps[n];
@@ -779,6 +789,7 @@ static void cycle_next(unsigned char n)
 	cycles_due = 1;
 }
 
+/* A step of the game for all of them (level_commit); cycle_timer: the frames each one's colours still have */
 static void cycles_step(void)
 {
 	unsigned char *timer = cycle_timer, n;
@@ -790,6 +801,7 @@ static void cycles_step(void)
 	}
 }
 
+/* An act's start, its bank mapped: each cycle at its first step. The colours are kept from here on, for a flush sends those of all the cycles */
 static void cycles_start(void)
 {
 	const unsigned char *at = (const unsigned char *)CYCLES_AT;
@@ -838,6 +850,8 @@ unsigned int level_text_places[TEXT_TILES], level_text_entries[TEXT_TILES], leve
 unsigned char level_text_count, level_text_colours_on;
 volatile unsigned char level_text_on;
 
+/* In VBLANK: the text over the level (level.h's level_text_...): the 32 colours when they are asked for, then each tile at its slot and
+   its cell in the name table. With this done level_text_on is 0 again: the next can be put */
 static void flush_text(void)
 {
 	const unsigned int *tile = (const unsigned int *)level_text_tiles;
@@ -864,6 +878,8 @@ static void flush_text(void)
 	level_text_on = 0;
 }
 
+/* A tile for a slot that the act's cells do not use (a boss's, Cosmic Casino's symbols), queued: tile is its number from the act's
+   first one, or LEVEL_MADE's. The slot is marked as holding none of the act's variants */
 void level_queue_tile(unsigned int tile, unsigned char slot)
 {
 	unsigned int *to = (unsigned int *)tile_queue_end;
@@ -919,11 +935,11 @@ unsigned char level_take_ring(unsigned int x, unsigned int y) __naked
 	(void)x;
 	(void)y;
 	__asm
-		ld	(_take_x), hl
+		ld	(_take_x), hl       ; HL: x, DE: y; B: the low byte of x
 		ld	(_take_y), de
 		ld	b, l
 		ld	a, h
-		cp	a, #0x20
+		cp	a, #0x20            ; (out of any act: x * 8 would not fit)
 		jr	NC, 02301$
 		add	hl, hl
 		add	hl, hl
@@ -933,7 +949,7 @@ unsigned char level_take_ring(unsigned int x, unsigned int y) __naked
 		dec	a
 		cp	a, h
 		jr	C, 02301$
-		ld	a, d
+		ld	a, d                ; the same with y
 		cp	a, #0x20
 		jr	NC, 02301$
 		ex	de, hl
@@ -952,14 +968,14 @@ unsigned char level_take_ring(unsigned int x, unsigned int y) __naked
 		jr	Z, 02302$
 		inc	a
 	02302$:
-		ld	l, a
+		ld	l, a                ; A: the column, L: the place
 		ld	a, c
 		call	_find_ring
 		ld	a, d
 		and	a, e
 		inc	a
 		ret	Z                   ; (NO_RING; A 0)
-		ld	(_take_n), de
+		ld	(_take_n), de       ; there is one: take_found takes it
 		jp	_take_found
 	02301$:
 		xor	a, a
@@ -975,25 +991,25 @@ void level_rings_start(void)
 	any_ring_taken = 0;
 }
 
-/* The rings' turn, every 4 steps (spa's DoRingAnimation): the next frame of each ring tile in VRAM is queued. ring_tiles
-   has each one's slot and variant: it is there when its slot holds that variant; ~60 cycles one, ~130 more there */
 static unsigned char turn_room;                 /* the tiles the queue has room for */
 static unsigned int turn_tile;                  /* the frame's first tile */
+/* The rings' turn, every 4 steps (spa's DoRingAnimation): the next frame of each ring tile in VRAM is queued. ring_tiles
+   has each one's slot and variant: it is there when its slot holds that variant; ~60 cycles one, ~130 more there */
 static void turn_rings(void) __naked
 {
 	__asm
 		ld	a, (_act_bank)
 		ld	(0xFFFF), a
-		ld	de, #RING_TILES_AT
+		ld	de, #RING_TILES_AT  ; DE: the list, a slot and a variant each
 		ld	a, (_ring_tiles_count)
-		ld	b, a
+		ld	b, a                ; B: the ones left, C: the number of this one
 		ld	c, #0
 		ld	h, #0xDC            ; variant_in
 	02101$:
 		ld	a, (de)
 		inc	de
 		ld	l, a
-		ld	a, (de)
+		ld	a, (de)             ; its slot holds it: it is in VRAM
 		inc	de
 		cp	a, (hl)
 		jr	Z, 02103$
@@ -1002,19 +1018,19 @@ static void turn_rings(void) __naked
 		djnz	02101$
 		ret
 	02103$:
-		ld	a, (_turn_room)
+		ld	a, (_turn_room)     ; room for one more
 		or	a, a
 		ret	Z
 		dec	a
 		ld	(_turn_room), a
 		push	de
-		ld	a, l
+		ld	a, l                ; A: its slot
 		ld	hl, (_turn_tile)
 		ld	d, #0
 		ld	e, c
-		add	hl, de
+		add	hl, de              ; DE: its tile in this frame
 		ex	de, hl
-		ld	hl, (_tile_queue_end)
+		ld	hl, (_tile_queue_end) ; to the queue: the tile, the slot
 		ld	(hl), e
 		inc	hl
 		ld	(hl), d
@@ -1024,12 +1040,14 @@ static void turn_rings(void) __naked
 		ld	(hl), #0
 		inc	hl
 		ld	(_tile_queue_end), hl       ; (the interrupt reads it whole or not yet)
-		pop	de
+		pop	de                  ; back to the list
 		ld	h, #0xDC
 		jr	02102$
 	__endasm;
 }
 
+/* The rings' tiles in the frame of the step's timer (4 of them, 4 steps each), as many as the queue has room for: it keeps WINDOW_W
+   places for a column or a row of this step */
 void level_turn_rings(unsigned char timer)
 {
 	unsigned int used;
@@ -1043,29 +1061,29 @@ void level_turn_rings(unsigned char timer)
 	turn_rings();
 }
 
-/* The scroll registers for the camera: the GG screen is the display's x 48-207, y 24-167 */
 static unsigned int most_x, most_y;             /* level_start's: the camera's last place in the act, */
 static unsigned int most_column, most_row;      /* and the window's */
 static unsigned int to_x, to_y;                 /* the window's place for the camera */
 
 /* The camera kept in the act (a cell short of its edge, so that the screen's 21st column and 19th row stay in it), its scroll
-   registers, and to_x, to_y: the window's first cell for the camera's, MARGIN before it, kept in the act (the window then holds more
-   on the other side). 0 when that is the window's place. ~900 cycles; in C they were 3,000 */
+   registers (the Game Gear's screen is the display's x 48-207, y 24-167), and to_x, to_y: the window's first cell for the camera's,
+   MARGIN before it, kept in the act (the window then holds more on the other side). 0 when that is the
+   window's place. ~900 cycles; in C they were 3,000 */
 static unsigned char aim(int x, int y) __naked
 {
 	(void)x;
 	(void)y;
 	__asm
-		ld	bc, (_most_x)
+		ld	bc, (_most_x)       ; HL: x, DE: y. The camera, kept in the act
 		call	02201$
 		ld	(_camera_x), hl
-		ld	a, #48
+		ld	a, #48              ; the scroll: the act 48 pixels right, less the camera
 		sub	a, l
 		ld	(_scroll_x), a
-		ld	bc, (_most_column)
+		ld	bc, (_most_column)  ; the first column of the window
 		call	02204$
 		ld	(_to_x), hl
-		ex	de, hl
+		ex	de, hl              ; and the same with y, now in HL
 		ld	bc, (_most_y)
 		call	02201$
 		ld	(_camera_y), hl
@@ -1073,18 +1091,18 @@ static unsigned char aim(int x, int y) __naked
 		ld	bc, #200            ; (camera_y + 224 - 24) % 224: 256 is 32 more
 		add	hl, bc
 		ld	a, h
-		ld	h, #0
+		ld	h, #0               ; HL: the low byte; A: the 256s, 32 each
 		cp	a, #7               ; (7 of them are 224: nothing)
 		jr	C, 02208$
 		sub	a, #7
 	02208$:
-		rrca
+		rrca                        ; * 32
 		rrca
 		rrca
 		ld	c, a
 		ld	b, h
 		add	hl, bc
-		ld	bc, #-224
+		ld	bc, #-224           ; what is left of it by 224
 	02206$:
 		add	hl, bc
 		jr	C, 02206$
@@ -1092,28 +1110,28 @@ static unsigned char aim(int x, int y) __naked
 		add	a, #224
 		ld	(_scroll_y), a
 		pop	hl
-		ld	bc, (_most_row)
+		ld	bc, (_most_row)     ; the first row of the window
 		call	02204$
 		ld	(_to_y), hl
-		ld	bc, (_level_window_y)
+		ld	bc, (_level_window_y) ; is the window there already
 		or	a, a
 		sbc	hl, bc
 		jr	NZ, 02207$
-		ld	hl, (_to_x)
+		ld	hl, (_to_x)         ; (its row is)
 		ld	bc, (_level_window_x)
 		sbc	hl, bc
 		jr	NZ, 02207$
 		xor	a, a
 		ret
 	02207$:
-		ld	a, #1
+		ld	a, #1               ; no: it has to move
 		ret
 	; HL from 0 to BC
 	02201$:
-		bit	7, h
+		bit	7, h                ; under 0: 0
 		jr	NZ, 02203$
 	02202$:
-		or	a, a
+		or	a, a                ; past BC: BC
 		sbc	hl, bc
 		jr	NC, 02205$
 		add	hl, bc
@@ -1127,14 +1145,14 @@ static unsigned char aim(int x, int y) __naked
 		ret
 	; HL / 8 - MARGIN, from 0 to BC
 	02204$:
-		ld	a, l
+		ld	a, l                ; / 8
 		srl	h
 		rra
 		srl	h
 		rra
 		srl	h
 		rra
-		ld	l, a
+		ld	l, a                ; less MARGIN (2), but not under 0
 		or	a, h
 		jr	Z, 02203$
 		dec	hl
@@ -1360,10 +1378,10 @@ static void level_bring_all(void)
 	__endasm;
 }
 
-/* The border's colour, which is the whole screen's while it is off, is line 1's first: black, until level_start has the
-   window in */
-unsigned char act_fade, level_own_due;
+unsigned char act_fade, level_own_due;          /* (level.h) */
 unsigned int level_own_colour;
+/* The border's colour, which is the whole screen's while it is off, is line 1's first: black, until level_start has the
+   window in. An act that comes in from white (act_fade) has all its 32 colours white */
 void level_black(void)
 {
 	static const unsigned int black = 0;
@@ -1382,8 +1400,8 @@ void level_black(void)
 	send_entries(&black, 1);
 }
 
+static unsigned int border;                     /* the act's own (level_start) */
 /* and its own again */
-static unsigned int border;
 void level_border(void)
 {
 	patch_control = 32;
@@ -1391,6 +1409,9 @@ void level_border(void)
 	send_entries(&border, 1);
 }
 
+/* The act (act_load's) from the camera (x, y), y down: its map's rows found, its palettes, its colours that go round, and the whole
+   window. The screen has to be off, and stays off (main.c turns it on); the interrupts are on when it ends. The rings are
+   level_rings_start's, before */
 void level_start(int x, int y)
 {
 	unsigned int i;
@@ -1448,7 +1469,7 @@ void level_start(int x, int y)
 }
 
 /* The camera to (x, y), clamped to the act: the window follows a column and a row at a time; a move of more than
-   JUMP cells, or one the queues have no room for, brings it again with the screen off (a frame black) */
+   JUMP cells, or one the queues have no room for, brings it again with the screen off, for some frames. y is down */
 void level_move(int x, int y)
 {
 	static unsigned char runs;                  /* the columns and rows this step has brought */
@@ -1515,6 +1536,7 @@ jump:
 	SMS_displayOn();
 }
 
+/* The camera moved by (dx, dy) pixels: the build with no player (main.c, --free-camera) */
 void level_scroll(int dx, int dy)
 {
 	level_move((int)camera_x + dx, (int)camera_y + dy);

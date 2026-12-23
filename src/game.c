@@ -39,6 +39,7 @@ extern uint8_t player_timer;
 
 static uint8_t time_sub, time_sec, time_ten, time_min;     /* level_time as the HUD shows it: steps, seconds, minutes */
 
+/* The count's three digits, by subtraction: the Z80 has no division */
 static void show_rings(void)
 {
 	uint16_t left = ring_count;
@@ -66,6 +67,7 @@ static void show_lives(void)            /* the ones left after this one, as spa'
 static uint8_t song_back;           /* BGMRestartCntr: the steps until the act's song is back, after the extra life's */
 static uint8_t was_invincible;
 
+/* A life more, and its song for 120 steps */
 void game_add_life(void)                /* DoExtraLife */
 {
 	life_count++;
@@ -81,11 +83,14 @@ static void act_song(void)              /* RestoreBGM: the act's or the invincib
 	song_back = 0;
 }
 
+/* The act's song after one that was not game_sounds's: a boss's, the drowning's */
 void game_song_back(void)
 {
 	act_song();
 }
 
+/* A step of the songs: the invincibility's as it begins, the act's as it ends and after the extra life's, and the speed shoes' tempo.
+   As he dies, with the act cleared or with a boss they are others' */
 void game_sounds(void)
 {
 	const uint8_t invincible = player.flags & 0x40;
@@ -104,6 +109,7 @@ void game_sounds(void)
 
 uint8_t score_digits[8];
 
+/* AddScore: count more in a digit (score_digits[0] is the highest), and what is over 9 to the ones before it */
 void game_score(uint8_t digit, uint8_t count)
 {
 	uint8_t *at = score_digits + digit;
@@ -126,6 +132,7 @@ static uint16_t lamp_time;              /* lampPostTime, and its digits */
 static uint8_t lamp_digits[4];
 
 uint8_t game_lamp_left;
+/* What the act starts again from after a death: the post's place, the side he faces, and the time with its digits */
 void game_lamp_post(int16_t x, int16_t y, uint8_t left)        /* ActivateLmpPost */
 {
 	game_lamp_passed = 1;
@@ -161,6 +168,7 @@ static uint8_t turn_due;            /* the rings' next frame is still to send */
 
 #define TIME_NEAR 0x3F48                        /* 9:00 */
 static uint8_t time_digits;                     /* the tile of the time's 0: white, or red */
+/* Minutes, tens of seconds and seconds, in time_digits' colour; the minutes stay at 9 */
 static void show_time(void)
 {
 	HUD_TILE(HUD_TIME) = time_digits + (time_min > 9 ? 9 : time_min);
@@ -168,9 +176,10 @@ static void show_time(void)
 	HUD_TILE(HUD_TIME + 3) = time_digits + time_sec;
 }
 
-/* DoPlrPal_SpDsh, DoPlrPal_Normal: while he charges the spin dash, the last of his colours is another, in the water too */
 extern int16_t water_level;
 static uint8_t dash_shown;
+/* DoPlrPal_SpDsh, DoPlrPal_Normal: while he charges the spin dash, the last of his colours is another, in the water too. level.c's next
+   flush sends it. The table: Sonic or Tails, charging or not, in the water or out */
 static void dash_colour(void)
 {
 	static const uint16_t colours[2][2][2] = { { { 0x080, 0x980 }, { 0xFC5, 0xFBB } }, { { 0xF00, 0xF69 }, { 0x7FF, 0x9DE } } };
@@ -183,6 +192,8 @@ static void dash_colour(void)
 }
 
 uint8_t game_song_on;
+/* What an act starts with, new or again: no rings, the lamppost's time if he touched one, the act's song unless its card began it
+   (game_song_on), and the HUD */
 static void counters_start(void)
 {
 	ring_count = 0;
@@ -209,6 +220,7 @@ static void counters_start(void)
 	dash_shown = 0;
 }
 
+/* A new game: the options' lives, no score, no continues */
 void game_start(void)
 {
 	life_count = option_lives;
@@ -218,12 +230,14 @@ void game_start(void)
 	counters_start();
 }
 
+/* A continue won in a special stage; 9 at most */
 void game_special(uint8_t won)
 {
 	if (won && continue_count < 9)
 		continue_count++;
 }
 
+/* The act after a death, with a life less, or the next one after a clear, which forgets the lamppost */
 void game_restart(void)
 {
 	if (act_cleared)                        /* the next act */
@@ -233,6 +247,7 @@ void game_restart(void)
 	counters_start();
 }
 
+/* The act from its start with a continue: the options' lives again */
 void game_continue(void)
 {
 	life_count = option_lives;
@@ -262,14 +277,14 @@ static uint8_t same_cells(void) __naked
 		ld	de, #-7
 		add	hl, de
 		ld	(_rings_left), hl
-		ld	a, l
+		ld	a, l                ; is x + 14 in the next column? (carry: it is not)
 		and	a, #0x0F
 		cp	a, #2               ; (14 pixels on)
 		ld	de, (_last_x)
-		call	00301$
+		call	00301$              ; HL = the column twice, 1 more if it is
 		ld	(_last_x), hl
 		ld	hl, (_act + 1)      ; the height
-		ld	h, l
+		ld	h, l                ; HL = height * 32, in pixels; y is from the bottom
 		ld	l, #0
 		srl	h
 		rr	l
@@ -278,26 +293,26 @@ static uint8_t same_cells(void) __naked
 		srl	h
 		rr	l
 		ld	de, (_player + 22)  ; y
-		or	a, a
+		or	a, a                ; HL = height * 32 - y - 9: the top corners, from the top
 		sbc	hl, de
 		ld	de, #-9
 		add	hl, de
 		ld	(_rings_top), hl
-		ld	a, l
+		ld	a, l                ; and the lower ones in the next row?
 		and	a, #0x0F
 		cp	a, #4               ; (12 on)
 		ld	de, (_last_y)
 		call	00301$
 		ld	(_last_y), hl
-		ld	a, b
+		ld	a, b                ; 1: both the same as the last time
 		xor	a, #1
 		ret
-	00301$:
-		ccf
+	00301$:                             ; in: HL the place of a corner, carry, DE the last cell; out: HL the cell
+		ccf                         ; C = 1 when the other corner is in the next one
 		ld	a, #0
 		rla
 		ld	c, a
-		srl	h
+		srl	h                   ; HL = the place / 16, twice, + C
 		rr	l
 		srl	h
 		rr	l
@@ -307,11 +322,11 @@ static uint8_t same_cells(void) __naked
 		and	a, #0xFE
 		or	a, c
 		ld	l, a
-		or	a, a
+		or	a, a                ; is it the last one? (HL stays)
 		sbc	hl, de
 		add	hl, de
 		ret	Z
-		ld	b, #1
+		ld	b, #1               ; no
 		ret
 	__endasm;
 }
@@ -376,7 +391,8 @@ void game_step(void)
 		show_time();
 	}
 	dash_colour();
-	if (death_mode || act_cleared || cur_level == 8 && !player.signal || player.signal == 2)     /* the time stops with him (Sky Chase: his plane comes; 2: act 6-2's scene) */
+	/* the time stops with him (Sky Chase: his plane comes; 2: act 6-2's scene) */
+	if (death_mode || act_cleared || cur_level == 8 && !player.signal || player.signal == 2)
 		return;
 	if (level_time == TIME_OUT)
 		return;

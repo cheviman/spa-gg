@@ -1,6 +1,8 @@
 /* spa-gg: the endings and the credits (spa's endings.c), and two scenes between acts, recordings of spa's: the one after Knuckles
-   (boss_knuckles.c's KnuxCutscn_*: tools/convert_ruin.py) and the one before Chaotic Space (endings.c's CSIntro_*: tools/convert_chaos.py). Its pictures, streams of tiles and sprites are tools/convert_ending.py's
-   (ending_bankN.bin; the formats are there). A code bank of its own. As pictures.c's screens it writes the VDP itself, in VBLANK, and counts in frames.
+   (boss_knuckles.c's KnuxCutscn_*: tools/convert_ruin.py) and the one before Chaotic Space (endings.c's CSIntro_*:
+   tools/convert_chaos.py). The end of Chaotic Space's act is here too, before the good ending (tools/convert_closing.py). Its pictures,
+   streams of tiles and sprites are tools/convert_ending.py's (ending_bankN.bin; the formats are there). A code bank of its own. As
+   pictures.c's screens it writes the VDP itself, in VBLANK, and counts in frames.
 
    The Game Gear has one background where spa has two. The sky goes on by the scroll as the credits' text goes up beside it, and the text's
    tiles are made again for each picture (picture()); under CONGRATULATIONS!, which comes up a cell at a time, it stands still. */
@@ -39,8 +41,9 @@ _Static_assert(RING_PAGE * 256u + 0x400 <= SS_RAM + SS_RAM_SIZE, "tools/build.py
 extern unsigned char SpriteTableY[64], SpriteTableXN[128];
 __sfr __at 0x00 start_port;                     /* bit 7: START, 0 when it is held */
 
-static unsigned char lines[2][64];              /* the picture's 2 lines of colours; the blast's in its other light */
-static unsigned char shaded[64];
+unsigned char screens_ram[3][64];               /* (pictures.c's too: they are never on at once) */
+#define lines screens_ram                       /* the picture's 2 lines of colours; the blast's in its other light */
+#define shaded screens_ram[2]
 static unsigned char sprites_bank, sprite_count, sprites_due;
 static const unsigned char *sprites_at;
 static unsigned char stream_bank;
@@ -54,20 +57,21 @@ static void vram_out(unsigned int address, const unsigned char *from, unsigned c
 {
 	(void)address; (void)from; (void)count;
 	__asm
+		; hl: the address, de: from; the count is on the stack, after the return address
 		ld	a, l
 		di                      ; (the interrupt reads the port, and the next byte would be the first again)
 		out	(0xBF), a
 		ld	a, h
-		or	a, #0x40
+		or	a, #0x40            ; bit 14: a write (with bit 15, which an address of 8000h has, to the colours)
 		out	(0xBF), a
 		ei
-		pop	hl
+		pop	hl                  ; the return address goes back without the count
 		dec	sp
 		pop	af                  ; a = count
 		push	hl
-		ex	de, hl
+		ex	de, hl              ; hl: from
 		ld	c, #0xBE
-		ld	d, a
+		ld	d, a                ; d: the count; a: how many 16s
 		rrca
 		rrca
 		rrca
@@ -76,9 +80,9 @@ static void vram_out(unsigned int address, const unsigned char *from, unsigned c
 		jr	NZ, 1$
 		or	a, d
 		jr	NZ, 3$              ; less than 16
-		ld	a, #16
+		ld	a, #16              ; (0: 256)
 	1$:	ld	e, a
-	2$:	outi
+	2$:	outi                        ; 16 bytes a turn, e: the turns left
 		outi
 		outi
 		outi
@@ -86,7 +90,7 @@ static void vram_out(unsigned int address, const unsigned char *from, unsigned c
 		outi
 		outi
 		outi
-		outi
+		outi                        ; (the other 8)
 		outi
 		outi
 		outi
@@ -96,7 +100,7 @@ static void vram_out(unsigned int address, const unsigned char *from, unsigned c
 		outi
 		dec	e
 		jp	NZ, 2$
-		ld	a, d
+		ld	a, d                ; and the rest one by one
 	3$:	and	a, #15
 		ret	Z
 		ld	b, a
@@ -111,6 +115,7 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 {
 	(void)from; (void)three;
 	__asm
+		; hl: the packed bytes; three is on the stack
 		pop	de
 		dec	sp
 		pop	af                  ; a = three
@@ -120,29 +125,29 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 		ld	a, #3
 	1$:	ld	(_each), a          ; the bytes between two of a plane 0 (0: none)
 		.db	0x08                ; ex af, af: af has them left (no interrupt uses it)
-		xor	a, a
+		xor	a, a                ; a write from the start of VRAM on
 		out	(0xBF), a
 		ld	a, #0x40
 		out	(0xBF), a
-		ld	de, #RING_PAGE * 256
+		ld	de, #RING_PAGE * 256 ; de: where the next byte goes in the ring
 		ld	c, #1               ; the flags left, under a 1
-	2$:	srl	c
+	2$:	srl	c                   ; the next flag, to the carry; if it was the 1, 8 more are read
 		jr	NZ, 3$
 		ld	c, (hl)
 		inc	hl
 		scf
 		rr	c
-	3$:	jr	NC, 4$
-		ld	b, #1
+	3$:	jr	NC, 4$              ; 0: a copy of what has come out before
+		ld	b, #1               ; 1: a byte as it is
 		call	9$
 		jr	2$
-	4$:	push	bc
+	4$:	push	bc                  ; two bytes: how far back, then its 2 high bits and how many (0: the end)
 		ld	c, (hl)
 		inc	hl
 		ld	a, (hl)
 		inc	hl
 		ld	b, a
-		and	a, #63
+		and	a, #63              ; a: how many, less 2
 		jr	Z, 8$
 		push	hl
 		push	af
@@ -151,7 +156,7 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 		rlca
 		and	a, #3
 		ld	b, a                ; bc: how far back
-		ld	l, e
+		ld	l, e                ; hl: so far before de, round the ring
 		ld	h, d
 		or	a, a
 		sbc	hl, bc
@@ -160,7 +165,7 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 		or	a, #RING_PAGE
 		ld	h, a
 		pop	af
-		add	a, #2
+		add	a, #2               ; b: 3 to 65 of them
 		ld	b, a
 		call	9$
 		pop	hl
@@ -171,16 +176,16 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 
 	9$:	ld	a, (hl)             ; b bytes from hl on; hl goes round the ring if it is in it
 		inc	hl
-		ld	(de), a
+		ld	(de), a             ; to the ring and to VRAM
 		out	(0xBE), a
 		inc	e
 		jr	NZ, 10$
-		inc	d
+		inc	d                   ; de goes round the ring
 		ld	a, d
 		and	a, #3
 		or	a, #RING_PAGE
 		ld	d, a
-	10$:	.db	0x08
+	10$:	.db	0x08                ; a: the bytes until the next 0 of the fourth plane
 		dec	a
 		jr	NZ, 11$
 		ld	a, (_each)
@@ -190,7 +195,7 @@ static void unpack(const unsigned char *from, unsigned char three) __naked
 		out	(0xBE), a
 		ld	a, (_each)
 	11$:	.db	0x08
-		ld	a, h
+		ld	a, h                ; hl goes round it
 		cp	a, #RING_PAGE + 4
 		jr	NZ, 12$
 		ld	h, #RING_PAGE
@@ -241,6 +246,7 @@ static void stream_all(void)                    /* (with the screen off) */
 		stream_out();
 }
 
+/* the sprites' table to VRAM, in VBLANK, if there is a new one */
 static void sprites_out(void)
 {
 	if (!sprites_due)
@@ -252,6 +258,7 @@ static void sprites_out(void)
 		vram_out(0x3F80, SpriteTableXN, sprite_count * 2);
 }
 
+/* the pad: pressed has the buttons and START that are down and were not the last time */
 static void read_keys(void)
 {
 	unsigned char keys = (unsigned char)SMS_getKeysStatus() & 0x3F;
@@ -271,13 +278,14 @@ static void frame(void)
 	read_keys();
 }
 
+/* so many frames with nothing new but what is on its way: the sprites, the stream */
 static void frames(unsigned char count)
 {
 	for (; count; count--)
 		frame();
 }
 
-/* the sprites' frame number at x, y of the picture: they go in the next VBLANK */
+/* a new table of sprites, with none yet: it goes in the next VBLANK */
 static void sprites_begin(void)
 {
 	sprite_count = 0;
@@ -291,12 +299,13 @@ static void put_pieces(const unsigned char *at, unsigned char *to_x, unsigned ch
 {
 	(void)at; (void)to_x; (void)to_y;
 	__asm
+		; hl: at, de: to_x, iy: to_y (out of the stack)
 		pop	bc
 		pop	iy
 		push	bc
-		ld	b, (hl)
+		ld	b, (hl)             ; b: the pieces left
 		inc	hl
-	1$:	ld	a, (_put_x)
+	1$:	ld	a, (_put_x)         ; c: its x; it is out if that is not 0 to 255
 		add	a, (hl)
 		inc	hl
 		ld	c, a
@@ -307,7 +316,7 @@ static void put_pieces(const unsigned char *at, unsigned char *to_x, unsigned ch
 		sub	a, #41              ; x 41 to 207, y 16 to 167: in the picture
 		cp	a, #167
 		jr	NC, 2$
-		ld	a, (_put_y)
+		ld	a, (_put_y)         ; the same for its y, which is written already
 		add	a, (hl)
 		ld	0 (iy), a
 		ld	a, (_put_y + 1)
@@ -317,7 +326,7 @@ static void put_pieces(const unsigned char *at, unsigned char *to_x, unsigned ch
 		sub	a, #16
 		cp	a, #152
 		jr	NC, 2$
-		inc	iy
+		inc	iy                  ; it is in: that y stays, and its x and tile go too
 		inc	hl
 		ld	a, c
 		ld	(de), a
@@ -328,14 +337,15 @@ static void put_pieces(const unsigned char *at, unsigned char *to_x, unsigned ch
 		inc	hl
 		djnz	1$
 		jr	3$
-	2$:	inc	hl
+	2$:	inc	hl                  ; it is out: past its y and its tile
 		inc	hl
 		djnz	1$
-	3$:	ld	(_put_x), iy
+	3$:	ld	(_put_x), iy        ; the end of to_y
 		ret
 	__endasm;
 }
 
+/* the sprites' frame number at x, y of the picture, after the ones there are; what is out of the picture is left out */
 static void put_sprites(unsigned char number, int x, int y)
 {
 	SMS_mapROMBank(sprites_bank);
@@ -361,6 +371,7 @@ static void light(unsigned char which, unsigned char from, unsigned char level)
 	}
 }
 
+/* shaded's two lines to the VDP, in VBLANK */
 static void light_out(void)
 {
 	GG_loadBGPalette(shaded);
@@ -394,6 +405,7 @@ static void put_set(unsigned char bank, unsigned int at, unsigned char from)
 	unpack(set + set_more, count >> 15);
 }
 
+/* the screen on, from the next VBLANK, with the colours that are in shaded */
 static void show(void)
 {
 	SMS_waitForVBlank();
@@ -413,6 +425,7 @@ static void fade_in(unsigned char from, unsigned char each)
 	}
 }
 
+/* and from what it is to black, whatever it came from */
 static void fade_out(unsigned char each)
 {
 	unsigned char level;
@@ -430,6 +443,7 @@ static const struct { unsigned char bank; unsigned int at; } stills[2][3] = {
 	{ { STILL_BAD_0_BANK, STILL_BAD_0_AT }, { STILL_BAD_1_BANK, STILL_BAD_1_AT }, { STILL_BAD_2_BANK, STILL_BAD_2_AT } },
 	{ { STILL_GOOD_0_BANK, STILL_GOOD_0_AT }, { STILL_GOOD_1_BANK, STILL_GOOD_1_AT }, { STILL_GOOD_2_BANK, STILL_GOOD_2_AT } } };
 
+/* the three pictures an ending begins with, each to black: the first comes from white. The good one's stay 124 frames, the bad one's 34 */
 static void show_stills(unsigned char good)
 {
 	unsigned char n, from = WHITE;
@@ -594,15 +608,16 @@ static void halves_out(unsigned char count) __naked
 {
 	(void)count;
 	__asm
+		; a: count; iy: 6 bytes for each cell: its place in the strips, its left letter, its right one
 		ld	iy, (_halves_at)
 	1$:	push	af
-		ld	l, 0 (iy)
+		ld	l, 0 (iy)           ; bc: its 8 bytes in the strips
 		ld	h, 1 (iy)
 		ld	bc, #_strips
 		add	hl, bc
 		ld	c, l
 		ld	b, h
-		ld	l, 2 (iy)
+		ld	l, 2 (iy)           ; de: the left letter, hl: the right one, both moved already
 		ld	h, 3 (iy)
 		ld	de, (_left_at)
 		add	hl, de
@@ -620,7 +635,7 @@ static void halves_out(unsigned char count) __naked
 		inc	l
 		inc	bc
 		.endm
-		ld	de, #6
+		ld	de, #6              ; the next cell
 		add	iy, de
 		pop	af
 		dec	a
@@ -635,6 +650,7 @@ static void list_out(unsigned char count) __naked
 {
 	(void)count;
 	__asm
+		; a: count; hl: the numbers of the slots, de: the list
 		ld	hl, (_list_from)
 		ld	de, (_list_to)
 	1$:	push	af
@@ -642,25 +658,25 @@ static void list_out(unsigned char count) __naked
 		inc	hl
 		push	hl
 		add	a, a
-		ld	c, a
+		ld	c, a                ; bc: 2 times the slot: the tables are of words
 		ld	b, #0
 		ld	hl, (_glyph_places)
 		add	hl, bc
-		ld	a, (hl)
+		ld	a, (hl)             ; first the address of its tile, in this turn
 		ld	(de), a
 		inc	hl
 		inc	de
 		ld	a, (hl)
 		ld	(de), a
 		inc	de
-		ld	hl, #_roll
+		ld	hl, #_roll          ; then its place in the strips (where[]), fine lines down
 		add	hl, bc
 		ld	a, (_fine)
 		add	a, (hl)
 		ld	(de), a
 		inc	hl
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)             ; (its high byte)
 		adc	a, #0
 		ld	(de), a
 		inc	de
@@ -668,7 +684,7 @@ static void list_out(unsigned char count) __naked
 		pop	af
 		dec	a
 		jr	NZ, 1$
-		ld	(_list_from), hl
+		ld	(_list_from), hl    ; the next call goes on from here
 		ld	(_list_to), de
 		ret
 	__endasm;
@@ -679,17 +695,18 @@ static void send_text(unsigned char count) __naked
 {
 	(void)count;
 	__asm
+		; a: count; b: the bytes of the letters left, 8 for each tile
 		add	a, a
 		add	a, a
 		add	a, a
 		ld	b, a                ; (each outi takes one)
 		ld	c, #0xBE
 		ld	hl, (_sent_from)
-	1$:	in	a, (0x7E)
+	1$:	in	a, (0x7E)           ; the line: from 18 to 167 it is time to stop
 		sub	a, #18
 		cp	a, #150
 		jr	C, 2$
-		ld	a, (hl)
+		ld	a, (hl)             ; hl: the list; first the address, a write already
 		inc	hl
 		di
 		out	(0xBF), a
@@ -697,7 +714,7 @@ static void send_text(unsigned char count) __naked
 		out	(0xBF), a
 		ei
 		inc	hl
-		ld	e, (hl)
+		ld	e, (hl)             ; then the 8 bytes: hl has them, and the list waits on the stack
 		inc	hl
 		ld	d, (hl)
 		inc	hl
@@ -705,17 +722,17 @@ static void send_text(unsigned char count) __naked
 		push	de
 		ld	d, #0xFF
 		xor	a, a
-		.rept	8
+		.rept	8                   ; a line, plane by plane: the letter, 1s, 0, 0
 		outi
 		out	(c), d
 		out	(c), a
 		out	(c), a
 		.endm
 		pop	hl
-		or	a, b
+		or	a, b                ; (a is 0) any more?
 		jp	NZ, 1$
-	2$:	ld	(_sent_from), hl
-		ld	a, b
+	2$:	ld	(_sent_from), hl    ; the next call goes on from here
+		ld	a, b                ; the tiles left: b / 8
 		rrca
 		rrca
 		rrca
@@ -729,31 +746,32 @@ static void edge_tile(const unsigned char *from, unsigned char *to, unsigned cha
 {
 	(void)from; (void)to; (void)keep;
 	__asm
+		; hl: from, de: to; keep is on the stack
 		pop	bc
 		dec	sp
 		pop	af
 		push	bc
-		ld	c, a
+		ld	c, a                ; c: the pixels of the sky, b: the ones of the panel
 		cpl
 		ld	b, a
 		.rept	8
-		ld	a, (hl)
+		ld	a, (hl)             ; plane 0
 		and	a, c
 		ld	(de), a
 		inc	hl
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)             ; plane 1: 1 in the panel, so colour 2
 		and	a, c
 		or	a, b
 		ld	(de), a
 		inc	hl
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)             ; plane 2
 		and	a, c
 		ld	(de), a
 		inc	hl
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)             ; plane 3
 		and	a, c
 		ld	(de), a
 		inc	hl
@@ -763,7 +781,7 @@ static void edge_tile(const unsigned char *from, unsigned char *to, unsigned cha
 	__endasm;
 }
 
-/* columns of the name table, with the lines unseen: the sky's own (sky_cells), black, the edge's tiles, turned as the sky's there */
+/* a column of the name table as the sky has it now (sky_cells), with the lines unseen */
 static void sky_column(unsigned char column)
 {
 	const unsigned char *from = sky_cells + (column - 6 & 31) * 2;
@@ -774,6 +792,7 @@ static void sky_column(unsigned char column)
 		vram_out(address, from, 2);
 }
 
+/* and one all black: the panel, where there is no text */
 static void black_column(unsigned char column)
 {
 	static const unsigned int cell = BLACK_CELL;
@@ -783,17 +802,18 @@ static void black_column(unsigned char column)
 		vram_out(address, (const unsigned char *)&cell, 2);
 }
 
-/* 18 rows of cells, to columns of the name table; from's are CELLS_WIDE wide, and pairs of them go: cells_at is where in the outis */
-static unsigned int __at(OVER(31)) cells_at;
+static unsigned int __at(OVER(31)) cells_at;    /* cells_out's: the outi a row starts at; the bytes of a row that do not go */
 static unsigned char __at(OVER(33)) cells_skip;
+/* 18 rows of cells, to columns of the name table. from's rows are CELLS_WIDE wide, but only as many of their cells go as there are outis
+   (2 a cell) from cells_at on */
 static void cells_out(unsigned int address, const unsigned char *from) __naked
 {
 	(void)address; (void)from;
 	__asm
-		ex	de, hl
-		set	6, d
+		ex	de, hl              ; hl: from, de: the address
+		set	6, d                ; (a write)
 		ld	iy, (_cells_at)
-		ld	a, #18
+		ld	a, #18              ; the rows left
 	1$:	push	af
 		ld	c, #0xBF
 		di
@@ -801,17 +821,17 @@ static void cells_out(unsigned int address, const unsigned char *from) __naked
 		out	(c), d
 		ei
 		dec	c
-		jp	(iy)
+		jp	(iy)                ; into the outis, for the last ones only
 		_cell_bytes == .
 		.rept	22
 		outi
 		.endm
-		ld	a, (_cells_skip)
+		ld	a, (_cells_skip)    ; hl: the next row of from
 		add	a, l
 		ld	l, a
 		jr	NC, 2$
 		inc	h
-	2$:	ld	a, #64
+	2$:	ld	a, #64              ; de: the next row of the name table
 		add	a, e
 		ld	e, a
 		jr	NC, 3$
@@ -824,6 +844,7 @@ static void cells_out(unsigned int address, const unsigned char *from) __naked
 }
 extern void cell_bytes(void);
 
+/* so many (wide) of roll.cells' columns, from its first on, to the name table's from column on */
 static void cells_wide(unsigned char column, unsigned char first, unsigned char wide)
 {
 	cells_at = (unsigned int)cell_bytes + (CELLS_WIDE - wide) * 4;
@@ -842,6 +863,8 @@ static const unsigned char __at(OVER(37)) *edge_bits;          /* SKY_BESIDE's *
 static unsigned char __at(OVER(39)) *edge_to;
 static unsigned int __at(OVER(41)) *edge_cell;
 static unsigned int __at(OVER(43)) edge_number;                /* the next cell */
+/* a row of the panel's edge, in RAM: its tile, the sky's up to edge_pixels and black after, and its entry of the name table, turned as the
+   sky's cell there (so in a tile that is turned from left to right the sky's part is on the other side) */
 static void edge_row(void)
 {
 	unsigned char bits;
@@ -858,6 +881,7 @@ static void edge_row(void)
 		edge_number = 448;
 }
 
+/* edge_row's next is the first of the 18, in the sky's column that the panel's edge is over */
 static void edge_begin(void)
 {
 	const unsigned char column = edge_column - 6 & 31;
@@ -918,15 +942,16 @@ static void row_cells(const unsigned char *from, unsigned int *to) __naked
 {
 	(void)from; (void)to;
 	__asm
+		; hl: from, a slot for each cell; de: to; b: the cells left
 		ld	b, #10
 	1$:	ld	a, (hl)
 		inc	hl
 		push	hl
 		cp	a, #0xFF
 		jr	Z, 3$
-		add	a, a
+		add	a, a                ; 2 times the slot; the carry is the orange line
 		push	af
-		ld	hl, (_places_at)
+		ld	hl, (_places_at)    ; hl: the tile of the slot
 		add	a, l
 		ld	l, a
 		jr	NC, 2$
@@ -935,7 +960,7 @@ static void row_cells(const unsigned char *from, unsigned int *to) __naked
 		ld	(de), a
 		inc	hl
 		inc	de
-		pop	af
+		pop	af                  ; the carry to bit 3 of the high byte: the second line of colours
 		sbc	a, a
 		and	a, #8
 		or	a, (hl)
@@ -944,7 +969,7 @@ static void row_cells(const unsigned char *from, unsigned int *to) __naked
 		pop	hl
 		djnz	1$
 		ret
-	3$:	ld	a, #149
+	3$:	ld	a, #149             ; black (BLACK_CELL)
 		ld	(de), a
 		inc	de
 		xor	a, a
@@ -956,6 +981,7 @@ static void row_cells(const unsigned char *from, unsigned int *to) __naked
 	__endasm;
 }
 
+/* a row of the text's cells, after the edge's column in roll.cells; TEXT's bank is mapped */
 static void text_row(unsigned char row)
 {
 	row_cells((const unsigned char *)TEXT_CELLS + (unsigned int)(unsigned char)(text_top + row) * (TEXT_COLUMNS + 1), roll.cells + row * CELLS_WIDE + 1);
@@ -1155,7 +1181,7 @@ static unsigned char picture(unsigned int next_sky, unsigned char panel, unsigne
 	return passed;
 }
 
-/* the panel comes over the sky (way -1) or goes back (1), a pixel or more a frame */
+/* the panel comes over the sky (way -1) or goes back (1; 2: twice as fast), a pixel or more a frame */
 static void panel_goes(signed char way, int x)
 {
 	unsigned char at = way < 0 ? 0 : 80, took;
@@ -1176,6 +1202,8 @@ static void panel_goes(signed char way, int x)
 	}
 }
 
+/* The credits: the sky goes past and the plane comes in, the panel comes over the sky, the text goes up it, the panel goes back and the sky
+   goes on to SKY_END, where the word is to come. seen: this ending has been seen to its end before, and button 1 ends the text */
 static void credits(unsigned char seen)
 {
 	unsigned char t, took;
@@ -1268,6 +1296,7 @@ static void credits(unsigned char seen)
 	SMS_waitForVBlank();
 	SMS_setBGScrollX((unsigned char)SKY_END);
 }
+
 /* CONGRATULATIONS! comes up, the plane goes down, and he jumps off it */
 static void congratulations(void)
 {
@@ -1384,12 +1413,14 @@ enum { IN_RUIN, IN_FLIGHT, IN_CHAOS };          /* a recording's scene */
 static struct { unsigned char x, frame; int y, speed; } rocks[ROCKS];      /* frame 0: none */
 static unsigned int chance;
 
+/* a byte by chance: a 16-bit shift register, the same each time (recording()) */
 static unsigned char random(void)
 {
 	chance = chance & 1 ? chance >> 1 ^ 0xB400 : chance >> 1;
 	return (unsigned char)chance;
 }
 
+/* a step of the rocks, and their sprites; new_one: another one starts, over the picture, if there is a place for it */
 static void rocks_step(unsigned char new_one)
 {
 	unsigned char i;
@@ -1416,6 +1447,7 @@ static void rocks_step(unsigned char new_one)
 	}
 }
 
+/* a column of the flight's picture, wider than the name table: it goes round it, and comes in as the scroll gets there */
 static void flight_column(unsigned char number)
 {
 	const unsigned char *from = (const unsigned char *)FLIGHT_CELLS_AT + number * 36u;
@@ -1545,6 +1577,7 @@ static unsigned char recording(unsigned char bank, const unsigned char *at, unsi
 	return 0;
 }
 
+/* before any of these scenes; the buttons that are held already do not count */
 static void begin(void)
 {
 	picture_shown = 1;
@@ -1553,6 +1586,7 @@ static void begin(void)
 	stream_at = 0;
 }
 
+/* and after them: the screen off, the scroll and the RAM they took at 0 */
 static void end(void)
 {
 	SMS_waitForVBlank();
@@ -1565,6 +1599,7 @@ static void end(void)
 	memset((void *)RING, 0, 0x400);             /* the acts' variables as at the console's start, as after a special stage */
 }
 
+/* (ending.h) its two recordings, the ruin's and the plane's; START in the first leaves the second out too */
 void ruin_scene(void) __banked
 {
 	begin();
@@ -1590,6 +1625,7 @@ void ruin_scene(void) __banked
 	end();
 }
 
+/* (ending.h) its one recording, to its end or until START */
 void chaos_scene(void) __banked
 {
 	begin();
@@ -1685,10 +1721,10 @@ static void lines_2(unsigned char count, const unsigned char *from) __naked
 {
 	(void)count; (void)from;
 	__asm
-		ex	de, hl
+		ex	de, hl              ; hl: from, e: the lines left
 		ld	e, a
 		ld	c, #0xBE
-		xor	a, a
+		xor	a, a                ; a: 0, for the planes that are not in from
 	1$:	outi
 		outi
 		out	(0xBE), a
@@ -1699,14 +1735,15 @@ static void lines_2(unsigned char count, const unsigned char *from) __naked
 	__endasm;
 }
 
+/* the ones with 3 planes */
 static void lines_3(unsigned char count, const unsigned char *from) __naked
 {
 	(void)count; (void)from;
 	__asm
-		ex	de, hl
+		ex	de, hl              ; hl: from, e: the lines left
 		ld	e, a
 		ld	c, #0xBE
-		xor	a, a
+		xor	a, a                ; a: 0, for the fourth plane
 	1$:	outi
 		outi
 		outi
@@ -1722,10 +1759,10 @@ static void cells_row(unsigned char count, const unsigned char *from) __naked
 {
 	(void)count; (void)from;
 	__asm
-		ex	de, hl
+		ex	de, hl              ; hl: from, e: the cells left
 		ld	e, a
 		ld	c, #0xBE
-		xor	a, a
+		xor	a, a                ; a: 0, the high bytes
 	1$:	outi
 		out	(0xBE), a
 		dec	e
@@ -1749,11 +1786,12 @@ static void clear_out(unsigned char count) __naked
 	__endasm;
 }
 
+/* count bytes (0: 256) of VRAM to RAM, in VBLANK */
 static void read_in(unsigned int address, unsigned char *to, unsigned char count) __naked
 {
 	(void)address; (void)to; (void)count;
 	__asm
-		ld	a, l
+		ld	a, l                ; hl: the address, with bit 14 at 0: a read
 		di
 		out	(0xBF), a
 		ld	a, h
@@ -1763,7 +1801,7 @@ static void read_in(unsigned int address, unsigned char *to, unsigned char count
 		dec	sp
 		pop	bc                  ; b = count
 		push	hl
-		ex	de, hl
+		ex	de, hl              ; hl: to
 		ld	c, #0xBE
 	1$:	inir
 		ret
@@ -1791,14 +1829,14 @@ static void set_line(unsigned char line, const unsigned int *from)
 static void lighter(void) __naked
 {
 	__asm
-		ld	hl, #_shaded
+		ld	hl, #_screens_ram + 128      ; both lines: 32 colours of 2 bytes, green and red, then blue
 		ld	bc, #64 * 256 + 0x0F
-	1$:	ld	a, (hl)
+	1$:	ld	a, (hl)             ; the low half, up to 15
 		and	a, c
 		cp	a, c
 		jr	Z, 2$
 		inc	(hl)
-	2$:	ld	a, (hl)
+	2$:	ld	a, (hl)             ; the high half, up to 15 (in the second byte the VDP does not use it)
 		cp	a, #0xF0
 		jr	NC, 3$
 		add	a, #0x10
@@ -1840,6 +1878,9 @@ static void wait_over_act(void)
 	glow_out(vblanks >> 1 & 1);
 }
 
+/* The act's last picture gives way to the clouds', a part each VBLANK. Of its sprites only the stars and the waves stay (their tiles: 128 to
+   159, 182 on); Super Sonic is drawn here, with his tiles where the HUD's were. The name table is emptied, and the clouds' tiles, colours and
+   first rows go in */
 static void picture_in(void)
 {
 	const unsigned char *at;
@@ -1906,6 +1947,7 @@ static void picture_in(void)
 	picture_shown = 1;
 }
 
+/* the plane, with Sonic on it or alone (body), and its propeller */
 static void plane_pose(unsigned char body, unsigned char step, unsigned char x, unsigned char y)
 {
 	closing_pose(body, x, y);
@@ -1924,21 +1966,21 @@ static void picture_columns(unsigned char *at) __naked
 {
 	(void)at;
 	__asm
-		ex	de, hl
+		ex	de, hl              ; de: a byte for each column, c: the column
 		ld	c, #0
 	1$:	ld	a, (de)
 		or	a, a
 		jr	Z, 3$
-		ld	a, #2
+		ld	a, #2               ; it is as in the picture from here on, and goes once more
 		ld	(de), a
 		push	bc
 		push	de
-		ld	a, c
+		ld	a, c                ; hl: where the column ends in RAM: 64 * (c + 1) from rows_high on
 		inc	a
 		rrca
 		rrca
 		ld	b, a
-		and	a, #0x3F
+		and	a, #0x3F            ; (the high byte)
 		ld	hl, #_rows_high
 		add	a, (hl)
 		ld	h, a
@@ -1946,12 +1988,12 @@ static void picture_columns(unsigned char *at) __naked
 		and	a, #0xC0
 		ld	l, a
 		push	hl
-		ld	l, c
+		ld	l, c                ; hl: its routine, by the table of where each one is
 		ld	h, #0
 		add	hl, hl
 		ld	de, #ROWS_PICTURE
 		add	hl, de
-		ld	e, (hl)
+		ld	e, (hl)             ; (from the start of the piece)
 		inc	hl
 		ld	d, (hl)
 		ld	hl, #CLOSING_STRIP_AT
@@ -1959,17 +2001,17 @@ static void picture_columns(unsigned char *at) __naked
 		pop	de
 		di
 		ld	(_stack_at), sp
-		ex	de, hl
+		ex	de, hl              ; sp: that end; the routine pushes the 64 bytes from there down
 		ld	sp, hl
 		ex	de, hl
-		ld	de, #0
+		ld	de, #0              ; planes 2 and 3 of each line; the routine comes back to iy
 		ld	iy, #2$
 		jp	(hl)
-	2$:	ld	sp, (_stack_at)
+	2$:	ld	sp, (_stack_at)     ; (no call nor interrupt until here)
 		ei
 		pop	de
 		pop	bc
-	3$:	inc	de
+	3$:	inc	de                  ; the next of the 32
 		inc	c
 		bit	5, c
 		jr	Z, 1$
@@ -1982,13 +2024,13 @@ static unsigned char *columns_list(unsigned char *at, unsigned char *to) __naked
 {
 	(void)at; (void)to;
 	__asm
-		ld	bc, #32 * 256
+		ld	bc, #32 * 256       ; hl: at, de: to, b: the columns left, c: the column
 	1$:	ld	a, (hl)
 		or	a, a
 		jr	Z, 2$
-		and	a, #1
+		and	a, #1               ; a 2 goes this once and is 0 after
 		ld	(hl), a
-		ld	a, c
+		ld	a, c                ; its number to the list, whose end is what de gives
 		ld	(de), a
 		inc	de
 	2$:	inc	hl
@@ -2003,18 +2045,19 @@ static const unsigned char *holes_column(const unsigned char *from, unsigned cha
 {
 	(void)from; (void)to; (void)count;
 	__asm
+		; hl: from, de: to; count is on the stack
 		pop	iy
 		dec	sp
 		pop	af
 		push	iy
-		ld	b, a
+		ld	b, a                ; b: the lines left; then hl: to, de: from
 		ex	de, hl
-	1$:	ld	a, (de)
+	1$:	ld	a, (de)             ; the bits of the line that stay
 		inc	de
 		or	a, a
 		jr	Z, 3$
 		ld	c, a
-		.rept	4
+		.rept	4                   ; in each of its planes
 		ld	a, (hl)
 		and	a, c
 		ld	(hl), a
@@ -2022,7 +2065,7 @@ static const unsigned char *holes_column(const unsigned char *from, unsigned cha
 		.endm
 		djnz	1$
 		ret
-	3$:	.rept	4
+	3$:	.rept	4                   ; none stays: the line is 0
 		ld	(hl), a
 		inc	l
 		.endm
@@ -2054,11 +2097,11 @@ static void columns_out(unsigned char count, const unsigned char *list) __naked
 {
 	(void)count; (void)list;
 	__asm
-		ld	b, a
+		ld	b, a                ; b: the columns left, de: the list
 	1$:	ld	a, (de)
 		inc	de
 		push	bc
-		rrca
+		rrca                        ; the column by 64: l its low byte, c its high one
 		rrca
 		ld	c, a
 		and	a, #0xC0
@@ -2067,14 +2110,14 @@ static void columns_out(unsigned char count, const unsigned char *list) __naked
 		ld	a, c
 		and	a, #0x07
 		ld	c, a
-		ld	a, (_end_of + END_OF_TILES)
+		ld	a, (_end_of + END_OF_TILES) ; the address in VRAM: this place has its tiles from there on
 		add	a, c
 		out	(0xBF), a
-		ld	a, (_end_of + END_OF_ROWS)
+		ld	a, (_end_of + END_OF_ROWS) ; hl: the same column in RAM
 		add	a, c
 		ld	h, a
 		ld	c, #0xBE
-		.rept	64
+		.rept	64                  ; its two tiles
 		outi
 		.endm
 		pop	bc
@@ -2089,21 +2132,21 @@ static void cells_turn(unsigned char first, unsigned char high) __naked
 {
 	(void)first; (void)high;
 	__asm
-		ld	h, l
+		ld	h, l                ; l: the first tile, h: the high byte of all the entries
 		ld	l, a
-		ld	bc, #2 * 256 + 0xBE
+		ld	bc, #2 * 256 + 0xBE ; b: the rows left, c: the data port
 		ld	a, #((STRIP_CELLS) & 0xFF)
-	1$:	out	(0xBF), a
+	1$:	out	(0xBF), a           ; a write from the start of the row on
 		ld	a, #((STRIP_CELLS) >> 8) | 0x40
 		out	(0xBF), a
 		push	hl
-		.rept	32
+		.rept	32                  ; every other tile: a column has its two one after the other
 		out	(c), l
 		inc	l
 		out	(c), h
 		inc	l
 		.endm
-		pop	hl
+		pop	hl                  ; the row under it has the ones between
 		inc	l
 		ld	a, #((STRIP_CELLS) & 0xFF) + 64
 		dec	b
@@ -2173,7 +2216,7 @@ static void emerald_at(unsigned char column) __naked
 {
 	(void)column;
 	__asm
-		ld	c, a
+		ld	c, a                ; c: the column, b: how many of the 3 are left
 		ld	b, #3
 	1$:	ld	hl, (_emerald_span)
 		ld	d, (hl)             ; the first line
@@ -2185,17 +2228,17 @@ static void emerald_at(unsigned char column) __naked
 		or	a, a
 		jr	Z, 4$
 		push	bc
-		ld	hl, #_end_of + END_OF_FIRST
+		ld	hl, #_end_of + END_OF_FIRST ; from the first column that is seen: 21 are
 		ld	a, c
 		sub	a, (hl)
 		and	a, #31
 		cp	a, #21
 		jr	NC, 2$
 		ld	b, #0
-		ld	hl, (_changed)
+		ld	hl, (_changed)      ; it is no more as in the picture
 		add	hl, bc
 		ld	(hl), #1
-		ld	a, c
+		ld	a, c                ; hl: the line in RAM: 64 * the column + d (4 a line)
 		rrca
 		rrca
 		ld	l, a
@@ -2207,13 +2250,13 @@ static void emerald_at(unsigned char column) __naked
 		and	a, #0xC0
 		add	a, d
 		ld	l, a
-		ld	a, e
+		ld	a, e                ; a: the lines, de: their data: emerald_draw, which comes back to 3$
 		ld	iy, #3$
 		push	iy
 		ld	iy, (_emerald_draw)
 		ld	de, (_emerald_from)
 		jp	(iy)
-	2$:	ld	l, e
+	2$:	ld	l, e                ; not seen: past its data, 4 bytes a line
 		ld	h, #0
 		add	hl, hl
 		add	hl, hl
@@ -2222,7 +2265,7 @@ static void emerald_at(unsigned char column) __naked
 		ex	de, hl
 	3$:	ld	(_emerald_from), de
 		pop	bc
-	4$:	ld	a, c
+	4$:	ld	a, c                ; the next column of the 32
 		inc	a
 		and	a, #31
 		ld	c, a
@@ -2495,6 +2538,7 @@ static void chaos_end(void)
 	emeralds_round();
 }
 
+/* (ending.h) The ending counts as seen, in the save, only when all of it is over */
 void ending_play(unsigned char good) __banked
 {
 	if (good)

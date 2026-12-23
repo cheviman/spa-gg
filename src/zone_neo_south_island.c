@@ -1,5 +1,5 @@
-/* spa-gg: Neo South Island's own objects, ported from spa's zone_neo_south_island.c and badniks.c (the names in the comments are spa's). zone_neo_south_island()
-   is their step: objects.c's calls it after the common objects'. */
+/* spa-gg: Neo South Island's own objects, ported from spa's zone_neo_south_island.c and badniks.c (the names in the comments are
+   spa's), and act 2's ramp. zone_neo_south_island() is their step: objects.c's calls it after the common objects'. The boss is boss.c's */
 #define TARGET_GG
 #include "SMSlib.h"
 #include "anim.h"
@@ -17,9 +17,10 @@ enum
 static const Box chopper_box = { -8, -8, 16, 24 }, monkey_box = { 1, -10, 11, 20 }, nut_box = { -3, -3, 6, 7 },
                  buzzer_box = { -12, -8, 24, 16 }, shot_box = { -4, -4, 8, 8 };
 
-/* Obj_PltfrmMain: up and down, or left and right, between two places, three steps still at each end */
 static const Box platform_box = { -15, -23, 32, 23 }, wide_box = { -23, -23, 48, 23 };
 
+/* Obj_PltfrmMain: up and down, or left and right (PLATFORM_X and the wide one), between two places, its argument 4 of pixels to each side
+   of home; three steps still at each end. Solid on its top only */
 static void platform(Object *o)
 {
 	const uint8_t range = ARG(o, 4);
@@ -54,7 +55,8 @@ static void platform(Object *o)
 }
 
 /* Obj27_Main: it falls, ever faster, from when the player stands on it (state 1); past its range (its argument 1, by 8) he is not
-   held any more; out of the screen's reach it is back in its place (state 2), for when that is out of the screen too */
+   held any more; out of the screen's reach it is back in its place (state 2), for when that is out of the screen too. With its argument 4
+   it is solid on every side and stops on the floor */
 static void falling(Object *o)
 {
 	if (o->state == 2)
@@ -87,6 +89,7 @@ static void falling(Object *o)
 		solid(o, &wide_box, 1);
 }
 
+/* Obj20: it leaps from its place (home) and falls back to it, over and over; state 1: it is there, and leaps in the next step */
 static void chopper(Object *o)
 {
 	if (o->state)                               /* Obj20_Jump */
@@ -193,7 +196,8 @@ static void shot(Object *o)
 	show(o, nut ? FRAME_Coconuts_nut : FRAME_Buzzer_shot);
 }
 
-/* Obj21: state 0 flies, 1 before its turn, 2 after it, 3 about to shoot, 4 has shot; b: ShotDone, c: ShotTmr */
+/* Obj21: state 0 flies, 1 before its turn, 2 after it, 3 about to shoot, 4 has shot; a: the steps of its flight from turn to turn,
+   b: ShotDone, one shot in each flight, c: ShotTmr */
 static void buzzer(Object *o)
 {
 	uint8_t frame = FRAME_Obj21_FlyLp_f0;
@@ -306,9 +310,9 @@ static void corkscrew(Object *o)
 	player_corkscrew_end();
 }
 
-/* Obj1C: a wall of 32x32 blocks, one after another toward its argument 2; a rolled player breaks the first left */
 static const Box wall_box = { -16, -16, 32, 32 };
 
+/* the object goes on to the wall's next block: 32 pixels to the right, up, to the left or down (its argument 2: 0 to 3) */
 static void next_block(Object *o)
 {
 	static const int8_t steps[8] = { 32, 0, 0, 32, -32, 0, 0, -32 };       /* obj1C_BlkStep */
@@ -318,6 +322,8 @@ static void next_block(Object *o)
 	o->b--;
 }
 
+/* Obj1C: a wall of 32x32 blocks, one after another toward its argument 2; a rolled player breaks the first left. The object is at that
+   one; b: the blocks left. gone[] keeps how many are broken, over its two low bits, for when the wall comes back into play */
 static void wall(Object *o)
 {
 	const uint16_t y = LEVEL_HEIGHT * 32 - 1 - o->y;
@@ -355,6 +361,7 @@ static void wall(Object *o)
 	next_block(o);
 }
 
+/* Obj1C_DebrMove: a quarter of a broken block, for 20 steps, shown every other one */
 static void debris(Object *o)
 {
 	o->speed_x += 0x10;
@@ -367,6 +374,7 @@ static void debris(Object *o)
 		show(o, FRAME_Debris);
 }
 
+/* the trigger (Obj12): once touched the boss is boss.c's, and the object is not needed any more */
 static void boss(Object *o)
 {
 	if (boss_touch(o->x, o->y))
@@ -427,6 +435,7 @@ static void start(Object *o)
 	}
 }
 
+/* a step of one of the zone's objects, started first if the list has just brought it in: step_all calls it */
 static void step_one(Object *o)
 {
 	if (o->state == FRESH)
@@ -475,13 +484,15 @@ static void step_one(Object *o)
 
 #include "object_loop.h"
 
-/* While he runs up act 2's ramp he is in front of its column (PathMove_InitWk's SPR_FRONT), and behind it at any other time: here that is
-   the cells' priority, so the ones round him lose it for the step, and the ones he leaves get it back */
-#define FRONT_COLUMNS 5
+#define FRONT_COLUMNS 5                         /* the cells round him with no priority */
 #define FRONT_ROWS 6
-#define RAMP_ROWS 9
-static uint8_t was_in_front;
+#define RAMP_ROWS 9                             /* and with the ones under them, which he has just left: they get theirs back */
+static uint8_t was_in_front;                    /* he was in the last step: one more patch, all of it with its priority */
 
+/* While he runs up act 2's ramp he is in front of its column (PathMove_InitWk's SPR_FRONT), and behind it at any other time: here that is
+   the cells' priority, so the ones round him lose it for the step, and the ones he leaves get it back. They go to the screen as the
+   boss's body does, in level.c's patch: read from the act's map, a block (4x4 cells) at a time, through slot 2. The patch always sends
+   its two colours: here they are the palette's own */
 static void ramp(void)
 {
 	const uint8_t in_front = player.state == ST_PATH_MOVING && !(player.param & 3);
@@ -528,6 +539,7 @@ static void ramp(void)
 	was_in_front = in_front;
 }
 
+/* the zone's step. (With the boss there, the patch is boss.c's) */
 void zone_neo_south_island(void) __banked
 {
 	step_all();

@@ -115,7 +115,7 @@ def convert(work, dump, layout, tell):
     rom.parent.mkdir(exist_ok=True)
     rom.write_bytes(dump)
     acts = [levels / act for act in layout["acts"]]
-    began, done, steps = time.time(), [0], 13 + SOUND_PARTS + len(layout["acts"])
+    began, done, steps = time.time(), [0], 14 + SOUND_PARTS + len(layout["acts"])
 
     def step(name, call, *arguments):
         call(*arguments)
@@ -154,6 +154,7 @@ def convert(work, dump, layout, tell):
     after(screens, "the title and the menus", tool("convert_pictures.py", *layout["acts"], *out, "--first-bank", first["pictures"]))
     after([f"the sounds, {part + 1}" for part in range(SOUND_PARTS)], "the music", tool("convert_sound.py", sound, gen, "--rom", rom, "--first-bank", first["sound"]))
     after(screens, "the special stages", tool("convert_special.py", gen, "--first-bank", first["special"]))
+    after(screens, "the puzzle", tool("convert_puzzle.py", *out, "--first-bank", first["puzzle"]))
     after(screens, "the endings", tool("convert_ending.py", "--out", gen, "--first-bank", first["ending"]))
     after(["level: last_utopia"], "the last boss", tool("convert_boss_last_utopia.py", levels / "last_utopia", *out, "--bank", first["text"] + 1))
     after(every, "the levels' banks", lambda: work.tool(

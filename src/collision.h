@@ -33,7 +33,7 @@ extern const int16_t *push_owner;   /* whose box the last push was */
    up to 16 pixels; 0 when there is none */
 int16_t box_push(uint8_t side, int16_t x, int16_t y);       /* (the bank of collision.c and player.c) */
 
-/* At an act's start: the tables of its rows */
+/* At an act's start, after act_load: its rows and banks, and no cell kept */
 void coll_start(void) __banked;
 
 /* BGCollChk1..4: from a point, within a reach of pixels, on the plane (0: plane 1, else plane 2); in the bank of

@@ -4,7 +4,7 @@
    come in, in the lines the Game Gear does not show, to the other name table and to places of VRAM that the shown one does not
    use. In each VBLANK the display is off until line 20, so everything goes at the VDP's full speed.
    Where the objects are on the screen comes from tables too, a row for each of the angles the stages use. What this file
-   keeps in RAM is one struct: it can go over the act's (SS_RAM). */
+   keeps in RAM is nearly all in two structs, Stage and Big: they go over the acts' variables (SS_RAM, SS_RAM_2). */
 #define TARGET_GG
 #include <string.h>
 #include "SMSlib.h"
@@ -79,6 +79,8 @@ typedef struct
 	uint8_t toggle, phase, phase_timer, counter_on, digits_shown;
 	uint8_t ticks_all;                      /* the steps */
 	uint8_t digits[3], digit_count;
+	/* flags1: 1 the pad does not move him, 2 he is in the air, 4 he blinks, 8 he goes to the bottom, 10h he does not turn;
+	   flags2, for his next step: 2 a bomb, 4 he takes the emerald, 8 he has failed */
 	uint8_t flags1, flags2, dice;
 	uint8_t pad, pressed;
 	Object objects[OBJECTS];
@@ -123,6 +125,7 @@ uint8_t special_rings;
 _Static_assert(sizeof s <= SS_RAM_SIZE && sizeof big <= SS_RAM_2_SIZE, "tools/build.py's over_acts: they do not fit");
 #endif
 
+/* (special_stage.h) the stage's structs are over the acts' variables: they are left at 0 */
 void special_end(void) __banked
 {
 	memset(&s, 0, sizeof s);
@@ -137,11 +140,11 @@ static void out_bytes(void) __naked
 {
 	__asm
 	_out_40::
-		.rept 8
+		.rept 8                     ; 40: a row of the name table
 		outi
 		.endm
 	_out_32::
-		.rept 32
+		.rept 32                    ; 32: a tile
 		outi
 		.endm
 		ret
@@ -152,30 +155,30 @@ static void out_bytes(void) __naked
 static void send_run(void) __naked
 {
 	__asm
-		ld	e, (hl)
+		ld	e, (hl)             ; de: the address, a write already
 		inc	hl
 		ld	d, (hl)
 		inc	hl
-		ld	a, (hl)
+		ld	a, (hl)             ; its bank
 		inc	hl
 		ld	(0xFFFF), a
-		ld	c, (hl)
+		ld	c, (hl)             ; bc: where the tiles are
 		inc	hl
 		ld	b, (hl)
 		inc	hl
 		ld	a, (hl)             ; count
 		push	hl
-		ld	l, c
+		ld	l, c                ; hl: the tiles
 		ld	h, b
-		ld	c, #0xBF
+		ld	c, #0xBF            ; c: the control port, then the data one
 		out	(c), e
 		out	(c), d
 		dec	c
 	1$:
-		call	_out_32
+		call	_out_32             ; a: the tiles left
 		dec	a
 		jr	nz, 1$
-		pop	hl
+		pop	hl                  ; past its count
 		inc	hl
 		ret
 	__endasm;
@@ -188,12 +191,12 @@ const uint8_t *const ss_sat_count = &s.sat_count, *const ss_sat_y = s.sat_y, *co
 static void send(void) __naked
 {
 	__asm
-		in	a, (0x7E)
+		in	a, (0x7E)           ; the line there is
 		cp	a, #0xC0
 		ret	c                   ; (too late: the screen is on)
 		ld	a, (0xFFFF)
 		push	af
-		ld	a, #0xA0
+		ld	a, #0xA0            ; register 1: the display off
 		out	(0xBF), a
 		ld	a, #0x81
 		out	(0xBF), a
@@ -206,12 +209,12 @@ static void send(void) __naked
 		xor	a, a
 		ld	(#_s + 0), a
 		ld	hl, (_ss_sat_count)
-		ld	a, (hl)
+		ld	a, (hl)             ; e: how many sprites
 		ld	e, a
 		or	a, a
 		jr	z, 1$
 		; the sprites: their lines, then their x and tiles
-		xor	a, a
+		xor	a, a                ; at 3F00h
 		out	(0xBF), a
 		ld	a, #0x7F
 		out	(0xBF), a
@@ -220,7 +223,7 @@ static void send(void) __naked
 		inc	b                   ; (and D0h)
 		ld	c, #0xBE
 		otir
-		ld	a, #0x80
+		ld	a, #0x80            ; at 3F80h, 2 bytes each
 		out	(0xBF), a
 		ld	a, #0x7F
 		out	(0xBF), a
@@ -230,7 +233,7 @@ static void send(void) __naked
 		otir
 		jr	2$
 	1$:
-		out	(0xBF), a
+		out	(0xBF), a           ; none: only the mark of the end (a is 0)
 		ld	a, #0x7F
 		out	(0xBF), a
 		ld	a, #0xD0
@@ -239,7 +242,7 @@ static void send(void) __naked
 		ld	a, (#_s + 2)        ; flip
 		or	a, a
 		jr	z, 3$
-		ld	a, (#_s + 4)
+		ld	a, (#_s + 4)        ; table, for register 2
 		xor	a, #2               ; FFh or FDh: 3800h or 3000h
 		ld	(#_s + 4), a
 		out	(0xBF), a
@@ -254,7 +257,7 @@ static void send(void) __naked
 		xor	a, a
 		ld	(#_s + 3), a
 		out	(0xBF), a
-		ld	a, #0xC0
+		ld	a, #0xC0            ; 64 bytes to the colours
 		out	(0xBF), a
 		ld	hl, (_ss_shown)
 		ld	bc, #0x40BE
@@ -267,7 +270,7 @@ static void send(void) __naked
 	41$:
 		or	a, a
 		jr	z, 42$
-		push	af
+		push	af                  ; a: the runs left, hl: the next
 		call	_send_run
 		pop	af
 		dec	a
@@ -280,21 +283,21 @@ static void send(void) __naked
 		ld	hl, (#_s + 54)      ; tail
 	51$:
 		ld	de, (#_s + 56)      ; head
-		ld	a, l
+		ld	a, l                ; hl: the next run; at the head there are no more
 		cp	a, e
 		jr	nz, 52$
 		ld	a, h
 		cp	a, d
 		jp	z, 9$
 	52$:
-		in	a, (0x7E)
+		in	a, (0x7E)           ; from line 16 on no other run begins
 		cp	a, #0xC0
 		jr	nc, 53$
 		cp	a, #16
 		jp	nc, 9$
 	53$:
 		push	hl
-		ld	e, (hl)
+		ld	e, (hl)             ; its record, as in send_run; it stays on the stack
 		inc	hl
 		ld	d, (hl)
 		inc	hl
@@ -305,10 +308,10 @@ static void send(void) __naked
 		inc	hl
 		ld	b, (hl)
 		inc	hl
-		ld	a, (hl)
+		ld	a, (hl)             ; the count
 		or	a, a
 		jr	z, 7$
-		ld	l, c
+		ld	l, c                ; hl: the tiles
 		ld	h, b
 		ld	c, #0xBF
 		out	(c), e
@@ -321,7 +324,7 @@ static void send(void) __naked
 		inc	d
 		dec	e
 		jr	z, 56$
-		in	a, (0x7E)
+		in	a, (0x7E)           ; from line 18 on no other tile
 		cp	a, #0xC0
 		jr	nc, 54$
 		cp	a, #18
@@ -329,7 +332,7 @@ static void send(void) __naked
 		; no time for more: what is left
 		ld	c, l
 		ld	b, h
-		pop	hl
+		pop	hl                  ; bc: from where; hl: the record
 		push	hl
 		ld	a, d                ; vram + 32 * d
 		rrca
@@ -343,13 +346,13 @@ static void send(void) __naked
 		jr	nc, 55$
 		inc	(hl)
 	55$:
-		ld	a, d
+		ld	a, d                ; (the high byte of 32 * d)
 		and	a, #0x1F
 		add	a, (hl)
 		ld	(hl), a
 		inc	hl
 		inc	hl
-		ld	(hl), c
+		ld	(hl), c             ; from; then the count
 		inc	hl
 		ld	(hl), b
 		inc	hl
@@ -359,40 +362,40 @@ static void send(void) __naked
 	56$:
 		pop	hl
 	57$:
-		ld	bc, #6
+		ld	bc, #6              ; the next record
 		add	hl, bc
 		jp	51$
 	7$:
-		; the view's rows: rows of them left
+		; the rows of the view: s.rows of them are left
 		ld	l, c
 		ld	h, b
 	71$:
-		ld	c, #0xBF
+		ld	c, #0xBF            ; a row: de: its address, hl: its cells
 		out	(c), e
 		out	(c), d
 		dec	c
 		call	_out_40
-		ld	a, #64
+		ld	a, #64              ; the next row of the table
 		add	a, e
 		ld	e, a
 		jr	nc, 72$
 		inc	d
 	72$:
 		push	hl
-		ld	hl, (_ss_rows)
+		ld	hl, (_ss_rows)      ; the last one ends the run
 		dec	(hl)
 		pop	hl
 		jr	z, 56$
-		in	a, (0x7E)
+		in	a, (0x7E)           ; from line 17 on no other row
 		cp	a, #0xC0
 		jr	nc, 71$
 		cp	a, #17
 		jr	c, 71$
-		ld	c, l
+		ld	c, l                ; the record goes on from the next row
 		ld	b, h
 		pop	hl
 		push	hl
-		ld	(hl), e
+		ld	(hl), e             ; its address, and where its cells are
 		inc	hl
 		ld	(hl), d
 		inc	hl
@@ -402,17 +405,18 @@ static void send(void) __naked
 		ld	(hl), b
 		pop	hl
 	9$:
-		ld	(#_s + 54), hl
-		ld	a, #0xE0
+		ld	(#_s + 54), hl      ; tail: what the next VBLANK begins with
+		ld	a, #0xE0            ; register 1: the display on
 		out	(0xBF), a
 		ld	a, #0x81
 		out	(0xBF), a
-		pop	af
+		pop	af                  ; the bank there was
 		ld	(0xFFFF), a
 		ret
 	__endasm;
 }
 
+/* the stage's own frame interrupt, instead of main.c's */
 static void stage_vblank(void)
 {
 	s.ticks++;
@@ -440,6 +444,7 @@ static Run *room(uint8_t runs)                  /* place for so many at the queu
 	return s.head;
 }
 
+/* a run's record: count tiles from the number on, which have to be all in one bank (512 in each), to the place tile of VRAM */
 static void set_run(Run *run, uint16_t number, uint16_t tile, uint8_t count)
 {
 	run->vram = tile * 32 | 0x4000;
@@ -448,6 +453,7 @@ static void set_run(Run *run, uint16_t number, uint16_t tile, uint8_t count)
 	run->count = count;
 }
 
+/* tiles by their number to the queue */
 static void load(uint16_t number, uint16_t tile, uint8_t count)
 {
 	set_run(room(1), number, tile, count);
@@ -461,6 +467,7 @@ static void load_stream(uint8_t stream, uint16_t tile)
 	load(*WORDS(at), tile, at[2]);
 }
 
+/* the same, in the VBLANK in which the step is shown: for what its sprites need at once */
 static void step_stream(uint8_t stream, uint16_t tile)
 {
 	const uint8_t *at = BYTES(WORDS(SS_STREAMS)[stream]);
@@ -474,19 +481,19 @@ uint16_t *const ss_list = big.list, *const ss_held = big.held, *const ss_map = b
 /* the list's tiles that are not in their places, to the queue, in runs. The bank of the places is mapped */
 static uint8_t list_count;
 static uint16_t next_vram, next_number;
-static Run *list_run;                           /* the run before the head's */
+static Run *list_run;                           /* where the next run goes; the last one is right before it */
 
 static void queue_list(void) __naked
 {
 	__asm
-		ld	hl, (_ss_list)
+		ld	hl, (_ss_list)      ; hl: the numbers of the tiles of the view
 	1$:
-		ld	e, (hl)
+		ld	e, (hl)             ; de: the next one
 		inc	hl
 		ld	d, (hl)
 		inc	hl
 		push	hl
-		ld	l, e
+		ld	l, e                ; its word in the table of places
 		ld	h, d
 		add	hl, hl
 		ld	bc, #SS_SLOTS
@@ -494,18 +501,18 @@ static void queue_list(void) __naked
 		ld	c, (hl)
 		inc	hl
 		ld	b, (hl)             ; its place * 2
-		ld	hl, (_ss_held)
+		ld	hl, (_ss_held)      ; hl: what that place has now
 		add	hl, bc
 		ld	a, (hl)
 		cp	a, e
 		jr	nz, 2$
-		inc	hl
+		inc	hl                  ; (the high bytes)
 		ld	a, (hl)
 		cp	a, d
 		jr	z, 9$
 		dec	hl
 	2$:
-		ld	(hl), e
+		ld	(hl), e             ; another one: from here on it has this
 		inc	hl
 		ld	(hl), d
 		ld	l, c
@@ -515,14 +522,14 @@ static void queue_list(void) __naked
 		add	hl, hl
 		add	hl, hl
 		set	6, h                ; its address
-		ld	bc, (_next_vram)
+		ld	bc, (_next_vram)    ; after the last run, in VRAM and in ROM?
 		ld	a, l
 		cp	a, c
 		jr	nz, 3$
 		ld	a, h
 		cp	a, b
 		jr	nz, 3$
-		ld	a, (_next_number)
+		ld	a, (_next_number)   ; (and the number)
 		cp	a, e
 		jr	nz, 3$
 		ld	a, (_next_number + 1)
@@ -538,31 +545,31 @@ static void queue_list(void) __naked
 		ld	(_next_vram), hl
 		inc	de
 		ld	(_next_number), de
-		ld	hl, (_list_run)
+		ld	hl, (_list_run)     ; its count is its last byte
 		dec	hl
 		inc	(hl)
 		jr	9$
 	3$:
-		push	de
+		push	de                  ; another run, of one tile; de: its address
 		ex	de, hl
 		ld	hl, (_list_run)
-		ld	(hl), e
+		ld	(hl), e             ; vram
 		inc	hl
 		ld	(hl), d
 		inc	hl
 		push	hl
-		ld	hl, #32
+		ld	hl, #32             ; where the next one is to be to go with it
 		add	hl, de
 		ld	(_next_vram), hl
 		pop	hl
 		pop	de
-		ld	a, d
+		ld	a, d                ; bank: 512 tiles in each
 		rrca
 		and	a, #0x7F
 		add	a, #SS_TILES_BANK
 		ld	(hl), a
 		inc	hl
-		ld	a, e
+		ld	a, e                ; from: 8000h + 32 * (number & 511)
 		rrca
 		rrca
 		rrca
@@ -570,7 +577,7 @@ static void queue_list(void) __naked
 		and	a, #0xE0
 		ld	(hl), a
 		inc	hl
-		ld	a, d
+		ld	a, d                ; (its high byte)
 		and	a, #1
 		rrca
 		rrca
@@ -582,13 +589,13 @@ static void queue_list(void) __naked
 		or	a, b
 		ld	(hl), a
 		inc	hl
-		ld	(hl), #1
+		ld	(hl), #1            ; count
 		inc	hl
 		ld	(_list_run), hl
 		inc	de
 		ld	(_next_number), de
 	9$:
-		pop	hl
+		pop	hl                  ; the next of the list
 		ld	a, (_list_count)
 		dec	a
 		ld	(_list_count), a
@@ -597,33 +604,34 @@ static void queue_list(void) __naked
 	__endasm;
 }
 
-/* the map's rows with their cells from right to left, turned */
+
 static const uint16_t *mirror_from;
+/* a view's name table to the map with the cells of each row from right to left, turned; its bank is mapped */
 static void mirror(void) __naked
 {
 	__asm
-		ld	de, (_ss_map)
+		ld	de, (_ss_map)       ; de: to
 		ld	hl, (_mirror_from)
 		ld	bc, #38
-		add	hl, bc              ; a row's last cell
-		ld	b, #18
+		add	hl, bc              ; hl: the last cell of a row
+		ld	b, #18              ; b: the rows left, then the cells of one
 	1$:
 		push	bc
 		ld	b, #20
 	2$:
-		ld	a, (hl)
+		ld	a, (hl)             ; a cell: its low byte
 		ld	(de), a
 		inc	hl
 		inc	de
-		ld	a, (hl)
+		ld	a, (hl)             ; its high one, with the bit that turns it from left to right
 		xor	a, #2
 		ld	(de), a
 		inc	de
-		dec	hl
+		dec	hl                  ; the cell before it
 		dec	hl
 		dec	hl
 		djnz	2$
-		ld	bc, #80
+		ld	bc, #80             ; to the end of the next row
 		add	hl, bc
 		pop	bc
 		djnz	1$
@@ -750,42 +758,43 @@ static void pieces(const uint8_t *frame, uint16_t xy) __naked
 {
 	(void)frame; (void)xy;
 	__asm
+		; hl: the frame, de: the place
 		ld	b, (hl)
 		inc	hl
-		ld	a, (_sprites_left)
+		ld	a, (_sprites_left)  ; b: its pieces; no room for all of them: none
 		sub	a, b
 		ret	c
 		ld	(_sprites_left), a
-		ld	a, (_piece_tile)
+		ld	a, (_piece_tile)    ; c: the tile the ones of the frame are counted from
 		ld	c, a
 		push	de
 		exx
-		pop	bc
+		pop	bc                  ; the other registers: b: x and c: y in the table of sprites
 		ld	a, b
 		add	a, #48
 		ld	b, a
 		ld	a, c
-		add	a, #15
+		add	a, #15              ; 24 lines over the screen, less the 8 it does not show and 1
 		ld	c, a
-		ld	hl, (_sat_xt_to)
+		ld	hl, (_sat_xt_to)    ; hl: the next x and tile, de: the next y
 		ld	de, (_sat_y_to)
 		exx
 	1$:
-		ld	a, (hl)
+		ld	a, (hl)             ; a piece: its x
 		inc	hl
 		exx
 		add	a, b
 		ld	(hl), a
 		inc	hl
 		exx
-		ld	a, (hl)
+		ld	a, (hl)             ; its y
 		inc	hl
 		exx
 		add	a, c
 		ld	(de), a
 		inc	de
 		exx
-		ld	a, (hl)
+		ld	a, (hl)             ; its tile
 		inc	hl
 		add	a, c
 		exx
@@ -793,7 +802,7 @@ static void pieces(const uint8_t *frame, uint16_t xy) __naked
 		inc	hl
 		exx
 		djnz	1$
-		exx
+		exx                         ; the next frame goes on from here
 		ld	(_sat_xt_to), hl
 		ld	(_sat_y_to), de
 		exx
@@ -809,6 +818,7 @@ static void put_frame(uint8_t frame, uint16_t xy)       /* one of those that sta
 	pieces(BYTES(WORDS(SS_FRAMES)[frame]), xy);
 }
 
+/* a stream's frame, whose tiles are from tile on */
 static void put_stream(uint8_t stream, uint8_t tile, uint16_t xy)
 {
 	piece_tile = tile;
@@ -817,6 +827,7 @@ static void put_stream(uint8_t stream, uint8_t tile, uint16_t xy)
 
 /* ---- the objects */
 
+/* the script's: an object starts at the end of the tube, at one of the angles there are tables for (number) */
 static void add_object(uint8_t kind, uint8_t number)
 {
 	Object *o;
@@ -840,12 +851,14 @@ static void add_object(uint8_t kind, uint8_t number)
 	o->toggle = s.toggle;
 }
 
+/* a byte by chance; the stage's start gives the first by the V counter */
 static uint8_t random(void)
 {
 	s.dice = s.dice * 5 + 0x3B;
 	return s.dice ^ (uint8_t)(s.dice >> 4);
 }
 
+/* the sparks of a ring or a flower that he takes: 7 frames of 2 steps, over the oldest ones if there are SPARKS */
 static void spark(uint8_t x, uint8_t y)
 {
 	Spark *spark = &s.sparks[s.spark_next];
@@ -1025,6 +1038,7 @@ static void effects(void)
 	}
 }
 
+/* a bomb: up to 6 of his rings go out from where he is, for 78h steps at most; the count is lowered in sonic() */
 static void drop_rings(void)
 {
 	uint8_t count = rings > 6 ? 6 : rings, angle;
@@ -1122,6 +1136,7 @@ static void fall(void)                          /* a step in the air */
 	s.move = IDLE;
 }
 
+/* where he is on the screen, by his angle and the way the tube goes: a table of 256 x and 256 y for each but the left, the right's mirrored */
 static void sonic_place(void)
 {
 	const uint8_t angle = s.angle >> 8;
@@ -1136,6 +1151,8 @@ static void sonic_place(void)
 	s.y = at[256] << 4;
 }
 
+/* A step of his: how he moves (s.move) by the pad and the angle, what the stage or a bomb asks for (flags2), a jump; then his angle and
+   his place. In the air fall() has them instead */
 static void sonic(void)
 {
 	uint8_t angle;
@@ -1292,6 +1309,8 @@ place:
 	sonic_place();
 }
 
+/* his sprites: the frame by what he does and by the eighth of the tube he is in, its tiles only when it is another one; while he blinks he is
+   seen in one step of every two */
 static void put_sonic(void)
 {
 	static const uint8_t spin[7] = { 7, 0, 1, 2, 3, 4, 5 }, fails[4] = { 43, 44, 45, 44 };
@@ -1352,6 +1371,7 @@ static void put_under(void)
 
 /* ---- the messages */
 
+/* a step of the message's letters: they come down (some do), wait, and fly out each its own way */
 static void step_letters(void)
 {
 	Letter *letter = s.letters;
@@ -1400,6 +1420,7 @@ static void step_letters(void)
 
 static uint16_t letter_tiles;                   /* the place for the next one's */
 
+/* a letter more, with its place and how it flies out; its tiles go to the queue, unless there is one alike */
 static void add_letter(uint8_t stream, uint8_t x, uint8_t y, uint8_t slides, const int16_t *speed)
 {
 	Letter *letter = &s.letters[s.letter_count], *other = s.letters;
@@ -1427,6 +1448,7 @@ static void add_letter(uint8_t stream, uint8_t x, uint8_t y, uint8_t slides, con
 	s.letter_count++;
 }
 
+/* a message's letters (how many, then 8 bytes for each one), their tiles from tiles on */
 static void message(const uint8_t *at, uint16_t tiles)
 {
 	uint8_t count = *at++;
@@ -1454,6 +1476,7 @@ static void goal_message(void)                  /* GET 30 / RINGS! */
 #define SHOWN_TABLE (s.table == 0xFF ? 0x3800 : 0x3000)
 #define ROW(n) ((3 + (n)) * 64 + 12)            /* a row's first cell on the screen */
 
+/* count bytes (0: 256) of VRAM, by the control port: with the interrupts off, as they write to it */
 static void read_vram(uint16_t at, uint8_t *to, uint8_t count)
 {
 	__asm__("di");
@@ -1477,6 +1500,7 @@ static void load_rows(const uint16_t *cells, uint8_t row, uint8_t rows)
 	s.head++;
 }
 
+/* a tile that is in RAM or in the data's bank, to the queue */
 static void load_from(const uint8_t *from, uint16_t tile)
 {
 	Run *run = room(1);
@@ -1487,6 +1511,7 @@ static void load_from(const uint8_t *from, uint16_t tile)
 	s.head++;
 }
 
+/* 8 pixels of a plane from right to left */
 static uint8_t mirrored(uint8_t bits)
 {
 	uint8_t i, out = 0;
@@ -1534,6 +1559,7 @@ static void got_cell(void)
 	s.got++;
 }
 
+/* until the last step is shown and the queue is empty */
 static void wait_sent(void)
 {
 	while (s.ready || s.tail != s.head)
@@ -1597,6 +1623,7 @@ static void pause(void)
 	s.new_colours = 1;
 }
 
+/* COOL! or NOT ENOUGH RINGS, once its tiles are in VRAM: seen for 35 steps, and 30 more until it is over */
 static void show_sign(uint8_t stream)
 {
 	s.sign = stream;
@@ -1606,6 +1633,7 @@ static void show_sign(uint8_t stream)
 	OBJECT_SOUND(stream == SSS_COOL ? 0x84 : 0xC4);
 }
 
+/* the rings he has, under the counter's own frame: the digits from the last one on, and the tiles of only those that are not as they were */
 static void put_counter(void)
 {
 	uint8_t left = rings, x, i, n = 0;
@@ -1700,12 +1728,14 @@ static uint8_t script(void)
 	}
 }
 
+/* the stage's next state, and its timer */
 static void go(uint8_t state, uint8_t timer)
 {
 	s.state = state;
 	s.timer = timer;
 }
 
+/* the sprites' tiles that stay for all of the stage; the first message's were in some of their places */
 static void load_static(void)
 {
 	static const struct { uint16_t tile; uint8_t count; } runs[] = { SS_STATIC_RUNS };
@@ -1718,6 +1748,8 @@ static void load_static(void)
 	}
 }
 
+/* A step of the stage, by its state: from white, the first message, the goals and the script until it ends, then why it is over (too few rings,
+   or the emerald and its message) and to white */
 static void stage_step(void)
 {
 	uint8_t i;
@@ -1916,6 +1948,8 @@ static void stage_step(void)
 	}
 }
 
+/* All that the step shows, for the VBLANK: the sprites, the first ones in front (the messages, the counter, the effects, the objects with
+   him among them, the shadows last), the tube and the colours */
 static void draw(void)
 {
 	uint8_t i;
@@ -1964,6 +1998,7 @@ static void draw(void)
 	s.ready = 1;
 }
 
+/* the pad and START; pressed: the ones that were not down the last time */
 static void read_pad(void)
 {
 	uint8_t keys = (uint8_t)SMS_getKeysStatus() & 0x3F;
@@ -1975,6 +2010,7 @@ static void read_pad(void)
 
 extern void (*SMS_theFrameInterruptHandler)(void);
 
+/* (special_stage.h) The frame interrupt is the stage's until it ends. A step is a turn of the loop, and is shown for 2 VBLANKs or more */
 uint8_t special_stage(uint8_t stage) __banked
 {
 	void (*const back)(void) = SMS_theFrameInterruptHandler;
