@@ -376,7 +376,7 @@ void tails_draw(void)
 void game_step(void)
 {
 	if (!(player_timer & 3))
-		turn_due = tally_phase < TALLY_STILL;
+		turn_due = !tally_phase;                /* (not once the tally waits for the queues to be empty: it would for good) */
 	if (tally_phase < TALLY_STILL && !take_rings() && turn_due)          /* (both in a step are long: the turn waits for the next) */
 	{
 		turn_due = 0;

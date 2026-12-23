@@ -3,6 +3,8 @@
 A work-in-progress port of Sega's 1999 Neo Geo Pocket Color game *Sonic the Hedgehog Pocket Adventure* to the
 Sega Game Gear.
 
+<p align="center"><img src="docs/pictures/screens.png" width="720" alt="The port's title, its zones, a special stage, the bosses and Super Sonic"></p>
+
 It is written again for the Game Gear's Z80, in C and assembly, from the C of
 [spa-decomp](https://github.com/cheviman/spa-decomp), the game's decompilation: Sonic's physics, the camera, the objects, the
 enemies and the bosses follow the original program step by step, and are checked against it. The levels, the drawings and the
@@ -13,7 +15,7 @@ port reads it from there when it builds. No ROM is distributed.
 
 ## Status
 
-As of 2026-12-22, in a 4 MB cartridge on the standard Sega mapper (flash carts and emulators):
+As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (flash carts and emulators):
 
 - [x] The 14 acts, from Neo South Island to Last Utopia and Chaotic Space, with their objects, enemies and bosses.
 - [x] The six special stages, the emeralds, Super Sonic, the bad and the good ending, the credits and the scenes between acts.
@@ -22,7 +24,7 @@ As of 2026-12-22, in a 4 MB cartridge on the standard Sega mapper (flash carts a
 - [x] Sonic or Tails, chosen in the options.
 - [x] All the songs and effects, and the SEGA voice.
 - [x] 30 steps a second, as on the Pocket (29.5 to 30.0 measured in every act).
-- [ ] Tried on a real console.
+- [ ] Tried on a real console (so far on emulators, an Anbernic handheld's among them).
 
 ## Playing it: the generator
 

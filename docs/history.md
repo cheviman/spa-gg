@@ -685,6 +685,16 @@ the README says what each part does. The ROM it makes is the tested one (sha256 
 - The same ROM with the last bit of every sine, logarithm and power changed at random: no other system's C library should change it.
 - To do: the macOS and Linux packages (`.github/workflows/generator.yml`), run with a dump on both.
 
+## 12. The first try on a handheld (23-12-2026)
+
+Sebas played it on an Anbernic: act 1 ended with Sonic in his pose and nothing more. The tally waits (tally.c's SETTLE) for four steps
+in a row with nothing queued for VRAM, and the rings, which go on turning, queued their tiles every four: with more of them in VRAM
+than a VBLANK sends it never came. The checks went straight to the signpost by a lamppost, which brings the screen again, with hardly a
+ring in it. Now the rings stop turning when the tally begins, and SETTLE has a limit (90 steps, once the camera is still).
+
+- Check: act 1 walked to its end, 128 times: 16 of the 86 that got there hung before, none now; the 14 acts ended wherever he is; both
+  endings and the way to Chaotic Space. On the Anbernic it goes on to act 2.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

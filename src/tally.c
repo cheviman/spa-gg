@@ -33,6 +33,7 @@ enum { TIME_BONUS, RING_BONUS, TOTAL };
 #define DIGITS 8
 #define HUNDREDS 5                  /* the digit of the hundreds: all of them are multiples of 100 */
 #define BLANK 10
+#define SETTLE_MOST 90              /* the steps SETTLE waits at most for all of it to be still: then, with the camera stopped, it goes on */
 
 static uint8_t timer, posed, still, cell, sound_count, next_slot, first_row, first_column;
 static uint16_t time_left, rings_left;          /* in hundreds */
@@ -308,6 +309,7 @@ static void begin(void)
 	memset(slots, 0, sizeof slots);
 	memset(under, 0xFF, sizeof under);
 	posed = still = cell = 0;
+	timer = SETTLE_MOST;
 }
 
 /* The two lines of colours: the text's (or the act's), and the sprites' as they are */
@@ -507,7 +509,9 @@ uint8_t tally_step(void) __banked
 			still++;
 		else
 			still = 0;
-		if (still < 4)
+		if (timer)
+			timer--;
+		if (still < 4 && (timer || !posed || cam.pos_x != cam.last_x || cam.pos_y != cam.last_y))
 			return 0;
 		tally_phase = TEXT;
 		first_column = (uint8_t)((camera_x + 4) >> 3);
