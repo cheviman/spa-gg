@@ -8,6 +8,7 @@ the packing when something of it, or a dump, is there. DIST/NAME.zip, or NAME.ta
 """
 import argparse
 import ast
+import os
 import platform
 import shutil
 import subprocess
@@ -121,7 +122,10 @@ def main():
                "--add-data", f"{app}{separator}app", "--python-option", "hash_seed=0", "--distpath", work / "dist", "--workpath", work / "work",
                "--specpath", work, "--log-level", "WARN", *(part for module in modules for part in ("--hidden-import", module)),
                *(["--osx-bundle-identifier", "com.chevimanports.spagg.generator"] if system == "macos" else []), HERE / "generator" / "generator.py"]
-    subprocess.run([str(part) for part in command], check=True)
+    environment = dict(os.environ)
+    if system == "linux":                       # Python's own libtcl and libtk: without this PyInstaller takes the system's, of another version
+        environment["LD_LIBRARY_PATH"] = str(Path(sys.base_prefix) / "lib")
+    subprocess.run([str(part) for part in command], check=True, env=environment)
     package = work / args.name
     if system == "macos":
         package.mkdir()

@@ -74,7 +74,9 @@ def check():
     import subprocess
     import tkinter
     import make_rom
-    tkinter.Tcl()
+    library = Path(tkinter.Tcl().eval("info library")).resolve()
+    if getattr(sys, "frozen", False) and not library.is_relative_to(BESIDE):    # (where it is built the system's own hides that ours fails)
+        sys.exit(f"The window's library is not the package's: {library}")
     tools = HERE.parent / "tools"
     scripts = sorted(path for path in tools.glob("*.py") if "argparse" in path.read_text(encoding="utf-8"))
     wrong = 0
