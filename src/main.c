@@ -43,9 +43,6 @@
 
 volatile unsigned char steps;
 volatile unsigned char vblanks;             /* counted by the frame interrupt */
-volatile unsigned char bank_check;          /* the first byte of bank 255, read through the mapper: 's' */
-
-extern const unsigned char last_bank_mark[];
 
 #ifdef TEST
 /* tools/make_test.py's (a stretch of the reference) or tools/make_chain_test.py's (the dual check's fuzz chains):
@@ -475,8 +472,6 @@ void main(void)
 #ifdef PLAY
 	unsigned char hold;
 #endif
-	SMS_mapROMBank(255);
-	bank_check = last_bank_mark[0];
 #if !defined(SPA) && !defined(PLAY)
 	act_load(0);
 #endif

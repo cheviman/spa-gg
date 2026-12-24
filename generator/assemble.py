@@ -366,6 +366,11 @@ def assemble(gen: Path, program: bytes) -> bytes:
         ends[bank] = data
     for bank, (at, frames) in json.loads((gen / "fills.json").read_text(encoding="utf-8")).items():
         bank, frames = int(bank), bytes.fromhex(frames)
+        if bank not in banks:                   # one of the program's
+            if at + len(frames) > BANK or any(rom[bank * BANK + at:bank * BANK + BANK]):
+                raise BadData(f"bank {bank}: no room for the frames at the program's end")
+            rom[bank * BANK + at:bank * BANK + at + len(frames)] = frames
+            continue
         held = ends[bank]
         if bank not in sources and len(held) == at + len(frames) and held[at:] == frames:
             continue                            # (tools/build.py has put them in the .bin already)

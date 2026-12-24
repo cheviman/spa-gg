@@ -695,6 +695,16 @@ ring in it. Now the rings stop turning when the tally begins, and SETTLE has a l
 - Check: act 1 walked to its end, 128 times: 16 of the 86 that got there hung before, none now; the 14 acts ended wherever he is; both
   endings and the way to Chaotic Space. On the Anbernic it goes on to act 2.
 
+## 13. The flash carts (23-12-2026)
+
+Two players tried v1.0.0 on real consoles and it did not start (issues 1 and 2). One has a Flash Gear GG Pro, which says ERROR:0X30 and plays games
+of up to 1 MB: the ROM is 4 MB, and it cannot be 1. On the way: the EverDrive GG X7 takes 4 MB, but its system is in the last 8 banks (its OS 1.03's
+notes), and the game had frames and code in banks 248 to 252. Now it ends at the 247th: the HUD's tiles are in the ROM once and not in each act's
+table (src/sprites.c's hud_load puts the act's colours), and the objects' frames fill the ends of the code's banks too.
+
+- Check: the 18,000 entries of the frames' tables and the HUDs draw the same as before (local/same_frames.py); the levels, the endings, random keys in
+  the 14 acts and the last boss with noise in banks 248 to 255. On an X7: not tried.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

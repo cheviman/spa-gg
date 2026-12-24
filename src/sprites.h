@@ -10,7 +10,7 @@
 #define HUD_RINGS 5                 /* three digits */
 #define HUD_LIVES 8                 /* the icon, the digit */
 #define HUD_SPRITES 10
-#define HUD_FIRST_TILE 160          /* the sprite tile of hud_tiles' first (VRAM's 416) */
+#define HUD_FIRST_TILE 160          /* the sprite tile of the HUD's first (VRAM's 416) */
 #define HUD_DIGIT(n) (HUD_FIRST_TILE + (n))
 #define HUD_COLON_TILE (HUD_FIRST_TILE + 10)
 #define HUD_RING_TILE (HUD_FIRST_TILE + 11)

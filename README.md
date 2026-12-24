@@ -15,7 +15,7 @@ port reads it from there when it builds. No ROM is distributed.
 
 ## Status
 
-As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (flash carts and emulators):
+As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (emulators, and flash carts that take 4 MB):
 
 - [x] The 14 acts, from Neo South Island to Last Utopia and Chaotic Space, with their objects, enemies and bosses.
 - [x] The six special stages, the emeralds, Super Sonic, the bad and the good ending, the credits and the scenes between acts.
@@ -31,6 +31,10 @@ As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (flash carts a
 You need your own dump of *Sonic the Hedgehog Pocket Adventure (World)*. The generator, a program for Windows, macOS and Linux with
 nothing else to install, makes the Game Gear ROM out of it: choose the file, press the button, and the `.gg` appears beside it. The
 program holds none of the game's graphics, levels or music, and it checks that the ROM is the one that was tested, byte by byte.
+
+**On a flash cart, it has to take 4 MB ROMs.** The carts with a limit of 1 MB (8 Mbit) cannot run it: the original EverDrive GG and those like it,
+the Flash Gear GG Pro among them (a player tried it: ERROR:0X30). The EverDrive GG X7 takes 4 MB by its maker's notes, with its OS 1.03 or later
+and its FPGA core v02; its own system is in the last 128 KB, which the game leaves free. Nobody has told us yet of a cart that runs it.
 
 `generator/` is that program: `make_rom.py` runs this repository's converters, `captures.py` draws the screens and `sound_driver.py`
 plays the sounds out of the dump (no emulator, no BIOS), and `assemble.py` puts the ROM together with no compiler.

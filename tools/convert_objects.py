@@ -13,8 +13,9 @@ entries the act leaves free take the colours that are farthest from any.
 Each act has its table for Sonic and one for Tails (the same frames in the line with his colours); a frame whose tiles
 and pieces are the same in several is in the ROM once.
 
-Files: object_sprites_bankN.bin: the tables (each: the HUD's tiles, then bank, address and count by frame * 4 + flip /
-40h), then the frames (tiles, pieces); object_sprites.h: a FRAME_ name for each common frame, frames_ZONE.h: for each of
+Files: object_sprites_bankN.bin: the HUD's tiles, once for all the acts (each row of a tile: a byte of pixels for each of the HUD's
+colours), the tables (each: the entry of each of the HUD's colours, then bank, address and count by frame * 4 + flip /
+40h), then the frames (tiles, pieces), the longest first, so that the short ones fill the banks' ends; object_sprites.h: a FRAME_ name for each common frame, frames_ZONE.h: for each of
 the zone's; objects.json: where each act's
 tables are, and what goes in the holes (--holes: the free ends of the levels' banks, which take frames before any new bank); <act>/object_palette.bin and <act>/tails/: the act's line 1 with the free entries filled.
 """
@@ -181,8 +182,24 @@ def frames_of(act):
             + (zone.BOSS_FRAMES if act == zone.BOSS_ACT else empty(zone.BOSS_FRAMES)))
 
 
+def hud_colours(hud):
+    return sorted({c for image in hud for c in image.values() if c is not None})
+
+
+def hud_pixels(hud):
+    """the HUD's tiles in no act's colours: for each tile, each of its rows, a byte for each of hud_colours: its pixels"""
+    colours, data = hud_colours(hud), bytearray()
+    for image in hud:                           # each at the 8x8 cell of its only piece
+        rows = [bytearray(len(colours)) for _ in range(8)]
+        for (x, y), c in image.items():
+            if c is not None:
+                rows[y + 7][colours.index(c)] |= 0x80 >> (x + 7)
+        data += b"".join(rows)
+    return bytes(data)
+
+
 def act_frames(rom, folder, pictures, hud, tails):
-    """an act's frames in its colours: its line 1 filled, the HUD's tiles, (bytes, count) for each frame's 4 turns, and
+    """an act's frames in its colours: its line 1 filled, the entries of the HUD's colours, (bytes, count) for each frame's 4 turns, and
     the colours that are farthest from their entry"""
     act = folder.name
     cram = (folder / "palette.bin").read_bytes()
@@ -218,16 +235,9 @@ def act_frames(rom, folder, pictures, hud, tails):
             if len(pieces) > 96:
                 sys.exit(f"{name}: a frame of {len(pieces) // 2} tiles: src/sprites.c takes 48 at most")
             frames.append((tiles + pieces, len(pieces) // 2))
-    hud_tiles = b""
-    for image in hud:                           # each at the 8x8 cell of its only piece
-        data = bytearray(32)
-        for (x, y), c in image.items():
-            for plane in range(4):
-                if entry_of[c] >> plane & 1:
-                    data[4 * (y + 7) + plane] |= 0x80 >> (x + 7)
-        hud_tiles += bytes(data)
+    hud_entries = bytes(entry_of[c] for c in hud_colours(hud))
     far = sorted(((distance(c, line[e]), f"{c:03X}->{line[e]:03X}") for c, e in entry_of.items()), reverse=True)[:6]
-    return line, hud_tiles, frames, ", ".join(f"{t} ({d})" for d, t in far if d)
+    return line, hud_entries, frames, ", ".join(f"{t} ({d})" for d, t in far if d)
 
 
 def main():
@@ -252,37 +262,37 @@ def main():
     with ThreadPoolExecutor(16) as pool:
         made = list(pool.map(lambda one: act_frames(rom, one[0], pictures, hud, one[1]), work))
 
-    # each act's HUD tiles and frame table for each player, then the frames, each once however many tables have it
-    sizes = [len(hud_tiles) + 4 * len(frames) for _, hud_tiles, frames, _ in made]
-    tables, room = [], []
+    # the HUD's tiles, each act's frame table for each player, then the frames, each once however many tables have it
+    pixels = hud_pixels(hud)
+    sizes = [len(hud_entries) + 4 * len(frames) for _, hud_entries, frames, _ in made]
+    tables, room = [], [len(pixels)]
     for size in sizes:
         n = next((n for n, used in enumerate(room) if used + size <= BANK_SIZE), len(room))
         if n == len(room):
             room.append(0)
         tables.append((first + n, 0x8000 + room[n]))
         room[n] += size
-    banks, place = [bytearray()], {}
+    banks, place = [bytearray(used) for used in room], {}       # (the tables' first: the frames go after them)
     holes = {int(bank): used for bank, used in json.loads(args.holes).items()}
     fills = {bank: bytearray() for bank in holes}
-    for _, _, frames, _ in made:
-        for data, _ in frames:
-            if data in place:
-                continue
-            bank = next((bank for bank, used in holes.items() if used + len(fills[bank]) + len(data) <= BANK_SIZE), None)
-            if bank is not None:
-                place[data] = bank, 0x8000 + holes[bank] + len(fills[bank])
-                fills[bank] += data
-                continue
-            if len(banks[-1]) + len(data) > BANK_SIZE:
-                banks.append(bytearray())
-            place[data] = first + len(room) + len(banks) - 1, 0x8000 + len(banks[-1])
-            banks[-1] += data
-    heads = [bytearray() for _ in room]
-    for (bank, _), (_, hud_tiles, frames, _) in zip(tables, made):
-        heads[bank - first] += hud_tiles + b"".join(
+    for data in sorted(dict.fromkeys(data for _, _, frames, _ in made for data, _ in frames), key=len, reverse=True):
+        bank = next((bank for bank, used in holes.items() if used + len(fills[bank]) + len(data) <= BANK_SIZE), None)
+        if bank is not None:
+            place[data] = bank, 0x8000 + holes[bank] + len(fills[bank])
+            fills[bank] += data
+            continue
+        n = next((n for n, held in enumerate(banks) if len(held) + len(data) <= BANK_SIZE), len(banks))
+        if n == len(banks):
+            banks.append(bytearray())
+        place[data] = first + n, 0x8000 + len(banks[n])
+        banks[n] += data
+    banks[0][:len(pixels)] = pixels
+    for (bank, at), (_, hud_entries, frames, _) in zip(tables, made):
+        table = hud_entries + b"".join(
             bytes((place[data][0],)) + place[data][1].to_bytes(2, "little") + bytes((count,)) for data, count in frames)
+        banks[bank - first][at - 0x8000:at - 0x8000 + len(table)] = table
     out.mkdir(parents=True, exist_ok=True)
-    for n, data in enumerate(heads + banks, first):
+    for n, data in enumerate(banks, first):
         (out / f"object_sprites_bank{n}.bin").write_bytes(data)
     places = {}
     for (act, tails), (line, _, _, far), at in zip(work, made, tables):
@@ -291,7 +301,7 @@ def main():
         (folder / "object_palette.bin").write_bytes(b"".join(c.to_bytes(2, "little") for c in line))
         places.setdefault(act.name, []).extend(at)
         print(f"{act.name}{', Tails' if tails else ''}: the farthest colours: {far}")
-    last = first + len(heads) + len(banks) - 1
+    last = first + len(banks) - 1
     (out / "objects.json").write_text(json.dumps({"places": places, "last_bank": last, "fills": {bank: data.hex() for bank, data in fills.items() if data}}))
     names = {name: n for n, (name, _) in enumerate(FRAMES + BOSS_COMMON)}
     for zone, module in ZONE.items():
@@ -303,13 +313,15 @@ def main():
         "/* tools/convert_objects.py: the objects' frames and the HUD's tiles (src/sprites.c) */\n"
         "#ifndef OBJECT_SPRITES_H\n#define OBJECT_SPRITES_H\n#include \"acts.h\"\n"
         f"#define HUD_TILES {len(hud)}\n"
+        "/* its tiles, the same for all the acts: by tile and row, a byte of pixels for each of its colours */\n"
+        f"#define HUD_COLOURS {len(hud_colours(hud))}\n#define HUD_BANK {first}\n#define hud_pixels ((const unsigned char *)0x8000)\n"
         + "".join(f"#define FRAME_{name} {n}\n" for name, n in names.items()) +
         "/* a frame: its bank, its tiles (then its pieces) and their count */\n"
         "typedef struct { unsigned char bank; const unsigned char *tiles; unsigned char count; } ObjectFrame;\n"
-        "/* the act's, in OBJECT_DATA_BANK: the HUD's tiles, then the table (frame * 4 + flip / 40h) */\n"
-        "#define OBJECT_DATA_BANK act.object_bank\n#define hud_tiles ((const unsigned char *)act.object_at)\n"
-        f"#define object_frames ((const ObjectFrame *)(act.object_at + {len(hud) * 32}))\n#endif\n", encoding="utf-8", newline="\n")
-    print(f"{len(listed)} object frames in {len(args.acts)} acts: banks {first} to {last}, {len(heads)} of tables, "
+        "/* the act's, in OBJECT_DATA_BANK: the entries of the HUD's colours, then the table (frame * 4 + flip / 40h) */\n"
+        "#define OBJECT_DATA_BANK act.object_bank\n#define hud_entries ((const unsigned char *)act.object_at)\n"
+        f"#define object_frames ((const ObjectFrame *)(act.object_at + {len(hud_colours(hud))}))\n#endif\n", encoding="utf-8", newline="\n")
+    print(f"{len(listed)} object frames in {len(args.acts)} acts: banks {first} to {last}, {len(room)} with tables, "
           f"{sum(map(len, fills.values())):,} bytes in the levels' banks")
 
 

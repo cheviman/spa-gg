@@ -48,7 +48,9 @@ spa-decomp's. The functions that run every step are assembly inside the C, for s
 
 - RAM, 8 KB: the variables end before DC00h, where level.c's tables are; ~1,070 bytes are left for the stack. The special stages' variables lie
   over the acts' (build.py's over_acts), and are zeroed after; the endings' colours are lent to pictures.c (`screens_ram`).
-- ROM: 256 banks of 16 KB. The fixed code (banks 0 and 1) has ~700 bytes left, and the data and the code take banks up to the 252nd.
+- ROM: 256 banks of 16 KB. The fixed code (banks 0 and 1) has ~400 bytes left. The game ends at the 247th (build.py's LAST_BANK),
+  with 5 KB free: the EverDrive GG X7 has its own system in the last 8. The code's banks go after the data's, and the objects' frames after them and in
+  the room at the end of all the others (build.py packs them twice: the second time the code's sizes are known).
 - VRAM: each act's tiles have fixed places (tools/slots.py); 192 tiles are the sprites'.
 - The save (save.c): the cartridge's RAM. At 0 the next act, the farthest one, the emeralds and the options, with a sum; at 16 the puzzle,
   with its own. A save from before the puzzle is still good.

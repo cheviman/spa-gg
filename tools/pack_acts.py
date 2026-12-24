@@ -147,7 +147,7 @@ def main():
 
     fills = {}                                  # the other banks': where, and what
     for n, data in sprites["fills"].items():
-        if int(n) <= own_last:
+        if int(n) <= own_last and banks[int(n) - args.first_bank] is not None:       # (None: the first boss's, a bank of C)
             banks[int(n) - args.first_bank] += bytes.fromhex(data)
         else:
             fills[n] = holes[int(n)], data

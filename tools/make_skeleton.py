@@ -300,6 +300,10 @@ def main():
             banks[path.name] = size
             taken.add(bank)
             rom[bank * BANK:bank * BANK + BANK] = bytes(BANK)
+    for bank, (at, frames) in fills.items():        # the frames at the end of the program's own banks
+        if int(bank) not in taken:
+            at += int(bank) * BANK
+            rom[at:at + len(frames) // 2] = bytes(len(frames) // 2)
     rom[assemble.HEADER + 10:assemble.HEADER + 12] = bytes(2)
     pieces = []
     for bank in range(assemble.ROM_SIZE // BANK):

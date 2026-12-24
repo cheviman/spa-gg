@@ -276,14 +276,45 @@ void hud_shown(void)
 	}
 }
 
+/* The HUD's tiles to VRAM in the act's colours: the ROM has them once, a byte of pixels a row for each of the HUD's colours */
+static void hud_load(void)
+{
+	unsigned char entries[HUD_COLOURS], tile[32];
+	const unsigned char *from = hud_pixels;
+	unsigned char n, colour, pixels, entry, *row;
+	SMS_mapROMBank(OBJECT_DATA_BANK);
+	memcpy(entries, hud_entries, HUD_COLOURS);
+	SMS_mapROMBank(HUD_BANK);
+	for (n = 0; n < HUD_TILES; n++)
+	{
+		memset(tile, 0, sizeof tile);
+		for (row = tile; row != tile + 32; row += 4)
+			for (colour = 0; colour < HUD_COLOURS; colour++)
+			{
+				pixels = *from++;
+				if (!pixels)
+					continue;
+				entry = entries[colour];
+				if (entry & 1)
+					row[0] |= pixels;
+				if (entry & 2)
+					row[1] |= pixels;
+				if (entry & 4)
+					row[2] |= pixels;
+				if (entry & 8)
+					row[3] |= pixels;
+			}
+		SMS_loadTiles(tile, HUD_FIRST_TILE + 256 + n, 32);
+	}
+}
+
 /* An act's start, the display off: the HUD's tiles to VRAM, the ones that never change put in place, and no object's frame in VRAM */
 void hud_start(void)
 {
 	unsigned char i;
 	shown_frame = send_frame = sent_frame = NO_FRAME;       /* (a screen of pictures.c may have been over them) */
 	turning = 0;
-	SMS_mapROMBank(OBJECT_DATA_BANK);
-	SMS_loadTiles(hud_tiles, HUD_FIRST_TILE + 256, HUD_TILES * 32);
+	hud_load();
 	HUD_TILE(HUD_TIME) = HUD_TILE(HUD_TIME + 2) = HUD_TILE(HUD_TIME + 3) = HUD_DIGIT(0);
 	HUD_TILE(HUD_TIME + 1) = HUD_COLON_TILE;
 	HUD_TILE(HUD_RING_ICON) = HUD_RING_TILE;

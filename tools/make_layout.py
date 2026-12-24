@@ -24,7 +24,7 @@ def main():
     log, rom = (HERE / "local" / "base" / name / "bl.log").read_text(encoding="utf-8", errors="replace"), (HERE / "build" / f"{name}.gg").read_bytes()
     gen = HERE / "build" / f"game-{name}" / "gen"
 
-    def option(script, name, nth=0):
+    def option(script, name, nth=0):            # (pack_acts.py's: its last run, the one of the ROM)
         lines = [line for line in log.splitlines() if f"{script}.py" in line and name in line]
         return re.search(rf"{name} (\{{.*?\}}|\S+)", lines[nth])[1]
 
@@ -34,7 +34,7 @@ def main():
              "pictures": option("convert_pictures", "--first-bank"), "sound": option("convert_sound", "--first-bank"),
              "special": last("sound_data.h", "SOUND_LAST_BANK") + 1, "puzzle": last("special_data.h", "SS_LAST_BANK") + 1,
              "ending": last("puzzle_data.h", "PUZZLE_LAST_BANK") + 1,
-             "acts": option("pack_acts", "--first-bank"), "text": option("pack_acts", "--text-bank"), "frames": option("pack_acts", "--frames-first"),
+             "acts": option("pack_acts", "--first-bank", -1), "text": option("pack_acts", "--text-bank", -1), "frames": option("pack_acts", "--frames-first", -1),
              "boss": option("convert_boss", "--bank")}
     acts = list(build.GAME_ACTS)
     starts = {}
@@ -43,7 +43,7 @@ def main():
         ram = Path(dump).read_bytes()
         starts[act] = {f"{at:X}": ram[at:at + length].hex() for at, length in STARTS}
     layout = {"acts": acts, "boss_act": build.BOSS_ACT, "first_banks": {name: int(bank) for name, bank in first.items()},
-              "holes": json.loads(option("pack_acts", "--holes")), "starts": starts, "level_times": LEVEL_TIMES, "sha256": hashlib.sha256(rom).hexdigest()}
+              "holes": json.loads(option("pack_acts", "--holes", -1)), "starts": starts, "level_times": LEVEL_TIMES, "sha256": hashlib.sha256(rom).hexdigest()}
     (HERE / "generator" / "layout.json").write_text(json.dumps(layout, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(first, layout["sha256"])
 

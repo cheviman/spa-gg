@@ -161,6 +161,7 @@ SPA_ROM_BANKS = 0x80                        # spa's cartridge, 200000-3FFFFF, in
 SPA_CODE_SIZES = HERE / "build" / "spa_code_sizes.txt"     # code_sizes()'s, kept between builds (not the act's)
 BANK_SIZE = 0x4000
 LAST_CODE_BANK = 254                        # 255 is src/bank255.c's
+LAST_BANK = 247                             # the game's: the EverDrive GG X7 has its own system in the last 8 of the 256
 # the port's modules out of the fixed 16 KB, in one code bank after spa's (14.5 KB): the frame interrupt's (level.c,
 # sprites.c) stay fixed
 PORT_BANKED = ("player", "camera", "collision", "anim")
@@ -326,6 +327,17 @@ SPA_TEST = HERE / "build" / "spa_test"
 SPA_TEST_REF = HERE / "build" / "spatest" / "ref"
 SPA_TEST_SCRIPT = Path("D:/vs-cheviman/spa-decomp/tests/controls/objects_1-1.txt")
 SPA_RUNTIME = HERE / "build" / "spa_rt"
+
+
+def held_by(rels, banks):
+    """{bank: the bytes that the objects of SDCC put in it}, for these banks"""
+    held = dict.fromkeys(banks, 0)
+    for rel in rels:
+        if rel.suffix == ".rel":
+            for number, size in re.findall(r"^A _BANK(\d+) size ([0-9A-F]+)", rel.read_text(encoding="utf-8"), re.M):
+                if int(number) in held:
+                    held[int(number)] += int(size, 16)
+    return held
 
 
 def fixed_code_fits(map_path):
@@ -571,10 +583,13 @@ def main():
                  for bank, path in named.items()])
         held = {bank: int(re.search(rf"^A _BANK{bank} size ([0-9A-F]+)", (build / f"end{bank}.rel").read_text(), re.M)[1], 16) if bank in named
                 else path.stat().st_size for bank, path in ends.items()}
-        run([*packing, "--text-bank", str(text_bank), "--frames-first", str(max(ends) + 1), "--holes", json.dumps(held)])
-        for bank, (at, data) in json.loads((generated / "fills.json").read_text()).items():
-            if int(bank) not in named:          # (the others': once the ROM is linked)
-                ends[int(bank)].write_bytes(ends[int(bank)].read_bytes() + bytes.fromhex(data))
+        # the code's banks go before the frames', which take the room at their end too: packed here for their headers and again once
+        # the code is linked, when that room is known (frames_in)
+        zones = [module for module in ZONE_BANKED if not args.zone or f"{module}_".startswith(f"zone_{args.zone}_")]     # (a zone can have two files)
+        owners = [module for module in zones if ZONE_SHARED.get(module) not in zones]
+        port_bank = max(ends) + 1
+        packing += ["--text-bank", str(text_bank), "--frames-first", str(port_bank + 6 + len(owners))]     # (6: the banks that are no zone's)
+        run([*packing, "--holes", json.dumps(held)])
         tiles_banks = json.loads((generated / "tiles_banks.json").read_text())
         boss_banks = {BOSS_ACT: tiles_banks["room"] or last_boss_bank}       # (a ROM without the act: any)
         palettes = generated / BOSS_ACT             # (a test's ROM may not have the act: any colours do)
@@ -582,8 +597,8 @@ def main():
              palettes if palettes.is_dir() else generated / acts[0], "--out", generated, "--bank", str(boss_banks[BOSS_ACT])])
         if "last_utopia" in acts:
             boss_banks["last_utopia"] = text_bank + 2
-            run([sys.executable, HERE / "tools" / "convert_last_utopia_end.py", HERE / "build" / "levels" / "last_utopia",
-                 "--out", generated])
+            last_end = [sys.executable, HERE / "tools" / "convert_last_utopia_end.py", HERE / "build" / "levels" / "last_utopia", "--out", generated]
+            run(last_end)
         for act, bank in boss_banks.items():    # level_queue_tile's number has 7 bits for the bank, from the act's first one of tiles
             if act in tiles_banks and not 0 <= bank - tiles_banks[act] < 128:
                 sys.exit(f"{act}: its boss's tiles are in bank {bank}, too far from the act's ({tiles_banks[act]})")
@@ -627,7 +642,7 @@ def main():
     data_last = max(int(match.group(1)) for path in [*generated.rglob("*.c"), *generated.glob("*.bin")]
                     if (match := re.fullmatch(r"\w+_bank(\d+)", path.stem)))
     if game:
-        code_banks, port_bank = [], data_last + 1
+        code_banks = []
     else:
         run([sys.executable, HERE / "tools" / "pack_spa_rom.py", "--all", "--out", generated,
              "--first-bank", str(data_last + 1), *([] if args.no_edits else ["--edits", HERE / "assets" / "gg_edits.txt"])])
@@ -636,10 +651,10 @@ def main():
         port_bank = code_banks[-1][0] + 1
     screen_bank = port_bank + 1
     hand_bank = screen_bank + 1
-    zones = [module for module in ZONE_BANKED if not args.zone or f"{module}_".startswith(f"zone_{args.zone}_")]     # (a zone can have two files)
+    if not game:
+        zones = owners = []
     if args.zone:
         include.append(f"-DONLY_ZONE=zone_{args.zone}")
-    owners = [module for module in zones if ZONE_SHARED.get(module) not in zones]
     zone_bank = {module: hand_bank + 1 + owners.index(module if module in owners else ZONE_SHARED[module]) for module in zones}
     special_bank = hand_bank + len(owners) + 1
     ending_bank = special_bank + 1
@@ -696,6 +711,22 @@ def main():
          kit / "crt0" / "crt0_sms.rel", *rels])
     fixed_code_fits(build / "spa-gg.map")
     ram_fits(build / "spa-gg.map", *([GAME_PAGES] if game else []))
+    if game:                                    # the objects' frames, now with the ends of the code's banks and of the first boss's
+        headers = {path: path.read_bytes() for path in [*generated.glob("*.h"), generated / "acts_data.c"]}
+        for path in generated.glob("object_sprites_bank*.bin"):
+            path.unlink()
+        held |= held_by(rels, [*range(port_bank, sprites_bank + 1), *([boss_banks[BOSS_ACT]] if BOSS_ACT in acts else [])])
+        run([*packing, "--holes", json.dumps(held)])
+        if "last_utopia" in acts:               # (its end is in the tally's bank, which has just been written again)
+            run(last_end)
+        if changed := [path.name for path, text in headers.items() if path.read_bytes() != text]:
+            sys.exit(f"the frames' second packing changes what the code was compiled with: {', '.join(changed)}")
+        for bank, (at, frames) in json.loads((generated / "fills.json").read_text()).items():
+            if int(bank) in ends and int(bank) not in named:            # (the others' go in the ROM itself, below)
+                ends[int(bank)].write_bytes(ends[int(bank)].read_bytes() + bytes.fromhex(frames))
+        last = max(int(path.stem.rsplit("_bank", 1)[1]) for path in generated.glob("*_bank*.bin"))
+        if max(last, sprites_bank) > LAST_BANK:
+            sys.exit(f"the game needs banks up to {max(last, sprites_bank)}: past {LAST_BANK}")
     data = {int(path.stem.rsplit("_bank", 1)[1]): path for path in generated.glob("*_bank*.bin")}
     rom = HERE / "build" / (f"{args.name}.gg" if args.name else "sonic-gg.gg" if game else "spa-gg.gg")
     run([sdcc / "makesms", build / "spa-gg.ihx", rom])

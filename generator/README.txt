@@ -14,7 +14,8 @@ HOW TO USE IT
   2. Open "Sonic Pocket Adventure GG Generator".
   3. Choose your file and press the button. It takes from one to a few minutes.
   4. "Sonic Pocket Adventure (ChevimanPorts).gg" appears beside your file. That is the ROM: play it in a
-     Game Gear emulator, or on a flash cart that takes 4 MB ROMs.
+     Game Gear emulator, or on a flash cart that takes 4 MB ROMs. Carts with a limit of 1 MB (8 Mbit),
+     as the original EverDrive GG and the Flash Gear GG Pro, cannot run it.
 
   Windows: if SmartScreen stops it, choose "More info" and then "Run anyway" (the program is not signed).
   macOS: the first time it will not open, because it is not notarized. Go to System Settings > Privacy & Security,
