@@ -106,14 +106,15 @@ static void boss_rings(void)
 		}
 }
 
-/* it is gone: the act's limits and song again */
+/* it is gone (BossFreeCamera): the act's limits and song again. The camera does not go back up; to the left it does, but where the zone's
+   own end says it does not (Boss1_EndCamX): in Cosmic Casino the way on is a hole in the arena's middle */
 static void boss_end(void)
 {
 	boss_on = 0;
 	cam.min_x = keep->was_min_x;
 	cam.max_x = keep->was_max_x;
 	plr_screen_y1 = keep->was_screen_y;
-	cam_two_way_x = cam_two_way_y = 0;
+	cam_two_way_y = 0;
 	game_song_back();
 }
 

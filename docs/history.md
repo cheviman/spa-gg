@@ -705,6 +705,20 @@ table (src/sprites.c's hud_load puts the act's colours), and the objects' frames
 - Check: the 18,000 entries of the frames' tables and the HUDs draw the same as before (local/same_frames.py); the levels, the endings, random keys in
   the 14 acts and the last boss with noise in banks 248 to 255. On an X7: not tried.
 
+## 14. The first player on a console (27-12-2026)
+
+Issue 3, with a photo and two videos: the game runs on a player's console, and two things were wrong in it.
+
+- The pause's band came out broken in its second and third rows, and what it left under it stayed. pictures_pause read and wrote the name table's
+  bytes in pairs 15 cycles apart: right in the VBLANK, where the first row goes, but the console's VDP loses what comes less than some 26 cycles after
+  the byte before while it draws, and the other two rows were there. The emulators take them all. Now its bytes go 32 cycles apart, and it ends sooner.
+- After Cosmic Casino's boss the camera did not go left again: who went to the right before going down the hole in the arena's middle could not come
+  back to it. In spa only the first two zones' bosses leave the camera one way in X (Boss0_EndCamX, Boss1_EndCamX); here it was in the code
+  that the bosses share (boss_code.h's boss_end).
+- tools/ggrun.mjs's --vdp says now how many accesses came too soon for a console, the shortest gap and the PC of the first, so that the next one is
+  seen without a console. It found two more: the menus' rows (pictures.c's vram_out, 21 cycles a byte) and the special stage's results
+  (special_result.c's, 16) went on past the VBLANK now and then. Both are 28 now.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

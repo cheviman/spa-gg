@@ -52,7 +52,8 @@ unsigned char song_late;
 typedef struct { unsigned char bank; unsigned int at, tiles; } Run;            /* some of a picture's tiles; its bank, from the first set's */
 typedef struct { unsigned char column, row, columns, rows; } Cells;
 
-/* count bytes (0: 256) to VRAM, in VBLANK or with the screen off */
+/* count bytes (0: 256) to VRAM, 28 cycles each: the console's VDP loses what comes less than some 26 after the byte before while it draws,
+   and the menus' rows go on past the VBLANK sometimes */
 void vram_out(unsigned int address, const unsigned char *from, unsigned char count) __naked
 {
 	(void)address; (void)from; (void)count;
@@ -69,7 +70,8 @@ void vram_out(unsigned int address, const unsigned char *from, unsigned char cou
 		push	hl
 		ex	de, hl
 		ld	c, #0xBE            ; the data port: the B bytes at HL go out to it
-		otir
+	1$:	outi
+		jr	NZ, 1$
 		ret
 	__endasm;
 }
@@ -1342,21 +1344,66 @@ void pictures_fade(void) __banked
 	level_text_on = 1;
 }
 
-__sfr __at 0xBE vram_data;
-__sfr __at 0xBF vram_control;
+/* A row of the name table (64 bytes) from VRAM's address, and to it. The console's VDP loses what comes less than some 26 cycles after the
+   byte before while it draws (the emulators do not): here it is 32, so no matter when the VBLANK ends */
+static void row_from_vram(unsigned int address, unsigned int *to) __naked
+{
+	(void)address;
+	(void)to;
+	__asm
+		ld	a, l                    ; HL: the address, its low byte first
+		out	(0xBF), a
+		ld	a, h                    ; (its two top bits at 0: to read)
+		out	(0xBF), a
+		ex	de, hl                  ; HL: where the bytes go
+		ld	bc, #0x40BE             ; B: the bytes left, C: the VDP's data
+		nop
+		nop
+	1$:	ini
+		nop
+		jr	NZ, 1$
+		ret
+	__endasm;
+}
+
+static void row_to_vram(unsigned int address, const unsigned int *from) __naked
+{
+	(void)address;
+	(void)from;
+	__asm
+		ld	a, l
+		out	(0xBF), a
+		ld	a, h
+		or	a, #0x40                ; to write
+		out	(0xBF), a
+		ex	de, hl
+		ld	bc, #0x40BE
+		nop
+		nop
+	1$:	outi
+		nop
+		jr	NZ, 1$
+		ret
+	__endasm;
+}
+
 /* The pause's band: on, three rows of the name table are kept in level_text_tiles and written over, with PAUSE in the middle of the screen;
-   off, they are put back. It waits for a VBLANK and holds the interrupts off meanwhile */
+   off, they are put back. It waits for a VBLANK and holds the interrupts off meanwhile (~13,000 cycles) */
 void pictures_pause(unsigned char on) __banked
 {
 	static unsigned char first_row, letters;
-	unsigned int *cell = (unsigned int *)level_text_tiles;      /* (nobody's while the game stands) */
-	unsigned int address, entry;
-	unsigned char row, column;
+	unsigned int *const kept = (unsigned int *)level_text_tiles;        /* (nobody's while the game stands) */
+	unsigned int *const band = kept + 96;       /* the band's row to write (the buffer ends with it) */
+	unsigned int *cell = kept;
+	unsigned int address;
+	unsigned char row, n;
 
 	if (on)
 	{
 		first_row = (unsigned char)(((unsigned int)scroll_y + 24 + 60 + 4) >> 3);
 		letters = (unsigned char)(48 + 60 + 4 - scroll_x) >> 3;
+		for (n = 0; n < 32; n++)
+			band[n] = 0x1900 + HUD_BAND_TILE;   /* (over the sprites, in their colours) */
 	}
 	__asm__("halt");
 	__asm__("di");
@@ -1365,28 +1412,15 @@ void pictures_pause(unsigned char on) __banked
 		address = 0x3800 + ((unsigned char)(first_row + row) % 28) * 64;
 		if (on)
 		{
-			vram_control = (unsigned char)address;
-			vram_control = (unsigned char)(address >> 8);
-			for (column = 0; column < 32; column++)
-			{
-				entry = vram_data;
-				entry |= (unsigned int)vram_data << 8;
-				*cell++ = entry;
-			}
+			row_from_vram(address, cell);
+			if (row)                            /* the word, in the middle row only */
+				for (n = 0; n < 5; n++)
+					band[(letters + n) & 31] = 0x1900 + (row == 1 ? HUD_PAUSE_TILE + n : HUD_BAND_TILE);
+			row_to_vram(address, band);
 		}
-		vram_control = (unsigned char)address;
-		vram_control = (unsigned char)(address >> 8) | 0x40;
-		for (column = 0; column < 32; column++)
-		{
-			if (!on)
-				entry = *cell++;
-			else if (row == 1 && ((column - letters) & 31) < 5)
-				entry = 0x1900 + HUD_PAUSE_TILE + ((column - letters) & 31);    /* (over the sprites, in their colours) */
-			else
-				entry = 0x1900 + HUD_BAND_TILE;
-			vram_data = (unsigned char)entry;
-			vram_data = (unsigned char)(entry >> 8);
-		}
+		else
+			row_to_vram(address, cell);
+		cell += 32;
 	}
 	__asm__("ei");
 }

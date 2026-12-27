@@ -373,9 +373,12 @@ const maxRunFrame = Math.min(maxFrames, endFrame);
 
 // --vdp FILE: per frame, what the program wrote to the VDP while the screen was drawn (lines 0-191 with the display
 // on): data port writes (VRAM or CRAM, lost on hardware when they come too close together) and register writes,
-// with the first and the last line of each. HTMLGEAR is not changed: its VDP's methods are wrapped here.
+// with the first and the last line of each. Then the accesses that came too soon for the console (less than VDP_GAP cycles
+// after the one before: a byte lost or in another place), the shortest gap and the PC of the first; the emulator takes them all.
+// HTMLGEAR is not changed: its VDP's methods are wrapped here.
+const VDP_GAP = 26;
 let vdpStream = null;
-const drawn = { data: 0, regs: 0, first: -1, last: -1 };
+const drawn = { data: 0, regs: 0, first: -1, last: -1, soon: 0, gap: 999, pc: 0 };
 const psgLines = [], wavSamples = [];
 let psgNow = [];
 if (psgFile) {
@@ -392,16 +395,30 @@ function writeWav() {
   wavSamples.forEach((v, i) => out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 32767))), 44 + i * 2));
   fs.writeFileSync(wavFile, out);
 }
+// GGRUN_VDP=DIR: a --vdp log there for each run of a script that does not ask for one
+if (!vdpFile && process.env.GGRUN_VDP) vdpFile = path.join(process.env.GGRUN_VDP, `run_${process.pid}.vdp`);
 if (vdpFile) {
   vdpStream = fs.createWriteStream(vdpFile);
   const vdp = emu.vdp;
   const inDisplay = () => vdp.line < 192 && (vdp.regs[1] & 0x40);
   const mark = () => { if (drawn.first < 0) drawn.first = vdp.line; drawn.last = vdp.line; };
   const writeData = vdp.writeData.bind(vdp);
-  vdp.writeData = (val) => { if (inDisplay()) { drawn.data++; mark(); } writeData(val); };
+  let lastAccess = -999, lastWrote = false;
+  const access = (moves, wrote) => {            // moves: the VDP goes to VRAM; or else only its address changes, which a byte still on its way takes
+    const now = emu.cpu.cycles, gap = now - lastAccess;
+    if ((moves || lastWrote) && gap < VDP_GAP && inDisplay()) {
+      if (!drawn.soon++) drawn.pc = emu.cpu.PC;
+      if (gap < drawn.gap) drawn.gap = gap;
+    }
+    if (moves) { lastAccess = now; lastWrote = wrote; }
+  };
+  vdp.writeData = (val) => { access(true, true); if (inDisplay()) { drawn.data++; mark(); } writeData(val); };
+  const readData = vdp.readData.bind(vdp);
+  vdp.readData = () => { access(true, false); return readData(); };
   const writeControl = vdp.writeControl.bind(vdp);
   vdp.writeControl = (val) => {
-    const before = Array.from(vdp.regs.slice(0, 11));
+    const before = Array.from(vdp.regs.slice(0, 11)), second = vdp.latch;
+    access(second && !(val & 0xC0), false);
     writeControl(val);
     if (inDisplay() && before.some((v, i) => v !== vdp.regs[i])) { drawn.regs++; mark(); }
   };
@@ -454,8 +471,8 @@ while (frameCount < maxRunFrame) {
   }
 
   if (vdpStream) {
-    vdpStream.write(`${f} ${drawn.data} ${drawn.regs} ${drawn.first} ${drawn.last}\n`);
-    drawn.data = drawn.regs = 0; drawn.first = drawn.last = -1;
+    vdpStream.write(`${f} ${drawn.data} ${drawn.regs} ${drawn.first} ${drawn.last} ${drawn.soon} ${drawn.soon ? drawn.gap : 0} ${drawn.pc.toString(16)}\n`);
+    drawn.data = drawn.regs = drawn.soon = drawn.pc = 0; drawn.first = drawn.last = -1; drawn.gap = 999;
   }
 
   // Write watch file

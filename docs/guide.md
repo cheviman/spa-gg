@@ -118,4 +118,6 @@ The original runs in a reference emulator (spa-decomp's ngpref) and the port in 
 
 - Sonic's place, speeds and state, step by step; the objects' places; the sound's registers; the acts' pictures, pixel by pixel.
 - Random keys in every act, with each player: steps a second, late steps, writes to the video chip out of time, resets.
-- Every screen looked at. A real console has not been tried yet.
+- Every screen looked at. We have not tried a real console; a player has (issue 3).
+- `tools/ggrun.mjs ROM --vdp FILE` (or GGRUN_VDP=DIR, for the scripts that run it): the accesses to the video chip that come too soon for a real
+  console, which the emulators forgive. Only Chaotic Space's horizon, which writes colours, may have them.

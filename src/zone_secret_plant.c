@@ -988,6 +988,7 @@ booms:
 		{
 			cam.max_y = fight.was_max_y;
 			boss_end();
+			cam_two_way_x = 0;              /* Boss1_EndCamX */
 			o->type = 0;
 		}
 		return;

@@ -29,7 +29,7 @@ static uint16_t cells[40];                      /* the emeralds' rows */
 static uint16_t numbers[24];
 static uint8_t shown[64];
 
-/* 40 bytes at most, 16 cycles each: two strips fit in a VBLANK */
+/* count bytes (0: none) to VRAM, 28 cycles each, as pictures.c's: the last ones go past the VBLANK sometimes */
 static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 {
 	(void)address; (void)from; (void)count;
@@ -42,59 +42,15 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 		out	(0xBF), a
 		pop	hl
 		dec	sp
-		pop	af                  ; a: count
+		pop	bc                  ; b: count
 		push	hl
-		push	de
-		add	a, a                ; an OUTI is 2 bytes: hl: so many before 1$
-		ld	e, a
-		ld	d, #0
-		ld	hl, #1$
-		or	a, a
-		sbc	hl, de
-		ex	(sp), hl            ; from; the first OUTI
+		ex	de, hl
 		ld	c, #0xBE
-		ret                         ; to that OUTI; the return address is under it
-		outi                        ; 40 from here on
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi                        ; 30
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi                        ; 20
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi                        ; 10
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-		outi
-	1$:
+		inc	b                   ; (a strip in its place has no blanks beside it)
+		dec	b
+		ret	Z
+	1$:	outi
+		jr	NZ, 1$
 		ret
 	__endasm;
 }

@@ -24,7 +24,8 @@ As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (emulators, an
 - [x] Sonic or Tails, chosen in the options.
 - [x] All the songs and effects, and the SEGA voice.
 - [x] 30 steps a second, as on the Pocket (29.5 to 30.0 measured in every act).
-- [ ] Tried on a real console (so far on emulators, an Anbernic handheld's among them).
+- [ ] Tried by us on a real console (so far on emulators, an Anbernic handheld's among them). A player has it running on what looks like one
+  ([issue 3](https://github.com/cheviman/spa-gg/issues/3)).
 
 ## Playing it: the generator
 
