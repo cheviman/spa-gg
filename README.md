@@ -24,8 +24,8 @@ As of 2026-12-23, in a 4 MB cartridge on the standard Sega mapper (emulators, an
 - [x] Sonic or Tails, chosen in the options.
 - [x] All the songs and effects, and the SEGA voice.
 - [x] 30 steps a second, as on the Pocket (29.5 to 30.0 measured in every act).
-- [ ] Tried by us on a real console (so far on emulators, an Anbernic handheld's among them). A player has it running on what looks like one
-  ([issue 3](https://github.com/cheviman/spa-gg/issues/3)).
+- [ ] Tried by us on a real console (so far on emulators, an Anbernic handheld's among them). A player runs it on Game Gears of
+  both kinds, 1 and 2 ASIC, with an EverDrive GG X7 ([issue 3](https://github.com/cheviman/spa-gg/issues/3)).
 
 ## Playing it: the generator
 
@@ -34,8 +34,8 @@ nothing else to install, makes the Game Gear ROM out of it: choose the file, pre
 program holds none of the game's graphics, levels or music, and it checks that the ROM is the one that was tested, byte by byte.
 
 **On a flash cart, it has to take 4 MB ROMs.** The carts with a limit of 1 MB (8 Mbit) cannot run it: the original EverDrive GG and those like it,
-the Flash Gear GG Pro among them (a player tried it: ERROR:0X30). The EverDrive GG X7 takes 4 MB by its maker's notes, with its OS 1.03 or later
-and its FPGA core v02; its own system is in the last 128 KB, which the game leaves free. Nobody has told us yet of a cart that runs it.
+the Flash Gear GG Pro among them (a player tried it: ERROR:0X30). The EverDrive GG X7 runs it (a player told us, issue 3): by its maker's notes it
+needs its OS 1.03 or later and its FPGA core v02; its own system is in the last 128 KB, which the game leaves free.
 
 `generator/` is that program: `make_rom.py` runs this repository's converters, `captures.py` draws the screens and `sound_driver.py`
 plays the sounds out of the dump (no emulator, no BIOS), and `assemble.py` puts the ROM together with no compiler.

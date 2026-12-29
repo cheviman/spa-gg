@@ -55,6 +55,7 @@ extern const unsigned char *map_row_at[];
 
 /* the act's rings and breakable walls, by the 16x16 cell a point of the act is in (pixels, y down) */
 void level_rings_start(void);       /* all of them back */
+extern unsigned char rings_taken[];              /* a bit for each one taken, by its number (acts.h's RING_PLACES_AT) */
 void level_take_wall(unsigned int x, unsigned int y);
 unsigned char level_take_ring(unsigned int x, unsigned int y);      /* 1 when there was one */
 void level_turn_rings(unsigned char timer);     /* their animation, every 4 steps */

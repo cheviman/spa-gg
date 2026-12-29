@@ -719,6 +719,19 @@ Issue 3, with a photo and two videos: the game runs on a player's console, and t
   seen without a console. It found two more: the menus' rows (pictures.c's vram_out, 21 cycles a byte) and the special stage's results
   (special_result.c's, 16) went on past the VBLANK now and then. Both are 28 now.
 
+## 15. The same player goes on (29-12-2026)
+
+Issue 3 again, with a video of a slot machine; neither is the console's doing, both are seen in the emulator too.
+
+- Cosmic Casino's slot machines: the reels were drawn a row of cells lower than their window, so its top row kept what the map has there, whatever came
+  up, and the window's lower edge was covered. reel_y counted from the line over the act instead of its last one. Check: in the 11 machines of the
+  two acts the 27 cells written are now the ones that spa's map has for the reels (none was before), and the original's screen beside the port's.
+- Neo South Island 2's ramp: the three rings at its top were counted when taken and stayed on the screen. As he runs up it the cells round him are
+  written again from the map, without their priority, and the map has the rings still; now the taken ones' are what is under them.
+- Check: random keys in the three acts, 29.6 to 30.0 steps a second as in v1.0.2, and nothing too soon for the console's VDP.
+- He also speaks of invisible blocks in the second act, with no place yet. Not found: the act's converted picture is spa's, cell by cell, but for the
+  capsule, and its platforms are seen.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

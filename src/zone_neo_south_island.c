@@ -489,6 +489,35 @@ static void step_one(Object *o)
 #define RAMP_ROWS 9                             /* and with the ones under them, which he has just left: they get theirs back */
 static uint8_t was_in_front;                    /* he was in the last step: one more patch, all of it with its priority */
 
+/* The patch's cells where he has taken a ring (level.c's rings_taken): what was under it, not the map's, which has the ring still. The act's
+   bank is mapped. in_front: the first FRONT_ROWS have no priority */
+static void ramp_rings(uint16_t column, uint8_t row, uint8_t rows, uint8_t in_front)
+{
+	const uint8_t *under;
+	uint16_t n, end;
+	uint8_t c, k, x, y, place;
+
+	for (c = column >> 2; c <= (uint8_t)((column + FRONT_COLUMNS - 1) >> 2); c++)
+	{
+		end = ((const uint16_t *)RING_COLUMNS_AT)[c + 1];
+		for (n = ((const uint16_t *)RING_COLUMNS_AT)[c]; n != end; n++)
+		{
+			place = ((const uint8_t *)RING_PLACES_AT)[n];       /* its row of 2 cells, by 2, and the half of the block it is in */
+			y = (place & 0xFE) - row;
+			if ((uint8_t)(y + 1) > rows || !(rings_taken[n >> 3] & 1 << ((uint8_t)n & 7)))
+				continue;
+			x = (uint8_t)(c << 2) + ((place & 1) << 1) - (uint8_t)column;
+			under = (const uint8_t *)RING_UNDER_AT + n * 8;
+			for (k = 0; k < 4; k++, under += 2)
+			{
+				const uint8_t i = x + (k & 1), j = y + (k >> 1);
+				if (i < FRONT_COLUMNS && j < rows)
+					level_patch_cells[j * FRONT_COLUMNS + i] = *(const uint16_t *)under & (in_front && j < FRONT_ROWS ? 0x0EFF : 0x1EFF);
+			}
+		}
+	}
+}
+
 /* While he runs up act 2's ramp he is in front of its column (PathMove_InitWk's SPR_FRONT), and behind it at any other time: here that is
    the cells' priority, so the ones round him lose it for the step, and the ones he leaves get it back. They go to the screen as the
    boss's body does, in level.c's patch: read from the act's map, a block (4x4 cells) at a time, through slot 2. The patch always sends
@@ -533,6 +562,7 @@ static void ramp(void)
 		}
 	}
 	SMS_mapROMBank(act_bank);
+	ramp_rings(column, row - rows, rows, in_front);
 	level_patch_colours[0] = ((const uint16_t *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32))[BOSS_SKIN];
 	level_patch_colours[1] = ((const uint16_t *)(cur_player_chr ? PALETTE_TAILS_AT : PALETTE_AT + 32))[BOSS_SKIN + 1];
 	level_patch_on = 1;

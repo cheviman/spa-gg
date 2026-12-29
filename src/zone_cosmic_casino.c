@@ -1238,7 +1238,7 @@ static void start(Object *o)
 		break;
 	case POINTS:
 		o->last_x = o->last_y = NO_WINDOW;
-		o->speed_y = (LEVEL_HEIGHT * 32 + 3 - (o->y - 0x20)) >> 3;      /* the reels' first row of cells */
+		o->speed_y = (LEVEL_HEIGHT * 32 - 1 - (o->y - 0x20)) >> 3;      /* the reels' first row of cells (y is from the bottom line, 0) */
 		break;
 	case CONVEYOR:
 		conveyor_start(o);
