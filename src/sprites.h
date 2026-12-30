@@ -17,7 +17,8 @@
 #define HUD_LIFE_TILE (HUD_FIRST_TILE + 15)
 #define HUD_PAUSE_TILE (HUD_FIRST_TILE + 16)     /* P, A, U, S, E on the band's grey */
 #define HUD_RED_DIGIT(n) (HUD_FIRST_TILE + 21 + (n))
-#define HUD_BAND_TILE (HUD_FIRST_TILE + 31)      /* the pause's band (the last one before the name table) */
+#define HUD_BAND_TILE (HUD_FIRST_TILE + 31)      /* the pause's band (the last one before the name table); Chaotic Space has a star there */
+#define BAND_SLOT 255                           /* so the pause shows this copy of it: no act's tiles go past slot 254 (tools/slots.py) */
 extern unsigned char hud_xn[];
 extern unsigned char sat_count;     /* the step's sprites so far: 64, the SAT is full */
 extern unsigned char *place_xn, *place_ys;      /* where the next one goes in its SAT, for who puts its own (zone_chaotic_space.c's stars) */

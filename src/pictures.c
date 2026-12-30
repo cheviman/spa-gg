@@ -1403,7 +1403,7 @@ void pictures_pause(unsigned char on) __banked
 		first_row = (unsigned char)(((unsigned int)scroll_y + 24 + 60 + 4) >> 3);
 		letters = (unsigned char)(48 + 60 + 4 - scroll_x) >> 3;
 		for (n = 0; n < 32; n++)
-			band[n] = 0x1900 + HUD_BAND_TILE;   /* (over the sprites, in their colours) */
+			band[n] = 0x1800 + BAND_SLOT;   /* (over the sprites, in their colours) */
 	}
 	__asm__("halt");
 	__asm__("di");
@@ -1415,7 +1415,7 @@ void pictures_pause(unsigned char on) __banked
 			row_from_vram(address, cell);
 			if (row)                            /* the word, in the middle row only */
 				for (n = 0; n < 5; n++)
-					band[(letters + n) & 31] = 0x1900 + (row == 1 ? HUD_PAUSE_TILE + n : HUD_BAND_TILE);
+					band[(letters + n) & 31] = row == 1 ? 0x1900 + HUD_PAUSE_TILE + n : 0x1800 + BAND_SLOT;
 			row_to_vram(address, band);
 		}
 		else

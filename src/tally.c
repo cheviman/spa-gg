@@ -325,7 +325,7 @@ static void colours(uint8_t text)
 		next_slot = 0;
 		card = *(const uint8_t *)TALLY_CARD_AT * (2u * TALLY_CELLS);
 	}
-	if (goal_state)
+	if (goal_state && !act.zone)                /* (goal.c changes it only there: in the others it is a colour of the act's) */
 		level_text_colours[16 + 9] = level_patch_colours[1];    /* the capsule's yellow */
 	level_text_colours_on = 1;
 }

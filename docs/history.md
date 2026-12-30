@@ -732,6 +732,19 @@ Issue 3 again, with a video of a slot machine; neither is the console's doing, b
 - He also speaks of invisible blocks in the second act, with no place yet. Not found: the act's converted picture is spa's, cell by cell, but for the
   capsule, and its platforms are seen.
 
+## 16. After a whole game on the console (30-12-2026)
+
+Issue 3: v1.0.3 played through on a console, with two videos and a photo. The slot machines, the ramp and the pause are right there; the invisible blocks
+were his cart's save states. Three more, all of them seen in the emulator too:
+
+- Gigantic Angel 2's first tube let Sonic fall to his death. The tube is an object and moves him along its points, but objects.c's bring() took it out of
+  play when the camera was far from its mouth: he went on at the speed he had. Three of the zone's 14 tubes go that far (432, 776 and 824 pixels). Now a
+  tube with him in it stays. Check: local/tubes.py goes through the 14.
+- SONIC in Secret Plant 2's SONIC GOT THROUGH: the S is over tiles of line 1, whose blue is entry 9. The tally put the capsule's yellow there in
+  all the zones, and goal.c has it only in the first: in the others it was whatever the boss had left, black. Now only there.
+- Chaotic Space's pause had no grey band: the band's tile is one of the ten that the HUD leaves to that act's stars. The pause uses a copy of
+  it in slot 255 now, which no act's tiles reach. Check: local/band.py, the pause in the 14 acts.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

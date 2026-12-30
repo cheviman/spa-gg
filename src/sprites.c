@@ -306,6 +306,7 @@ static void hud_load(void)
 			}
 		SMS_loadTiles(tile, HUD_FIRST_TILE + 256 + n, 32);
 	}
+	SMS_loadTiles(tile, BAND_SLOT, 32);         /* (the last one is the band's) */
 }
 
 /* An act's start, the display off: the HUD's tiles to VRAM, the ones that never change put in place, and no object's frame in VRAM */

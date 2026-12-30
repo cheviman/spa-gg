@@ -156,7 +156,7 @@ static void bring(void)
 	recheck = 0;
 	SMS_mapROMBank(act_bank);
 	for (o = objects, n = OBJECTS; n; n--, o++)
-		if (o->type && o->slot != NO_SLOT
+		if (o->type && o->slot != NO_SLOT && !((o->type & 0xFE) == 0x5E && o->state)        /* (a tube with him in it stays) */
 		    && ((uint16_t)(o->x - block_left + 192) >= 576 || (uint16_t)(o->y - block_bottom + 192) >= 576))
 			remove(o);
 	for (row = block_y ? block_y - 1 : 0; row <= block_y + 1 && row < act.cells_high; row++)
