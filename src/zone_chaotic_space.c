@@ -180,8 +180,7 @@ static void draw_object(Object *o, uint16_t frame) __naked
 #define LONG_WAVES 2                            /* the first groups are theirs */
 #define KEPT_TILE 182                           /* from here on they are there when he dies too: the others' places are the player's */
 #define ROOM_WANTED 20                          /* with less for the scenery, the sprites that are not seen leave theirs */
-#define BY_BODY 28                              /* the scenery's at most when the body is there too: those steps are the longest */
-#define OVER_SPRITES 40                         /* with GAME OVER, which has its own to add */
+#define BY_BODY 28                              /* the scenery's at most when the body is there too: those steps are the longest; and with GAME OVER */
 
 static uint8_t point_x, point_y, point_after;   /* the picture's left side, its horizon's line in the SAT; only the tiles after this one */
 static uint8_t point_count, point_room;         /* how many, and how many sprites at most (neither 0) */
@@ -457,7 +456,6 @@ static void draw_scenery(void)
 {
 	const int16_t x = space.body_x - space.view_x;
 	int16_t y = space.view_y + 0x97 - space.body_y;
-	uint8_t most = 64;
 	if (space.steps < POINTS_FROM && !space.sent)
 	{
 		if (space.steps >= POINT_TILES_AT && space.steps < POINT_TILES_AT + POINT_TILES / 14)
@@ -469,13 +467,12 @@ static void draw_scenery(void)
 		drop_unseen();
 	groups_left = GROUPS;
 	if (death_mode && tally_phase)
-	{
-		most = OVER_SPRITES;
 		groups_left = LONG_WAVES;
-	}
-	if (sat_count >= most)
+	if (sat_count >= 64)
 		return;
-	point_room = most - sat_count;
+	point_room = 64 - sat_count;
+	if (groups_left == LONG_WAVES && point_room > BY_BODY)      /* (GAME OVER is in the SAT already) */
+		point_room = BY_BODY;
 	point_x = space.view_x + space.drift;
 #ifndef DIRECT
 	closing_x = point_x;

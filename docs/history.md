@@ -745,6 +745,20 @@ were his cart's save states. Three more, all of them seen in the emulator too:
 - Chaotic Space's pause had no grey band: the band's tile is one of the ten that the HUD leaves to that act's stars. The pause uses a copy of
   it in slot 255 now, which no act's tiles reach. Check: local/band.py, the pause in the 14 acts.
 
+## 17. GAME OVER in Last Utopia, and the menus' tiles (31-12-2026)
+
+Issue 3 again, v1.0.4 on the console. Both were seen in the emulator:
+
+- With no lives left at Last Utopia's boss the whole picture broke, and sometimes after any death there. From GAME OVER's first step on, and in a death's
+  fade, level_move was not called, and it is what takes the level's queues back to their start. The boss goes on moving and queueing its tiles: the queue
+  went past its end, over the RAM after it, and the tiles went to any address, the colours too. Now level_move is called while he is dead.
+- In the same place OVER was not seen: the words were drawn last, and the boss's sprites had taken nearly all of the SAT's 64. Now they are first.
+- The PUZZLE ROOM came out broken once, right after the game's end, and was right when entered again. It is not the ending's: the menus'
+  vram_out sent the two bytes of an address with the interrupts on, and the frame interrupt reads that port, so that the second one is taken as a
+  first one and 8 tiles are lost. 2 of 96 entries. The interrupts are off between the two now, in pictures.c and special_result.c, as they
+  were already in puzzle.c and ending.c. Any menu could have it. Check: local/pzsweep.py opens the room at many frames and compares the VRAM.
+- There was no way out of the PUZZLE ROOM: button 2 went into BUILD. The fade to black reads the pad, and which button it was was asked after it.
+
 ## The choice before stage 0 (made: C and assembly, 10-12-2026)
 
 C with SDCC and devkitSMS is faster to write from spa-decomp's C, but its Z80 code is slow, and the step's budget

@@ -586,22 +586,26 @@ void main(void)
 			death_steps = 0;
 		else if (death_steps < DEATH_STEPS)
 			death_steps++;
-		if (tally_phase < TALLY_STILL)
+		if (tally_phase < TALLY_STILL || death_mode)            /* (GAME OVER and its fade: the bosses go on queueing tiles, and this takes
+		                                                           the queue back to its start) */
 			level_move(cam.pos_x, GG_CAMERA_Y(cam.pos_y) - level_shake);
 		game_step();
 		game_sounds();
 		if (act_fade && !display_due)
 			pictures_fade();
 		sprites_prepare();
-		tails_draw();
-		objects_step();
-		if (boss_on == 1)
-			boss_step();
-		if (death_steps == DEATH_STEPS && over_step())
+		if (death_steps == DEATH_STEPS && over_step())          /* (its words before a boss's sprites, which can take all the SAT) */
 		{
 			death_steps = 0;
 			act_again();
 			sprites_prepare();                  /* the act's first step */
+		}
+		else
+		{
+			tails_draw();
+			objects_step();
+			if (boss_on == 1)
+				boss_step();
 		}
 		sprites_end();
 #else

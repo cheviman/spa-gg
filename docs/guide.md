@@ -91,7 +91,7 @@ the stars and the waves are sprites that give way to the others.
 
 **The puzzle.** The 96 parts are in the acts, each in its place until it is found. One taken is kept when the act is cleared, and goes back
 if the last life is lost before. PUZZLE has BUILD (the stock, 11 pages, and the six boards: button 1 takes and puts a part, 2 changes
-between the two, START leaves), VIEW (the finished pictures) and INITIALIZE. The six pictures' colours have to be on the screen at once, so
+between the two, START leaves), VIEW (the finished pictures) and INITIALIZE; button 2 goes back to the title. The six pictures' colours have to be on the screen at once, so
 each has 4 of its own in the two lines (tools/convert_puzzle.py).
 
 **Endings and scenes.** The scenes with characters are recordings of spa's own, a picture every 2 frames, always with Sonic, as spa's.

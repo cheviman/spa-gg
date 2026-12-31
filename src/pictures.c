@@ -60,10 +60,12 @@ void vram_out(unsigned int address, const unsigned char *from, unsigned char cou
 	__asm
 		; at the entry HL: the address in VRAM; DE: the bytes; count, one byte, on the stack after the return
 		ld	a, l                ; the address to the VDP: its low byte, then the high one with the bit that says to write
+		di                          ; (the interrupt reads this port, and the high one would be taken as a low one)
 		out	(0xBF), a
 		ld	a, h
 		or	a, #0x40
 		out	(0xBF), a
+		ei
 		pop	hl                  ; the return, put back once count is off the stack
 		dec	sp
 		pop	bc                  ; b = count

@@ -15,7 +15,7 @@ extern uint8_t tally_then;
 enum { TALLY_THEN = 1, TALLY_GONE, TALLY_END, TALLY_OVER };
 #define TALLY_CLEAR 7               /* the phase of its text going away */
 
-uint8_t over_step(void) __banked;   /* a step after a death's wait, between sprites_prepare() and sprites_end(): GAME OVER or
+uint8_t over_step(void) __banked;   /* a step after a death's wait, right after sprites_prepare(): GAME OVER or
                                        TIME OVER if it is one, and the fade; 1: over */
 uint8_t tally_step(void) __banked;  /* a step with act_cleared set, after the camera's; 1: over, the next act */
 

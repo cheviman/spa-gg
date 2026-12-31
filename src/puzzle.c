@@ -747,9 +747,11 @@ static unsigned char choose(unsigned char at)
 		}
 		else if (pressed & FIRE)
 		{
-			OBJECT_SOUND(pressed & PORT_A_KEY_2 ? 0x81 : 0x80);
+			if (pressed & PORT_A_KEY_2)
+				at = LEAVE;                     /* (now: the fade reads the pad again) */
+			OBJECT_SOUND(at == LEAVE ? 0x81 : 0x80);
 			fade_out(lines, 0);
-			return pressed & PORT_A_KEY_2 ? LEAVE : at;
+			return at;
 		}
 	}
 }

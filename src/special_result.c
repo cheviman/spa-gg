@@ -36,10 +36,12 @@ static void vram_out(uint16_t address, const void *from, uint8_t count) __naked
 	__asm
 		; hl: the address, de: from; the count is on the stack, after the return address
 		ld	a, l
+		di                          ; (the interrupt reads this port: pictures.c's)
 		out	(0xBF), a
 		ld	a, h
 		or	a, #0x40            ; a write
 		out	(0xBF), a
+		ei
 		pop	hl
 		dec	sp
 		pop	bc                  ; b: count
